@@ -851,4 +851,36 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       assert.equal(stuFeedbackPatchBlocked.status, 403);
     });
   });
+
+  describe('10. Cloud & Container Resilience — Unreachable External Postgres Fallback', () => {
+    it('falls back cleanly to embedded PGlite when an external PostgreSQL / Supabase URL fails with connection or tenant errors', () => {
+      const { execFileSync } = require('node:child_process');
+      const probeScript = [
+        "const { initializeSchema, getDatabaseInfo, closePool } = require('./src/config/database');",
+        '(async () => {',
+        '  await initializeSchema();',
+        '  const info = getDatabaseInfo();',
+        '  if (!info.engine.includes("PGlite") || !info.initialized) {',
+        '    throw new Error("Expected PGlite fallback, got " + JSON.stringify(info));',
+        '  }',
+        '  await closePool();',
+        '  console.log("FALLBACK_OK:" + info.engine);',
+        '})().catch((e) => { console.error(e); process.exit(1); });'
+      ].join('\n');
+
+      const out = execFileSync(process.execPath, ['-e', probeScript], {
+        env: {
+          ...process.env,
+          NODE_ENV: 'production',
+          PG_ENGINE: '',
+          PG_REQUIRE_EXTERNAL: '',
+          DATABASE_URL: 'postgresql://postgres.deadtenant:badpass@127.0.0.1:59999/postgres',
+          JWT_SECRET: 'prod-fallback-test-secret-with-32-plus-chars'
+        },
+        encoding: 'utf8',
+        timeout: 15000
+      });
+      assert.match(out, /FALLBACK_OK:PostgreSQL \(PGlite Embedded\)/);
+    });
+  });
 });

@@ -12,12 +12,14 @@ const MIGRATION_FILE = path.resolve(__dirname, '../../supabase/migrations/202611
 let pool = null;
 let pgliteInstance = null;
 let initialized = false;
+let pgliteFallbackActive = false;
 
 function getConnectionString() {
   return process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || '';
 }
 
 function isPgliteMode() {
+  if (pgliteFallbackActive) return true;
   const conn = getConnectionString();
   if (conn && !conn.startsWith('pglite://')) {
     return process.env.PG_ENGINE === 'pglite';
@@ -201,6 +203,30 @@ async function initializeSchema() {
   if (!fs.existsSync(MIGRATION_FILE)) {
     throw new Error(`PostgreSQL schema migration file missing at ${MIGRATION_FILE}`);
   }
+
+  if (!isPgliteMode()) {
+    try {
+      await db.get('SELECT 1 AS ok');
+    } catch (connErr) {
+      const msg = String(connErr?.message || '');
+      const isUnreachableTenant = /(ENOTFOUND|tenant\/user.*not found|Tenant or user not found|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|getaddrinfo|connection terminated)/i.test(msg);
+      if (isUnreachableTenant && process.env.PG_REQUIRE_EXTERNAL !== 'true' && process.env.PG_ENGINE !== 'pg') {
+        console.warn(`[Database] External PostgreSQL unreachable (${msg}). Falling back to embedded PostgreSQL (PGlite) at ./data/gmritdu-pg.`);
+        if (pool) {
+          try {
+            await pool.end();
+          } catch {
+            // ignore close error on failed pool
+          }
+          pool = null;
+        }
+        pgliteFallbackActive = true;
+      } else {
+        throw connErr;
+      }
+    }
+  }
+
   try {
     const check = await db.get("SELECT COUNT(*)::int as cnt FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'users'");
     if (check && check.cnt > 0) {
@@ -245,7 +271,7 @@ async function ensurePerformanceIndexes() {
     'CREATE INDEX IF NOT EXISTS idx_lb_day_period_status ON lab_bookings(day_of_week, period_index, status)',
     'CREATE INDEX IF NOT EXISTS idx_fb_day_period_status ON facility_bookings(day_of_week, period_index, status)',
     'CREATE INDEX IF NOT EXISTS idx_cs_day_period_status ON class_substitutions(day_of_week, period_index, status)',
-    'CREATE INDEX IF NOT EXISTS idx_notif_user_read ON notifications(user_id, is_read)'
+    'CREATE INDEX IF NOT EXISTS idx_notif_user_read ON notifications(recipient_user_id, is_read)'
   ];
   for (const stmt of statements) {
     try {
@@ -266,6 +292,7 @@ async function closePool() {
     pgliteInstance = null;
   }
   initialized = false;
+  pgliteFallbackActive = false;
 }
 
 function getDatabaseInfo() {
