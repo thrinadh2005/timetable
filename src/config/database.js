@@ -222,6 +222,7 @@ async function initializeSchema() {
       } catch (patchErr2) {
         console.warn('[DB Schema Patch] status constraint warning:', patchErr2.message);
       }
+      await ensurePerformanceIndexes();
       initialized = true;
       return;
     }
@@ -230,7 +231,29 @@ async function initializeSchema() {
   }
   const sql = fs.readFileSync(MIGRATION_FILE, 'utf8');
   await db.exec(sql);
+  await ensurePerformanceIndexes();
   initialized = true;
+}
+
+async function ensurePerformanceIndexes() {
+  const statements = [
+    'CREATE INDEX IF NOT EXISTS idx_ts_day_period ON timetable_slots(day_of_week, period_index)',
+    'CREATE INDEX IF NOT EXISTS idx_ts_section_version ON timetable_slots(section_id, version_id)',
+    'CREATE INDEX IF NOT EXISTS idx_ts_faculty ON timetable_slots(faculty_id)',
+    'CREATE INDEX IF NOT EXISTS idx_ts_room ON timetable_slots(room_id)',
+    'CREATE INDEX IF NOT EXISTS idx_ts_lab ON timetable_slots(lab_id)',
+    'CREATE INDEX IF NOT EXISTS idx_lb_day_period_status ON lab_bookings(day_of_week, period_index, status)',
+    'CREATE INDEX IF NOT EXISTS idx_fb_day_period_status ON facility_bookings(day_of_week, period_index, status)',
+    'CREATE INDEX IF NOT EXISTS idx_cs_day_period_status ON class_substitutions(day_of_week, period_index, status)',
+    'CREATE INDEX IF NOT EXISTS idx_notif_user_read ON notifications(user_id, is_read)'
+  ];
+  for (const stmt of statements) {
+    try {
+      await db.run(stmt);
+    } catch (e) {
+      // Ignore if table doesn't exist yet or index creation skipped
+    }
+  }
 }
 
 async function closePool() {

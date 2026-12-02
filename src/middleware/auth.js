@@ -24,10 +24,11 @@ const tokenBlacklist = new Set();
 function blacklistToken(token) {
   if (token) {
     tokenBlacklist.add(token);
-    // Periodically clean up old tokens (after 24 hours)
-    setTimeout(() => {
+    // Periodically clean up old tokens (after 24 hours); unref() prevents hanging Node test exits.
+    const t = setTimeout(() => {
       tokenBlacklist.delete(token);
     }, 24 * 60 * 60 * 1000);
+    if (typeof t.unref === 'function') t.unref();
   }
 }
 
@@ -63,7 +64,7 @@ function authenticateToken(req, res, next) {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
     req.user = decoded;
     next();
   } catch (err) {

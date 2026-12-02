@@ -256,10 +256,23 @@ async function parsePdfTimetable(buffer, originalFilename, deptHint = 'CSE') {
     departmentId: deptId,
     academicYear,
     semesterNumber: semNumber,
-    semesterLabel: `${semNumber}th Semester`,
+    semesterLabel: `${formatOrdinalSem(semNumber)} Semester`,
     sections,
     allSlots: extractedSlots
   };
+}
+
+function formatOrdinalSem(num) {
+  const n = parseInt(num, 10);
+  if (isNaN(n)) return `${num}`;
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1: return `${n}st`;
+    case 2: return `${n}nd`;
+    case 3: return `${n}rd`;
+    default: return `${n}th`;
+  }
 }
 
 async function parseExcelTimetable(buffer, originalFilename, deptHint = 'CSE') {
@@ -467,7 +480,7 @@ async function parseExcelTimetable(buffer, originalFilename, deptHint = 'CSE') {
     departmentId: deptHint,
     academicYear: '2026-27',
     semesterNumber: sections[0]?.semesterNumber || detectedSemNumber,
-    semesterLabel: `${sections[0]?.semesterNumber || detectedSemNumber}th Semester`,
+    semesterLabel: `${formatOrdinalSem(sections[0]?.semesterNumber || detectedSemNumber)} Semester`,
     sections,
     allSlots
   };

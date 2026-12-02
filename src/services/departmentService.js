@@ -52,11 +52,14 @@ async function getAllDepartments(schoolId = null) {
   return db.all(query, params);
 }
 
-async function getSchoolDepartments(schoolId) {
+async function getSchoolDepartments(schoolIdOrScope) {
+  const schoolId = (schoolIdOrScope && typeof schoolIdOrScope === 'object')
+    ? schoolIdOrScope.schoolId
+    : schoolIdOrScope;
   if (!schoolId) return [];
   const rows = await db.all(
     'SELECT department_id FROM departments WHERE school_id = $1 ORDER BY department_id ASC',
-    [schoolId]
+    [String(schoolId).toUpperCase()]
   );
   return rows.map((row) => row.department_id);
 }

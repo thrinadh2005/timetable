@@ -11,11 +11,15 @@ npm-debug.log*
 # Development and source files
 frontend/
 scratch/
+tests/
+data/
 test_screenshots/
 .screenshots/
 *.tsbuildinfo
+*.md
 .htaccess
 .DS_Store
+start.bat
 
 # Generated spreadsheet demos
 3rd Sem TT.xlsx

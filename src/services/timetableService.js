@@ -267,7 +267,29 @@ async function getSectionTimetable(departmentId, semesterId, sectionName) {
 }
 
 async function addTimetableSlot(slotData, adminUser, ipAddress = '127.0.0.1') {
-  const { version_id, section_id, day_of_week, subject_id, faculty_id, room_id, lab_id } = slotData;
+  let { version_id } = slotData;
+  const { section_id, day_of_week, subject_id, faculty_id, room_id, lab_id } = slotData;
+
+  if (!version_id && section_id) {
+    const deptRow = await db.get('SELECT department_id FROM sections WHERE section_id = $1', [section_id]);
+    const deptId = deptRow ? deptRow.department_id : (adminUser?.departmentId || 'CSE');
+    const ver = await db.get(
+      `SELECT version_id FROM timetable_versions WHERE department_id = $1 AND status = 'PUBLISHED' ORDER BY published_at DESC NULLS LAST, version_number DESC LIMIT 1`,
+      [deptId]
+    );
+    if (ver) {
+      version_id = ver.version_id;
+    } else {
+      const newVerId = `VER-${deptId}-1`;
+      await db.run(
+        `INSERT INTO timetable_versions (version_id, department_id, academic_session, version_number, status, effective_from, created_by, published_at)
+         VALUES ($1, $2, '2026-27', 1, 'PUBLISHED', CURRENT_DATE::text, $3, NOW())
+         ON CONFLICT (version_id) DO NOTHING`,
+        [newVerId, deptId, adminUser?.userId || 'SYSTEM']
+      );
+      version_id = newVerId;
+    }
+  }
 
   const period_index = parseInt(slotData.period_index, 10);
   if (isNaN(period_index) || period_index < 1 || period_index > 7) {

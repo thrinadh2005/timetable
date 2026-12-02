@@ -53,22 +53,57 @@ router.post('/login', rateLimiter(30, 60000), async (req, res) => {
   }
 });
 
-// Single Sign-On (Google Workspace)
-router.post('/sso/google', rateLimiter(30, 60000), async (req, res) => {
-  try {
-    const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
-    const { email, fullName, sub, departmentId } = req.body;
-    if (!email) {
-      return res.status(400).json({ success: false, message: 'Google account email is required.' });
+// Helper: Verify OAuth ID token when provider credentials are configured.
+// Blind email-only SSO login without cryptographic verification is strictly forbidden.
+async function verifyOAuthToken(provider, reqBody) {
+  const { idToken, credential } = reqBody || {};
+  const token = idToken || credential;
+  if (!token || typeof token !== 'string') {
+    const err = new Error(`Verified ${provider} OAuth ID token is required. Blind email-based SSO is disabled per institutional security policy.`);
+    err.status = 403;
+    throw err;
+  }
+
+  if (provider === 'GOOGLE') {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    if (!clientId) {
+      const err = new Error('Google Workspace SSO is not configured on this server (GOOGLE_CLIENT_ID missing). Sign in with institutional credentials.');
+      err.status = 503;
+      throw err;
     }
-    const result = await handleOAuthSSO('GOOGLE', { email, fullName, sub, departmentId }, ip);
+    const resp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(token)}`);
+    if (!resp.ok) {
+      const err = new Error('Google ID token verification failed.');
+      err.status = 401;
+      throw err;
+    }
+    const claims = await resp.json();
+    if (claims.aud !== clientId || claims.email_verified !== 'true') {
+      const err = new Error('Google ID token audience or email verification check failed.');
+      err.status = 401;
+      throw err;
+    }
+    return { email: claims.email, fullName: claims.name, sub: claims.sub };
+  }
+
+  const err = new Error(`${provider} OAuth token verification is not enabled on this deployment. Sign in with institutional credentials.`);
+  err.status = 403;
+  throw err;
+}
+
+// Single Sign-On (Google Workspace)
+router.post('/sso/google', rateLimiter(20, 60000), async (req, res) => {
+  try {
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const verifiedProfile = await verifyOAuthToken('GOOGLE', req.body);
+    const result = await handleOAuthSSO('GOOGLE', verifiedProfile, ip);
     res.json({
       success: true,
       message: 'Google Single Sign-On successful.',
       data: result
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(err.status || 403).json({
       success: false,
       error: 'SSO_ERROR',
       message: err.message
@@ -77,21 +112,18 @@ router.post('/sso/google', rateLimiter(30, 60000), async (req, res) => {
 });
 
 // Single Sign-On (Microsoft Entra ID / Office 365)
-router.post('/sso/microsoft', rateLimiter(30, 60000), async (req, res) => {
+router.post('/sso/microsoft', rateLimiter(20, 60000), async (req, res) => {
   try {
-    const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
-    const { email, fullName, sub, departmentId } = req.body;
-    if (!email) {
-      return res.status(400).json({ success: false, message: 'Microsoft account email is required.' });
-    }
-    const result = await handleOAuthSSO('MICROSOFT', { email, fullName, sub, departmentId }, ip);
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const verifiedProfile = await verifyOAuthToken('MICROSOFT', req.body);
+    const result = await handleOAuthSSO('MICROSOFT', verifiedProfile, ip);
     res.json({
       success: true,
       message: 'Microsoft Entra ID Single Sign-On successful.',
       data: result
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(err.status || 403).json({
       success: false,
       error: 'SSO_ERROR',
       message: err.message

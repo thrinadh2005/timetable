@@ -83,7 +83,7 @@ import { backendFetch, clearAuthSession, readAuthSession, saveAuthSession } from
 import { mutateAcademicEndpoint, useLiveResource } from '@/lib/use-live-resource'
 
 type Icon = ComponentType<{ size?: number; strokeWidth?: number; className?: string }>
-type NavItem = { id: AcademicScreen; label: string; icon: Icon }
+type NavItem = { id: AcademicScreen; label: string; mobileLabel?: string; icon: Icon }
 
 type SchoolSummary = {
   school_id: string
@@ -481,21 +481,21 @@ const roleNames: Record<BackendRole, string> = {
 }
 
 const navCatalog: Record<AcademicScreen, NavItem> = {
-  overview: { id: 'overview', label: 'Campus Overview', icon: Grid2X2 },
-  departments: { id: 'departments', label: 'Academic Departments', icon: Building2 },
-  timetable: { id: 'overview', label: 'Campus Overview', icon: Grid2X2 },
-  ingestion: { id: 'ingestion', label: 'Timetable Upload & Publishing', icon: FileUp },
-  calendar: { id: 'calendar', label: 'Calendar & Exams', icon: BookOpen },
-  labs: { id: 'labs', label: 'Laboratories & Practicals', icon: FlaskConical },
-  availability: { id: 'availability', label: 'Facility Availability', icon: Building2 },
-  bookings: { id: 'bookings', label: 'Laboratory Bookings', icon: FileClock },
-  approvals: { id: 'bookings', label: 'Laboratory Bookings', icon: FileClock },
-  people: { id: 'people', label: 'Faculty Directory & Workload', icon: Users },
-  substitutions: { id: 'substitutions', label: 'Leave & Substitutions', icon: UserCheck },
-  recommendations: { id: 'recommendations', label: 'Schedule Optimization', icon: Sliders },
-  users: { id: 'users', label: 'Users & Roles', icon: UserRoundCog },
-  feedback: { id: 'feedback', label: 'System Feedback', icon: MessageSquareText },
-  telemetry: { id: 'telemetry', label: 'System Health', icon: HeartPulse },
+  overview: { id: 'overview', label: 'Campus Overview', mobileLabel: 'Overview', icon: Grid2X2 },
+  departments: { id: 'departments', label: 'Academic Departments', mobileLabel: 'Depts', icon: Building2 },
+  timetable: { id: 'overview', label: 'Campus Overview', mobileLabel: 'Overview', icon: Grid2X2 },
+  ingestion: { id: 'ingestion', label: 'Timetable Upload & Publishing', mobileLabel: 'Upload', icon: FileUp },
+  calendar: { id: 'calendar', label: 'Calendar & Exams', mobileLabel: 'Calendar', icon: BookOpen },
+  labs: { id: 'labs', label: 'Laboratories & Practicals', mobileLabel: 'Labs', icon: FlaskConical },
+  availability: { id: 'availability', label: 'Facility Availability', mobileLabel: 'Spaces', icon: Building2 },
+  bookings: { id: 'bookings', label: 'Laboratory Bookings', mobileLabel: 'Bookings', icon: FileClock },
+  approvals: { id: 'bookings', label: 'Laboratory Bookings', mobileLabel: 'Bookings', icon: FileClock },
+  people: { id: 'people', label: 'Faculty Directory & Workload', mobileLabel: 'Faculty', icon: Users },
+  substitutions: { id: 'substitutions', label: 'Leave & Substitutions', mobileLabel: 'Subs', icon: UserCheck },
+  recommendations: { id: 'availability', label: 'Facility Availability', mobileLabel: 'Spaces', icon: Sliders },
+  users: { id: 'users', label: 'Users & Roles', mobileLabel: 'Users', icon: UserRoundCog },
+  feedback: { id: 'feedback', label: 'System Feedback', mobileLabel: 'Feedback', icon: MessageSquareText },
+  telemetry: { id: 'telemetry', label: 'System Health', mobileLabel: 'Health', icon: HeartPulse },
 }
 
 const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
@@ -509,7 +509,6 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
     'bookings',
     'people',
     'substitutions',
-    'recommendations',
     'users',
     'feedback',
     'telemetry',
@@ -1000,7 +999,9 @@ function TimetableMasterView({
   semester?: string
   section?: string
 }) {
-  const [viewMode, setViewMode] = useState<'matrix' | 'list'>('matrix')
+  const [viewMode, setViewMode] = useState<'matrix' | 'list'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'list' : 'matrix'
+  )
   const [searchFilter, setSearchFilter] = useState('')
 
   const slotsByDay = useMemo(() => {
@@ -1070,14 +1071,14 @@ function TimetableMasterView({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="relative w-48 sm:w-64">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-64">
             <Search size={13} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-[#758386]" />
             <input
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
               placeholder="Search subject, faculty, room..."
-              className="h-7.5 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-[#fafcfb] dark:bg-[#072a2f] pl-7 pr-2.5 text-xs outline-none focus:border-[#08747c]"
+              className="h-8 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-[#fafcfb] dark:bg-[#072a2f] pl-7 pr-2.5 text-xs outline-none focus:border-[#08747c]"
             />
           </div>
 
@@ -3954,8 +3955,8 @@ function FacilityAvailabilityHub({
         {/* Days and Periods Selectors */}
         <div className="space-y-1.5">
           {/* Day Selector */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3] w-12">Day:</span>
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
+            <span className="shrink-0 text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3] w-10 sm:w-12">Day:</span>
             {['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'].map((d) => {
               const isToday = d === currentDay
               const isSelected = selectedDay === d
@@ -3963,7 +3964,7 @@ function FacilityAvailabilityHub({
                 <button
                   key={d}
                   onClick={() => setSelectedDay(d)}
-                  className={`relative rounded-lg px-2.5 py-1 text-[11px] font-semibold transition flex items-center gap-1.5 ${isSelected
+                  className={`relative shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition flex items-center gap-1.5 ${isSelected
                       ? 'bg-[#003135] dark:bg-[#55d6dc] text-white dark:text-[#003135] shadow-xs'
                       : 'bg-[#f4f7f6] dark:bg-[#072a2f] text-[#526164] dark:text-[#8ea5a3] hover:bg-[#e8efee] dark:hover:bg-[#0a353b]'
                     }`}
@@ -3971,15 +3972,16 @@ function FacilityAvailabilityHub({
                   {isToday && (
                     <span className={`h-1.5 w-1.5 rounded-full ${isSelected ? 'bg-amber-300 dark:bg-amber-600' : 'bg-[#08747c]'}`} />
                   )}
-                  {d}
+                  <span className="sm:hidden">{d.slice(0, 3)}</span>
+                  <span className="hidden sm:inline">{d}</span>
                 </button>
               )
             })}
           </div>
 
           {/* Period Selector */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3] w-12">Period:</span>
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
+            <span className="shrink-0 text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3] w-10 sm:w-12">Period:</span>
             {[1, 2, 3, 4, 5, 6, 7].map((p) => {
               const isNow = p === currentPeriod && selectedDay === currentDay
               const isSelected = selectedPeriod === p
@@ -3989,7 +3991,7 @@ function FacilityAvailabilityHub({
                 <button
                   key={p}
                   onClick={() => setSelectedPeriod(p)}
-                  className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold transition flex flex-col items-center leading-tight ${isSelected
+                  className={`shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-semibold transition flex flex-col items-center leading-tight ${isSelected
                       ? 'bg-[#08747c] text-white shadow-xs'
                       : 'bg-[#f4f7f6] dark:bg-[#072a2f] text-[#526164] dark:text-[#8ea5a3] hover:bg-[#e8efee] dark:hover:bg-[#0a353b]'
                     }`}
@@ -4223,7 +4225,59 @@ function FacilityAvailabilityHub({
                   <p className="mt-3 text-xs text-[#647376]">Checking free faculty schedules…</p>
                 </Panel>
               ) : (
-                <div className="overflow-auto lg:max-h-[calc(100vh-520px)] max-h-[65vh] min-h-[240px] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
+                <>
+                  {/* Mobile Cards (< md) */}
+                  <div className="md:hidden space-y-2.5 stagger-grid">
+                    {rows.length === 0 ? (
+                      <Panel className="p-6 text-center text-xs text-[#7a898c]">
+                        No faculty matched your filter for {selectedDay} Period P{selectedPeriod}.
+                      </Panel>
+                    ) : (
+                      rows.map((f: any) => (
+                        <Panel key={`m-fac-${f.staff_id}`} className="p-3.5 space-y-2 border border-[#dce4e3] dark:border-[#124349]">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc]">
+                                {f.staff_id} · {f.department_id}
+                              </span>
+                              <h4 className="mt-0.5 text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{f.full_name}</h4>
+                              <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3] block truncate">{f.designation}</span>
+                            </div>
+                            {f.isFree ? (
+                              <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-[#062c1e] border border-emerald-200 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-400 font-bold text-[10px]">
+                                <CheckCircle2 size={11} /> FREE
+                              </span>
+                            ) : (
+                              <span className="shrink-0 px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold text-[10px]">
+                                IN SESSION
+                              </span>
+                            )}
+                          </div>
+                          {!f.isFree && (
+                            <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
+                              {f.busy_details?.subject_name || f.conflict_details || 'Scheduled Class'}
+                            </p>
+                          )}
+                          <div className="flex items-center justify-between pt-2 border-t border-[#edf2f1] dark:border-[#124349] text-[11px]">
+                            <span className="font-mono font-semibold text-[#003135] dark:text-[#e0f2fe]">
+                              {f.total_periods_per_week ?? '—'} hrs/wk
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setInspectedFaculty({ id: f.staff_id, name: f.full_name })}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] cursor-pointer"
+                            >
+                              <CalendarDays size={12} />
+                              View Timetable
+                            </button>
+                          </div>
+                        </Panel>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Desktop Table (md+) */}
+                  <div className="hidden md:block overflow-auto lg:max-h-[calc(100vh-520px)] max-h-[65vh] min-h-[240px] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
                   <table className="w-full min-w-[780px] border-collapse text-left text-xs">
                     <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#031d21]">
                       <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
@@ -4268,7 +4322,7 @@ function FacilityAvailabilityHub({
                                     IN SESSION
                                   </span>
                                   <span className="text-slate-800 dark:text-slate-200 font-medium">
-                                    {f.busy_details?.subject_name || 'Scheduled Class'} ({f.busy_details?.room_number || 'Hall'})
+                                    {f.busy_details?.subject_name || f.conflict_details || 'Scheduled Class'}
                                   </span>
                                 </div>
                               )}
@@ -4289,6 +4343,7 @@ function FacilityAvailabilityHub({
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </div>
           )
@@ -4307,7 +4362,124 @@ function FacilityAvailabilityHub({
           </p>
         </Panel>
       ) : (
-        <div className="overflow-auto lg:max-h-[calc(100vh-520px)] max-h-[65vh] min-h-[240px] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
+        <>
+          {/* Mobile Facility Cards (< md) */}
+          <div className="md:hidden space-y-2.5 stagger-grid">
+            {displayedFacilities.map((fac) => {
+              const isVacant = fac.status === 'AVAILABLE'
+              const isOccupied = fac.status === 'OCCUPIED'
+              const isEvent = fac.status === 'EVENT' || fac.status === 'RESERVED'
+
+              return (
+                <Panel key={`m-fac-${fac.facility_id}`} className="p-3.5 space-y-2.5 border border-[#dce4e3] dark:border-[#124349]">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-xs font-bold text-[#003135] dark:text-[#55d6dc]">{fac.room_number}</span>
+                        <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
+                          {fac.facility_type === 'LABORATORY' ? 'LAB' : fac.facility_type}
+                        </span>
+                        <span className="font-mono text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">
+                          {fac.department_id} · {fac.capacity} seats
+                        </span>
+                      </div>
+                      <h4 className="mt-0.5 text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{fac.name}</h4>
+                    </div>
+                    {isVacant ? (
+                      <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-[#062c1e] border border-emerald-200 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-400 font-bold text-[10px]">
+                        VACANT
+                      </span>
+                    ) : isOccupied ? (
+                      <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 dark:bg-[#331114] border border-red-200 dark:border-red-900/40 text-red-700 dark:text-red-400 font-bold text-[10px]">
+                        OCCUPIED
+                      </span>
+                    ) : (
+                      <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 dark:bg-[#38260a] border border-amber-200 dark:border-amber-900/40 text-amber-700 dark:text-amber-400 font-bold text-[10px]">
+                        RESERVED
+                      </span>
+                    )}
+                  </div>
+
+                  {isOccupied && fac.session && (
+                    <div className="rounded-lg bg-red-50/70 dark:bg-[#331114]/60 px-2.5 py-1.5 text-[11px] text-red-800 dark:text-red-300">
+                      <strong>{fac.session.subject_code}</strong> · {fac.session.cohort_label} · {fac.session.faculty_name}
+                    </div>
+                  )}
+                  {isEvent && fac.event && (
+                    <div className="rounded-lg bg-amber-50/80 dark:bg-[#38260a]/70 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200">
+                      <strong>{fac.event.title}</strong> · {fac.event.coordinator_name}
+                    </div>
+                  )}
+                  {fac.equipment_details && (
+                    <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3] line-clamp-1">{fac.equipment_details}</p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-[#edf2f1] dark:border-[#124349]">
+                    <button
+                      type="button"
+                      onClick={() => setInspectedFacility({ id: fac.facility_id, name: fac.name })}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2.5 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc] cursor-pointer"
+                    >
+                      <Eye size={11} /> Matrix
+                    </button>
+                    {isVacant && onOpenBooking && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenBooking(fac.facility_id, selectedDay, selectedPeriod, selectedDuration)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#024950] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                      >
+                        <Plus size={11} /> Book
+                      </button>
+                    )}
+                    {isEvent && fac.event && (canManageEvents || String(fac.event.booked_by_user_id || '') === user.userId) && (
+                      <button
+                        type="button"
+                        disabled={cancellingEventId === fac.event.booking_id}
+                        onClick={() => handleCancelEvent(fac.event!.booking_id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-900/40 px-2.5 py-1 text-[11px] font-semibold text-red-700 dark:text-red-300 cursor-pointer"
+                      >
+                        <XCircle size={11} /> Cancel
+                      </button>
+                    )}
+                    {canCreateFacility && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setEditingFacility({
+                            facility_id: fac.facility_id,
+                            department_id: fac.department_id,
+                            room_number: fac.room_number,
+                            name: fac.name,
+                            facility_type: fac.facility_type,
+                            capacity: fac.capacity,
+                            equipment_details: fac.equipment_details,
+                          })}
+                          aria-label="Edit facility"
+                          className="inline-flex items-center justify-center rounded-lg border border-[#d6dfde] dark:border-[#124349] p-1.5 text-[#003135] dark:text-[#55d6dc]"
+                        >
+                          <Pencil size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeletingFacilityError(null)
+                            setDeletingFacility({ id: fac.facility_id, label: `${fac.room_number} · ${fac.name}` })
+                          }}
+                          aria-label="Delete facility"
+                          className="inline-flex items-center justify-center rounded-lg border border-red-200 dark:border-red-900/40 p-1.5 text-red-600"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </Panel>
+              )
+            })}
+          </div>
+
+          {/* Desktop Facility Table (md+) */}
+          <div className="hidden md:block overflow-auto lg:max-h-[calc(100vh-520px)] max-h-[65vh] min-h-[240px] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
           <table className="w-full min-w-[820px] border-collapse text-left text-xs">
             <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#031d21]">
               <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
@@ -4492,6 +4664,7 @@ function FacilityAvailabilityHub({
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       {/* Facility Weekly Schedule Modal */}
@@ -5091,18 +5264,29 @@ function LaboratoriesRegisterView({
     return m
   }, [labSlotAvailabilityRes.data])
 
-  const isLabFree = useCallback((r: AcademicRecord) => {
-    if (checkPeriod === null) return true
+  const getLiveLabStatus = useCallback((r: AcademicRecord) => {
     const meta = r.meta || {}
     const labId = String(meta.lab_id || r.id)
     const roomId = String(meta.room_id || '')
     const roomNumber = String(meta.room_number || '')
-    const live = labSlotMap.get(labId) || labSlotMap.get(labId.toUpperCase()) ||
-                 labSlotMap.get(roomId) || labSlotMap.get(roomId.toUpperCase()) ||
-                 labSlotMap.get(roomNumber) || labSlotMap.get(roomNumber.toUpperCase()) ||
-                 labSlotMap.get(r.title) || labSlotMap.get(r.title.toUpperCase())
+    return (
+      labSlotMap.get(labId) ||
+      labSlotMap.get(labId.toUpperCase()) ||
+      labSlotMap.get(roomId) ||
+      labSlotMap.get(roomId.toUpperCase()) ||
+      labSlotMap.get(roomNumber) ||
+      labSlotMap.get(roomNumber.toUpperCase()) ||
+      labSlotMap.get(r.title) ||
+      labSlotMap.get(r.title.toUpperCase()) ||
+      null
+    )
+  }, [labSlotMap])
+
+  const isLabFree = useCallback((r: AcademicRecord) => {
+    if (checkPeriod === null) return true
+    const live = getLiveLabStatus(r)
     return !live || live.status === 'AVAILABLE'
-  }, [checkPeriod, labSlotMap])
+  }, [checkPeriod, getLiveLabStatus])
 
   const freeLabsCount = useMemo(() => {
     if (checkPeriod === null) return records.length
@@ -5417,7 +5601,7 @@ function LaboratoriesRegisterView({
               </div>
 
               {/* Period Selector Buttons */}
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 flex-wrap">
                 <span className="text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mr-0.5">Period:</span>
                 {[1, 2, 3, 4, 5, 6, 7].map((p) => (
                   <button
@@ -5615,14 +5799,7 @@ function LaboratoriesRegisterView({
           {/* Mobile Cards (< md) */}
           <div className="md:hidden space-y-2.5 stagger-grid">
             {filtered
-              .filter((record) => {
-                if (checkPeriod === null || !freeLabsOnly) return true
-                const meta = record.meta || {}
-                const labId = String(meta.lab_id || record.id)
-                const roomId = String(meta.room_id || '')
-                const live = labSlotMap.get(labId) || labSlotMap.get(roomId)
-                return !live || live.status === 'AVAILABLE'
-              })
+              .filter((record) => !freeLabsOnly || isLabFree(record))
               .map((record) => {
                 const meta = record.meta || {}
                 const labId = String(meta.lab_id || record.id)
@@ -5630,7 +5807,7 @@ function LaboratoriesRegisterView({
                 const dept = String(meta.department_id || 'CSE')
                 const capacity = Number(meta.capacity || 70)
                 const equipment = meta.equipment_details ? String(meta.equipment_details) : 'Standard Configuration'
-                const liveStatus = checkPeriod !== null ? (labSlotMap.get(labId) || labSlotMap.get(String(meta.room_id || ''))) : null
+                const liveStatus = checkPeriod !== null ? getLiveLabStatus(record) : null
 
                 return (
                   <Panel key={`card-${record.id}`} className="p-3.5 space-y-2.5 border border-[#dce4e3] dark:border-[#124349]">
@@ -5724,14 +5901,7 @@ function LaboratoriesRegisterView({
               </thead>
               <tbody>
                 {filtered
-                  .filter((record) => {
-                    if (checkPeriod === null || !freeLabsOnly) return true
-                    const meta = record.meta || {}
-                    const labId = String(meta.lab_id || record.id)
-                    const roomId = String(meta.room_id || '')
-                    const live = labSlotMap.get(labId) || labSlotMap.get(roomId)
-                    return !live || live.status === 'AVAILABLE'
-                  })
+                  .filter((record) => !freeLabsOnly || isLabFree(record))
                   .map((record) => {
                     const meta = record.meta || {}
                     const labId = String(meta.lab_id || record.id)
@@ -5742,7 +5912,7 @@ function LaboratoriesRegisterView({
                     const inchargeName = meta.incharge_name ? String(meta.incharge_name) : null
                     const inchargeDesignation = meta.incharge_designation ? String(meta.incharge_designation) : null
                     const coInchargeName = meta.co_incharge_name ? String(meta.co_incharge_name) : null
-                    const liveStatus = checkPeriod !== null ? (labSlotMap.get(labId) || labSlotMap.get(String(meta.room_id || ''))) : null
+                    const liveStatus = checkPeriod !== null ? getLiveLabStatus(record) : null
 
                     return (
                       <tr
@@ -5936,8 +6106,56 @@ function LaboratoriesRegisterView({
             </div>
           </Panel>
 
-          {/* Active Incident Registry Table */}
-          <div className="overflow-auto max-h-[calc(100vh-360px)] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
+          {/* Mobile Incident Cards (< md) */}
+          <div className="md:hidden space-y-2.5 stagger-grid">
+            {filteredIncidents.length === 0 ? (
+              <Panel className="p-6 text-center text-xs text-[#7a898c]">
+                No laboratory incidents matching active criteria.
+              </Panel>
+            ) : (
+              filteredIncidents.map((inc) => {
+                const isClosed = inc.status === 'RESOLVED' || inc.status === 'CLOSED'
+                return (
+                  <Panel key={`m-inc-${inc.incident_id}`} className="p-3.5 space-y-2 border border-[#dce4e3] dark:border-[#124349]">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc]">
+                          {inc.incident_id} · {inc.department_id}
+                        </span>
+                        <h4 className="mt-0.5 text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">
+                          {inc.lab_name || inc.lab_id}
+                        </h4>
+                        <span className="text-[11px] font-medium text-[#526164] dark:text-[#8ea5a3]">
+                          {inc.equipment_affected || 'General Infrastructure'}
+                        </span>
+                      </div>
+                      <span className={`shrink-0 font-mono text-[9px] font-bold px-2 py-0.5 rounded ${isClosed
+                          ? 'bg-emerald-100 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                        }`}>
+                        {inc.status}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">{inc.description}</p>
+                    <div className="flex items-center justify-between pt-2 border-t border-[#edf2f1] dark:border-[#124349] text-[10px] text-[#647376]">
+                      <span>{inc.severity} · {inc.reporter_name}</span>
+                      {canManageIncidents && (
+                        <button
+                          onClick={() => setResolvingIncident(inc)}
+                          className="rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc]"
+                        >
+                          Update Status
+                        </button>
+                      )}
+                    </div>
+                  </Panel>
+                )
+              })
+            )}
+          </div>
+
+          {/* Active Incident Registry Table (Desktop md+) */}
+          <div className="hidden md:block overflow-auto max-h-[calc(100vh-360px)] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
             <table className="w-full min-w-[900px] border-collapse text-left text-xs">
               <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#031d21]">
                 <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
@@ -8833,7 +9051,97 @@ function DepartmentsDirectoryView({
         </div>
       </Panel>
 
-      <div className="overflow-x-auto rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
+      {/* Mobile Department Cards (< md) */}
+      <div className="md:hidden space-y-2.5 stagger-grid">
+        {filtered.length === 0 ? (
+          <Panel className="p-6 text-center text-xs text-[#7a898c]">
+            No academic departments matched the active filter.
+          </Panel>
+        ) : (
+          filtered.map((r) => {
+            const meta = r.meta || {}
+            const deptId = String(meta.department_id || r.id).toUpperCase()
+            const schoolId = String(meta.school_id || '')
+            const rawHod = String(meta.hod_name || '')
+            const hodName =
+              rawHod && rawHod !== 'Department Head (Editable)'
+                ? rawHod
+                : meta.assigned_hod_name
+                  ? String(meta.assigned_hod_name)
+                  : `Department Head (${deptId})`
+            const facultyCount = Number(meta.faculty_count ?? 0)
+            const labCount = Number(meta.laboratory_count ?? meta.laboratories_count ?? 0)
+            return (
+              <Panel key={`m-dept-${r.id}`} className="p-3.5 space-y-2 border border-[#dce4e3] dark:border-[#124349]">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
+                      {deptId}{schoolId ? ` · ${schoolId}` : ''}
+                    </span>
+                    <h4 className="mt-1 text-xs font-bold text-[#003135] dark:text-[#e0f2fe]">{r.title}</h4>
+                    <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3] block">HOD: {hodName}</span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[10px] font-semibold text-[#08747c] dark:text-[#55d6dc]">
+                    {facultyCount} Fac · {labCount} Labs
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-[#edf2f1] dark:border-[#124349]">
+                  <button
+                    type="button"
+                    onClick={() => onSelectDept(deptId)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#024950] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                  >
+                    <Building2 size={11} /> Facilities
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('labs')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2.5 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc] cursor-pointer"
+                  >
+                    <FlaskConical size={11} /> Labs
+                  </button>
+                  {canEditDept(deptId, schoolId) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalError(null)
+                        setDeptModal({
+                          mode: 'edit',
+                          department_id: deptId,
+                          school_id: schoolId,
+                          name: r.title,
+                          description: String(meta.description || ''),
+                          hod_name: String(meta.hod_name || ''),
+                          contact_email: String(meta.contact_email || ''),
+                          contact_phone: String(meta.contact_phone || ''),
+                        })
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2 py-1 text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] cursor-pointer"
+                    >
+                      <Pencil size={11} /> Edit
+                    </button>
+                  )}
+                  {canDeleteDept && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalError(null)
+                        setDeletingDept({ id: deptId, name: r.title })
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-900/40 px-2 py-1 text-[11px] font-semibold text-red-600 cursor-pointer"
+                    >
+                      <Trash2 size={11} /> Delete
+                    </button>
+                  )}
+                </div>
+              </Panel>
+            )
+          })
+        )}
+      </div>
+
+      {/* Desktop Departments Table (md+) */}
+      <div className="hidden md:block overflow-x-auto rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
         <table className="w-full min-w-[820px] border-collapse text-left text-xs stagger-table">
           <thead>
             <tr className="border-b border-[#dce4e3] dark:border-[#124349] bg-[#f7f9f9] dark:bg-[#031d21]">
@@ -10381,7 +10689,6 @@ function UserAccountFormModal({
                 ))}
               </select>
             </div>
-            <div>
               <label className={FORM_LABEL_CLASS}>
                 {isEdit ? 'New Password (blank = keep)' : 'Password *'}
               </label>
@@ -11383,8 +11690,90 @@ function FeedbackLogsTableView({
         </div>
       </Panel>
 
-      {/* Table */}
-      <div className="overflow-auto max-h-[calc(100vh-350px)] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
+      {/* Mobile Feedback Cards (< md) */}
+      <div className="md:hidden space-y-2.5 stagger-grid">
+        {filtered.length === 0 ? (
+          <Panel className="p-6 text-center text-xs text-[#7a898c]">
+            No feedback tickets found.
+          </Panel>
+        ) : (
+          filtered.map((r) => {
+            const meta = r.meta || {}
+            const feedbackId = String(meta.feedback_id || r.id)
+            const rating = Number(meta.rating || 5)
+            const category = String(meta.category || 'FEEDBACK').replaceAll('_', ' ')
+            const author = String(meta.user_name || 'Campus Member')
+            const dept = String(meta.department_id || 'CSE')
+            const comments = meta.comments ? String(meta.comments) : null
+            const ticketStatus = String(meta.status || r.status || 'PENDING').toUpperCase()
+            const isFinal = ticketStatus === 'IMPLEMENTED' || ticketStatus === 'DISMISSED'
+            return (
+              <Panel key={`m-fb-${r.id}`} className="p-3.5 space-y-2 border border-[#dce4e3] dark:border-[#124349]">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc]">
+                      {feedbackId} · {dept} · {category}
+                    </span>
+                    <h4 className="mt-0.5 text-xs font-bold text-[#003135] dark:text-[#e0f2fe]">{r.title}</h4>
+                  </div>
+                  <span className={`shrink-0 font-mono text-[9px] font-bold px-2 py-0.5 rounded ${
+                    ticketStatus === 'IMPLEMENTED'
+                      ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                      : ticketStatus === 'REVIEWED'
+                      ? 'bg-sky-100 dark:bg-sky-900/40 text-sky-800 dark:text-sky-300'
+                      : 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300'
+                  }`}>
+                    {ticketStatus}
+                  </span>
+                </div>
+                {comments && <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3] line-clamp-2">{comments}</p>}
+                <div className="flex items-center justify-between pt-2 border-t border-[#edf2f1] dark:border-[#124349] text-[11px]">
+                  <span className="text-[#647376] dark:text-[#8ea5a3]">{author} · {'★'.repeat(rating)}</span>
+                  {canUpdateStatus && (
+                    <div className="flex items-center gap-1.5">
+                      {!isFinal && ticketStatus === 'PENDING' && (
+                        <button
+                          type="button"
+                          disabled={actioningId === feedbackId}
+                          onClick={() => handleStatusChange(feedbackId, 'REVIEWED')}
+                          className="rounded-md border border-[#d6dfde] dark:border-[#124349] px-2 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc] cursor-pointer"
+                        >
+                          Review
+                        </button>
+                      )}
+                      {!isFinal && (
+                        <button
+                          type="button"
+                          disabled={actioningId === feedbackId}
+                          onClick={() => handleStatusChange(feedbackId, 'IMPLEMENTED')}
+                          className="rounded-md bg-[#024950] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                        >
+                          Resolve
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={actioningId === feedbackId}
+                        onClick={() => {
+                          setDeletingFeedbackError(null)
+                          setDeletingFeedback({ id: feedbackId, title: `${feedbackId} — ${r.title}` })
+                        }}
+                        aria-label="Delete feedback ticket"
+                        className="rounded-md border border-red-200 dark:border-red-900/40 p-1 text-red-600 cursor-pointer"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </Panel>
+            )
+          })
+        )}
+      </div>
+
+      {/* Desktop Table (md+) */}
+      <div className="hidden md:block overflow-auto max-h-[calc(100vh-350px)] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
         <table className="w-full min-w-[980px] border-collapse text-left text-xs">
           <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#031d21]">
             <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
@@ -11726,7 +12115,152 @@ function RecommendationsTableView({
         </div>
       </Panel>
 
-      <div className="overflow-auto max-h-[calc(100vh-345px)] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
+      {/* Mobile Recommendations Cards (< md) */}
+      <div className="md:hidden space-y-2.5 stagger-grid">
+        {recResource.loading && !recData ? (
+          <Panel className="p-6 text-center text-xs text-[#647376] dark:text-[#8ea5a3] flex items-center justify-center gap-2">
+            <LoaderCircle size={14} className="animate-spin text-[#08747c]" />
+            Computing zero-collision faculty and facility recommendations...
+          </Panel>
+        ) : activeTab === 'FACULTY' ? (
+          facultyList.length === 0 ? (
+            <Panel className="p-6 text-center text-xs text-[#7a898c]">
+              No free faculty available for {day} Period {period} under current filter.
+            </Panel>
+          ) : (
+            facultyList.map((f) => (
+              <Panel key={`m-rec-fac-${f.staff_id}`} className="p-3.5 space-y-2.5 border border-[#dce4e3] dark:border-[#124349]">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <FacultyAvatar name={f.full_name} photo={f.photo_url || null} size="sm" />
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-bold text-[#003135] dark:text-slate-100 truncate">{f.full_name}</h4>
+                      <span className="font-mono text-[10px] text-[#08747c] dark:text-[#55d6dc] block truncate">{f.staff_id} · {f.department_id}</span>
+                      <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3] block truncate">{f.designation}</span>
+                    </div>
+                  </div>
+                  <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-900/40 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 size={10} /> FREE
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-[#edf2f1] dark:border-[#124349]">
+                  {onInspectFaculty && (
+                    <button
+                      type="button"
+                      onClick={() => onInspectFaculty(f.staff_id, f.full_name)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc] cursor-pointer"
+                    >
+                      <CalendarDays size={11} /> Timetable
+                    </button>
+                  )}
+                  {onAssignSubstitute && (
+                    <button
+                      type="button"
+                      onClick={() => onAssignSubstitute(f.staff_id, day, period)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#08747c] hover:bg-[#003135] text-white px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                    >
+                      <UserCheck size={11} /> Assign Sub
+                    </button>
+                  )}
+                </div>
+              </Panel>
+            ))
+          )
+        ) : activeTab === 'LABS' ? (
+          labList.length === 0 ? (
+            <Panel className="p-6 text-center text-xs text-[#7a898c]">
+              All practical laboratories are occupied during {day} Period {period}.
+            </Panel>
+          ) : (
+            labList.map((l) => (
+              <Panel key={`m-rec-lab-${l.lab_id}`} className="p-3.5 space-y-2 border border-[#dce4e3] dark:border-[#124349]">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
+                        {l.department_id}
+                      </span>
+                      <span className="font-mono text-[10px] text-[#647376] dark:text-[#8ea5a3]">{l.room_number || l.room_id}</span>
+                    </div>
+                    <h4 className="mt-1 text-xs font-bold text-[#003135] dark:text-slate-100">{l.name}</h4>
+                    <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3] block">
+                      {l.capacity} seats {l.incharge_name ? `· Custodian: ${l.incharge_name}` : ''}
+                    </span>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-emerald-100 dark:bg-emerald-900/40 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    VACANT
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-[#edf2f1] dark:border-[#124349]">
+                  <button
+                    type="button"
+                    onClick={() => setScheduleFacility({ id: l.room_id, name: l.name })}
+                    className="rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc]"
+                  >
+                    Timetable
+                  </button>
+                  {onBookVacantSlot && (
+                    <button
+                      type="button"
+                      onClick={() => onBookVacantSlot(l.room_id, day, period, l.lab_id)}
+                      className="rounded-lg bg-[#08747c] hover:bg-[#003135] text-white px-2.5 py-1 text-[11px] font-semibold"
+                    >
+                      Book Lab
+                    </button>
+                  )}
+                </div>
+              </Panel>
+            ))
+          )
+        ) : roomList.length === 0 ? (
+          <Panel className="p-6 text-center text-xs text-[#7a898c]">
+            All lecture classrooms are occupied during {day} Period {period}.
+          </Panel>
+        ) : (
+          roomList.map((r) => (
+            <Panel key={`m-rec-room-${r.room_id}`} className="p-3.5 space-y-2 border border-[#dce4e3] dark:border-[#124349]">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
+                      {r.department_id}
+                    </span>
+                    <span className="font-mono text-[10px] text-[#647376] dark:text-[#8ea5a3]">{r.room_id}</span>
+                  </div>
+                  <h4 className="mt-1 text-xs font-bold text-[#003135] dark:text-slate-100">{r.room_number}</h4>
+                  <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3] block">
+                    {r.capacity} seats · {r.facilities_description || 'Smart Board & Audio Visual'}
+                  </span>
+                </div>
+                <span className="shrink-0 rounded-full bg-emerald-100 dark:bg-emerald-900/40 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  VACANT
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-[#edf2f1] dark:border-[#124349]">
+                <button
+                  type="button"
+                  onClick={() => setScheduleFacility({ id: r.room_id, name: r.room_number })}
+                  className="rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc]"
+                >
+                  Timetable
+                </button>
+                {onBookVacantSlot && (
+                  <button
+                    type="button"
+                    onClick={() => onBookVacantSlot(r.room_id, day, period, null)}
+                    className="rounded-lg bg-[#08747c] hover:bg-[#003135] text-white px-2.5 py-1 text-[11px] font-semibold"
+                  >
+                    Book Room
+                  </button>
+                )}
+              </div>
+            </Panel>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Recommendations Table (md+) */}
+      <div className="hidden md:block overflow-auto max-h-[calc(100vh-345px)] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
         {recResource.loading && !recData ? (
           <div className="p-8 text-center text-xs text-[#647376] dark:text-[#8ea5a3] flex items-center justify-center gap-2">
             <LoaderCircle size={14} className="animate-spin text-[#08747c]" />
@@ -13230,6 +13764,7 @@ function IngestionAuditStagingTableView({
           <select
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
+            aria-label="Filter uploaded schedules by department"
             className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
           >
             <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} />
@@ -13237,8 +13772,69 @@ function IngestionAuditStagingTableView({
         </div>
       </Panel>
 
-      {/* Table */}
-      <div className="overflow-auto lg:max-h-[calc(100vh-350px)] max-h-[65vh] min-h-[240px] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
+      {/* Mobile Staging Cards (< md) */}
+      <div className="md:hidden space-y-2.5 stagger-grid">
+        {filtered.length === 0 ? (
+          <Panel className="p-6 text-center text-xs text-[#7a898c]">
+            No uploaded timetable files found. Upload an Excel or spreadsheet file above to begin review.
+          </Panel>
+        ) : (
+          filtered.map((r) => {
+            const meta = r.meta || {}
+            const docId = String(meta.doc_id || r.id)
+            const filename = r.title || String(meta.original_filename || 'timetable.xlsx')
+            const status = String(r.status || meta.status || 'STAGED').toUpperCase()
+            const deptId = String(meta.department_id || 'CSE')
+            const semesterLabel = String(meta.semester_label || 'Semester Schedule')
+              .replace(/\b1th Semester\b/i, '1st Semester')
+              .replace(/\b2th Semester\b/i, '2nd Semester')
+              .replace(/\b3th Semester\b/i, '3rd Semester')
+            const totalSlots = Number(meta.total_slots_parsed || 0)
+            const isCommitted = status === 'COMMITTED'
+            return (
+              <Panel key={`m-doc-${r.id}`} className="p-3.5 space-y-2.5 border border-[#dce4e3] dark:border-[#124349]">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc]">
+                      {docId} · {deptId} · {totalSlots} slots
+                    </span>
+                    <h4 className="mt-0.5 text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{filename}</h4>
+                    <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">{semesterLabel}</span>
+                  </div>
+                  <span className={`shrink-0 font-mono text-[9px] font-bold px-2 py-0.5 rounded ${
+                    isCommitted
+                      ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300'
+                  }`}>
+                    {isCommitted ? 'PUBLISHED' : 'DRAFT'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-[#edf2f1] dark:border-[#124349]">
+                  <button
+                    type="button"
+                    onClick={() => setReviewDocId(docId)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#08747c] px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                  >
+                    <Eye size={12} /> {!isCommitted ? 'Review & Alter' : 'Inspect'}
+                  </button>
+                  {!isCommitted && (
+                    <button
+                      disabled={committingDocId === docId}
+                      onClick={() => handleCommit(docId, filename)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#024950] px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-50 cursor-pointer"
+                    >
+                      <CheckCircle2 size={12} /> {committingDocId === docId ? 'Publishing…' : 'Publish'}
+                    </button>
+                  )}
+                </div>
+              </Panel>
+            )
+          })
+        )}
+      </div>
+
+      {/* Desktop Staging Table (md+) */}
+      <div className="hidden md:block overflow-auto lg:max-h-[calc(100vh-350px)] max-h-[65vh] min-h-[240px] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
         <table className="w-full min-w-[900px] border-collapse text-left text-xs">
           <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#031d21]">
             <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
@@ -13655,7 +14251,108 @@ function ContinuousActivityLogMonitor() {
         </div>
       </div>
 
-      <div className="overflow-auto max-h-[340px] rounded-xl border border-[#dce4e3] dark:border-[#2e4656] bg-[#fafcfc] dark:bg-[#111c24]">
+      {/* Mobile Telemetry & Activity Cards (< md) */}
+      <div className="md:hidden space-y-2 max-h-[380px] overflow-y-auto pr-0.5">
+        {activeTab === 'audit' &&
+          (filteredAudit.length === 0 ? (
+            <div className="rounded-xl border border-[#dce4e3] dark:border-[#2e4656] p-5 text-center text-xs text-[#7a898c] dark:text-[#a6bcc9]">
+              No audit trail entries matched your filter yet.
+            </div>
+          ) : (
+            filteredAudit.map((row, idx) => (
+              <div key={`m-audit-${String(row.log_id || idx)}`} className="rounded-xl border border-[#dce4e3] dark:border-[#2e4656] bg-[#fafcfc] dark:bg-[#111c24] p-3 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-block rounded bg-[#ebf7f6] dark:bg-[#1f3240] px-2 py-0.5 font-mono text-[10px] font-bold text-[#08747c] dark:text-[#38e0d2]">
+                    {String(row.action || 'UPDATED').replace(/_/g, ' ')}
+                  </span>
+                  <span className="font-mono text-[10px] text-[#647376] dark:text-[#a6bcc9]">{formatTimestamp(row.timestamp)}</span>
+                </div>
+                <p className="font-semibold text-[#003135] dark:text-[#f4f9fb]">{row.admin_name || 'System Governance'}</p>
+                <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#526164] dark:text-[#d0e0ea]">
+                  <span className="truncate">{row.entity_name || 'Record'} {row.entity_id ? `· ${row.entity_id}` : ''}</span>
+                  <span className="shrink-0 text-[#7a898c]">{row.ip_address || 'Local'}</span>
+                </div>
+              </div>
+            ))
+          ))}
+
+        {activeTab === 'security' &&
+          (filteredSecurity.length === 0 ? (
+            <div className="rounded-xl border border-[#dce4e3] dark:border-[#2e4656] p-5 text-center text-xs text-[#7a898c] dark:text-[#a6bcc9]">
+              No security events matched your filter.
+            </div>
+          ) : (
+            filteredSecurity.map((row, idx) => {
+              const sev = String(row.severity || 'INFO').toUpperCase()
+              const isWarn = ['WARNING', 'HIGH', 'CRITICAL', 'ERROR'].includes(sev)
+              return (
+                <div key={`m-sec-${String(row.id || idx)}`} className="rounded-xl border border-[#dce4e3] dark:border-[#2e4656] bg-[#fafcfc] dark:bg-[#111c24] p-3 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-block rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
+                        isWarn
+                          ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300'
+                          : 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                      }`}
+                    >
+                      {sev}
+                    </span>
+                    <span className="font-mono text-[10px] text-[#647376] dark:text-[#a6bcc9]">{formatTimestamp(row.timestamp)}</span>
+                  </div>
+                  <p className="font-semibold text-[#003135] dark:text-[#f4f9fb]">
+                    {String(row.event_type || 'SECURITY_NOTICE').replace(/_/g, ' ')}
+                  </p>
+                  <p className="font-mono text-[11px] text-[#08747c] dark:text-[#38e0d2] truncate">
+                    {row.user_identifier || 'System'}
+                  </p>
+                  <p className="text-[11px] text-[#526164] dark:text-[#d0e0ea]">
+                    {row.details || 'Verified access check'}
+                  </p>
+                </div>
+              )
+            })
+          ))}
+
+        {activeTab === 'activity' &&
+          (filteredActivity.length === 0 ? (
+            <div className="rounded-xl border border-[#dce4e3] dark:border-[#2e4656] p-5 text-center text-xs text-[#7a898c] dark:text-[#a6bcc9]">
+              No recent workspace activity entries matched your filter.
+            </div>
+          ) : (
+            filteredActivity.map((row, idx) => {
+              const code = Number(row.status_code || 200)
+              const ok = code < 400
+              return (
+                <div key={`m-act-${String(row.id || idx)}`} className="rounded-xl border border-[#dce4e3] dark:border-[#2e4656] bg-[#fafcfc] dark:bg-[#111c24] p-3 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-block rounded bg-[#ebf7f6] dark:bg-[#1f3240] px-2 py-0.5 text-[10px] font-bold text-[#08747c] dark:text-[#38e0d2]">
+                      {mapMethodAction(row.method)}
+                    </span>
+                    <span className="font-mono text-[10px] text-[#647376] dark:text-[#a6bcc9]">{formatTimestamp(row.timestamp)}</span>
+                  </div>
+                  <p className="font-semibold text-[#003135] dark:text-[#f4f9fb]">{mapWorkspacePath(row.path)}</p>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span
+                      className={`inline-block rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
+                        ok
+                          ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-300'
+                      }`}
+                    >
+                      {ok ? `Completed (${code})` : `Notice (${code})`}
+                    </span>
+                    <span className="font-mono text-[#647376] dark:text-[#a6bcc9]">
+                      {typeof row.duration_ms === 'number' ? `${row.duration_ms} ms` : '—'}
+                    </span>
+                  </div>
+                </div>
+              )
+            })
+          ))}
+      </div>
+
+      {/* Desktop Telemetry Table (md+) */}
+      <div className="hidden md:block overflow-auto max-h-[340px] rounded-xl border border-[#dce4e3] dark:border-[#2e4656] bg-[#fafcfc] dark:bg-[#111c24]">
         {activeTab === 'audit' && (
           <table className="w-full min-w-[700px] border-collapse text-left text-xs">
             <thead className="sticky top-0 z-10 bg-[#f2f6f6] dark:bg-[#1f3240]">
@@ -13862,7 +14559,44 @@ function SystemHealthAuditTableView({
 
   return (
     <div className="space-y-4">
-      <div className="overflow-x-auto rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
+      {/* Mobile System Health Cards (< md) */}
+      <div className="md:hidden space-y-2.5 stagger-grid">
+        {records.length === 0 ? (
+          <Panel className="p-6 text-center text-xs text-[#7a898c]">
+            Probing institutional telemetry...
+          </Panel>
+        ) : (
+          records.map((r) => {
+            const row = formatHealthRow(r)
+            return (
+              <Panel key={`m-health-${r.id}`} className="p-3.5 space-y-2 border border-[#dce4e3] dark:border-[#124349]">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h4 className="text-xs font-bold text-[#003135] dark:text-[#55d6dc]">{row.service}</h4>
+                    <p className="mt-0.5 text-[11px] text-[#526164] dark:text-[#8ea5a3]">{row.description}</p>
+                  </div>
+                  <span className={`shrink-0 inline-block font-mono text-[9px] font-bold px-2 py-0.5 rounded ${
+                    row.healthy
+                      ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-300'
+                  }`}>
+                    {row.healthy ? 'OPTIMAL' : 'ATTENTION'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#edf2f1] dark:border-[#124349] text-[11px]">
+                  <span className="font-mono text-[#003135] dark:text-[#b4c5c4] truncate">{row.value}</span>
+                  <span className="shrink-0 font-semibold text-emerald-700 dark:text-emerald-300">
+                    Verified Ready
+                  </span>
+                </div>
+              </Panel>
+            )
+          })
+        )}
+      </div>
+
+      {/* Desktop System Health Table (md+) */}
+      <div className="hidden md:block overflow-x-auto rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
         <table className="w-full min-w-[800px] border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-[#dce4e3] dark:border-[#124349] bg-[#f7f9f9] dark:bg-[#031d21]">
@@ -14067,10 +14801,12 @@ function TimetableIngestionHeader({
 
       <div className="pt-2 border-t border-[#edf2f1] dark:border-[#124349] space-y-2.5">
         <div>
-          <label className="block text-[10px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
+          <label htmlFor="ingestion-target-dept" className="block text-[10px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
             Target Academic Department
           </label>
           <select
+            id="ingestion-target-dept"
+            aria-label="Target Academic Department"
             value={selectedDept}
             onChange={(e) => setSelectedDept(e.target.value)}
             disabled={!['SUPER_ADMIN', 'DEAN'].includes(user.role)}
@@ -14534,6 +15270,20 @@ function BlockchainAuditLedgerPanel() {
    OPERATING BELL SIMULATOR RAIL
    ========================================================================= */
 
+export function getAvatarInitials(fullName?: string): string {
+  const clean = String(fullName || '')
+    .replace(/\([^)]*\)/g, '')
+    .trim()
+  const chars = clean
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((n) => n[0])
+    .slice(0, 2)
+    .join('')
+    .toUpperCase()
+  return chars || 'GM'
+}
+
 export function OperatingBellSimulatorRail({
   currentPeriod,
   simulatedPeriod,
@@ -14546,50 +15296,55 @@ export function OperatingBellSimulatorRail({
   const periods = [1, 2, 3, 4, 5, 6, 7]
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
-      <div className="flex items-center gap-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
-        <Clock size={13} />
-        <span>Bell Rail:</span>
+    <div className="flex flex-col sm:flex-row sm:items-center gap-2 p-2.5 rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
+      <div className="flex items-center justify-between gap-2 sm:contents">
+        <div className="flex shrink-0 items-center gap-1.5 px-1 sm:px-2 text-[10px] font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+          <Clock size={13} aria-hidden="true" />
+          <span>Bell Rail</span>
+        </div>
+        <div className="sm:order-last sm:ml-auto shrink-0 flex items-center">
+          {simulatedPeriod !== null ? (
+            <span className="text-[10px] sm:text-[11px] font-semibold text-[#b57a1e] dark:text-[#f3bf67] bg-[#fef9ee] dark:bg-[#2e210a] px-2 py-0.5 rounded-md border border-[#f4ddaa] dark:border-[#5a4214] whitespace-nowrap">
+              Simulating P{simulatedPeriod}
+            </span>
+          ) : (
+            <span className="text-[10px] sm:text-[11px] font-semibold text-[#1b6d53] dark:text-[#45c39c] flex items-center gap-1.5 bg-[#f0f9f5] dark:bg-[#062c23] px-2 py-0.5 rounded-md border border-[#c3e8d8] dark:border-[#0e5c49] whitespace-nowrap">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#1b6d53] dark:bg-[#45c39c] animate-pulse" />
+              Live Schedule{currentPeriod ? ` · P${currentPeriod}` : ''}
+            </span>
+          )}
+        </div>
       </div>
-      <button
-        type="button"
-        onClick={() => onSelectPeriod(null)}
-        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-          simulatedPeriod === null
-            ? 'bg-[#003135] text-white dark:bg-[#0fa4af] dark:text-white shadow-xs'
-            : 'text-[#647376] dark:text-[#8ea5a3] hover:bg-[#edf2f1] dark:hover:bg-[#072d32]'
-        }`}
-      >
-        LIVE
-      </button>
-      {periods.map((p) => {
-        const isSelected = simulatedPeriod === p
-        return (
-          <button
-            key={p}
-            type="button"
-            onClick={() => onSelectPeriod(p)}
-            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              isSelected
-                ? 'bg-[#08747c] text-white dark:bg-[#55d6dc] dark:text-[#003135] shadow-xs font-bold'
-                : 'text-[#647376] dark:text-[#8ea5a3] hover:bg-[#edf2f1] dark:hover:bg-[#072d32]'
-            }`}
-          >
-            P{p}
-          </button>
-        )
-      })}
-      <div className="ml-auto flex items-center gap-2 pr-1">
-        {simulatedPeriod !== null ? (
-          <span className="text-[11px] font-medium text-[#b57a1e] dark:text-[#f3bf67] bg-[#fef9ee] dark:bg-[#2e210a] px-2 py-0.5 rounded-md border border-[#f4ddaa] dark:border-[#5a4214]">
-            Simulating Period {simulatedPeriod}
-          </span>
-        ) : (
-          <span className="text-[11px] font-medium text-[#1b6d53] dark:text-[#45c39c] flex items-center gap-1.5 bg-[#f0f9f5] dark:bg-[#062c23] px-2 py-0.5 rounded-md border border-[#c3e8d8] dark:border-[#0e5c49]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#1b6d53] dark:bg-[#45c39c] animate-pulse" />
-            Active Real-Time Schedule
-          </span>
-        )}
+
+      <div className="grid grid-cols-8 sm:flex sm:items-center gap-1 sm:gap-1.5 w-full sm:w-auto">
+        <button
+          type="button"
+          onClick={() => onSelectPeriod(null)}
+          className={`py-1.5 sm:px-2.5 sm:py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer text-center ${
+            simulatedPeriod === null
+              ? 'bg-[#003135] text-white dark:bg-[#0fa4af] dark:text-white shadow-xs'
+              : 'bg-[#f4f7f6] sm:bg-transparent dark:bg-[#072d32] sm:dark:bg-transparent text-[#647376] dark:text-[#8ea5a3] hover:bg-[#edf2f1] dark:hover:bg-[#072d32]'
+          }`}
+        >
+          LIVE
+        </button>
+        {periods.map((p) => {
+          const isSelected = simulatedPeriod === p
+          return (
+            <button
+              key={p}
+              type="button"
+              onClick={() => onSelectPeriod(p)}
+              className={`py-1.5 sm:px-2.5 sm:py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer text-center ${
+                isSelected
+                  ? 'bg-[#08747c] text-white dark:bg-[#55d6dc] dark:text-[#003135] shadow-xs font-bold'
+                  : 'bg-[#f4f7f6] sm:bg-transparent dark:bg-[#072d32] sm:dark:bg-transparent text-[#647376] dark:text-[#8ea5a3] hover:bg-[#edf2f1] dark:hover:bg-[#072d32]'
+              }`}
+            >
+              P{p}
+            </button>
+          )
+        })}
       </div>
     </div>
   )
@@ -14694,7 +15449,7 @@ function StudentOverviewDeck({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/10 text-base font-bold border border-white/20">
-              {user.fullName.split(' ').map((n) => n[0]).slice(0, 2).join('')}
+              {getAvatarInitials(user.fullName)}
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -14894,8 +15649,10 @@ function FacultyOverviewDeck({
       full_name: string
       designation: string
       department_id: string
-      weekly_workload: number
-      max_workload: number
+      total_periods_per_week?: number
+      max_recommended_periods?: number
+      weekly_workload?: number
+      max_workload?: number
       is_overloaded: boolean
     }>
   }>(`/api/v1/timetables/faculty-workload?department=${encodeURIComponent(dept)}`)
@@ -14919,8 +15676,8 @@ function FacultyOverviewDeck({
     )
   }, [workloadRes.data, user])
 
-  const assignedHrs = myWorkload?.weekly_workload ?? 0
-  const maxHrs = myWorkload?.max_workload || 18
+  const assignedHrs = myWorkload?.total_periods_per_week ?? myWorkload?.weekly_workload ?? 0
+  const maxHrs = myWorkload?.max_recommended_periods ?? myWorkload?.max_workload ?? 18
   const pct = Math.min(100, Math.round((assignedHrs / maxHrs) * 100))
 
   return (
@@ -14930,7 +15687,7 @@ function FacultyOverviewDeck({
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/10 text-base font-bold backdrop-blur-xs border border-white/20">
-              {user.fullName.split(' ').map((n) => n[0]).slice(0, 2).join('')}
+              {getAvatarInitials(user.fullName)}
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -16016,8 +16773,8 @@ function CoordinatorOverviewDeck({
               <CalendarDays size={24} className="text-[#55d6dc]" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#55d6dc] text-[#003135] uppercase">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#55d6dc] text-[#003135] uppercase whitespace-nowrap shrink-0">
                   Academic Coordinator
                 </span>
                 <span className="text-xs text-white/80">Autonomous Scheduling Control</span>
@@ -16127,8 +16884,8 @@ function LabTechOverviewDeck({
               <FlaskConical size={24} className="text-[#55d6dc]" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#55d6dc] text-[#003135] uppercase">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#55d6dc] text-[#003135] uppercase whitespace-nowrap shrink-0">
                   Technical Operations
                 </span>
                 <span className="text-xs text-white/80">Laboratory & Equipment Registry</span>
@@ -16227,43 +16984,25 @@ function LabTechOverviewDeck({
         </Panel>
       )}
 
-      {/* Laboratories Registry */}
-      <div>
-        <div className="flex items-center justify-between mb-3">
+      {/* Assigned Labs Summary Card (Full registry lives in Laboratories tab to avoid duplication) */}
+      <Panel className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border border-[#dce4e3] dark:border-[#124349]">
+        <div>
           <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
             <FlaskConical size={14} />
-            Institutional Laboratories Registry
+            Assigned Laboratories Summary ({(labsRes.data?.data || []).length} Labs)
           </h3>
-          <button
-            type="button"
-            onClick={() => onNavigate('labs')}
-            className="text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
-          >
-            All Laboratories
-          </button>
+          <p className="mt-0.5 text-xs text-[#647376] dark:text-[#8ea5a3]">
+            Check real-time period vacancies, manage equipment incidents, or inspect custodian schedules inside the dedicated Laboratories workspace.
+          </p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {(labsRes.data?.data || []).map((lab: any) => (
-            <Panel key={lab.lab_id} className="p-4 flex flex-col justify-between">
-              <div>
-                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#edf2f1] dark:bg-[#072d32] text-[#076970] dark:text-[#55d6dc]">
-                  {lab.department_id || 'LAB'}
-                </span>
-                <h4 className="mt-2 text-xs font-bold text-[#003135] dark:text-[#e0f2fe]">
-                  {lab.name}
-                </h4>
-                <p className="mt-1 text-[11px] text-[#647376] dark:text-[#8ea5a3]">
-                  Room: {lab.room_id || 'Lab Complex'} · Capacity: {lab.capacity || 70} Systems
-                </p>
-              </div>
-              <div className="mt-3 pt-2 border-t border-[#e8efee] dark:border-[#0e3b40] flex items-center justify-between text-[10px]">
-                <span className="text-[#7a898c]">{lab.incharge_name || 'Staff In-Charge'}</span>
-                <span className="font-bold text-[#1b6d53] dark:text-[#45c39c] uppercase">Operational</span>
-              </div>
-            </Panel>
-          ))}
-        </div>
-      </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('labs')}
+          className="shrink-0 w-full sm:w-auto px-3.5 py-2 rounded-lg bg-[#08747c] text-white text-xs font-bold hover:bg-[#003135] transition cursor-pointer"
+        >
+          Open Laboratories Workspace
+        </button>
+      </Panel>
     </div>
   )
 }
@@ -16327,7 +17066,7 @@ function DeanOverviewDeck({
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#55d6dc] text-[#003135] uppercase">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#55d6dc] text-[#003135] uppercase whitespace-nowrap shrink-0">
                   Executive Dean
                 </span>
                 <span className="text-xs text-white/80">
@@ -16560,56 +17299,29 @@ function SuperAdminOverviewDeck({
   return (
     <div className="space-y-4">
       {/* Executive Root Command Banner */}
-      <Panel tone="inverse" className="p-4 sm:p-5">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/10 text-xl font-bold backdrop-blur-xs border border-white/20">
-              <ShieldCheck size={24} className="text-[#55d6dc]" />
+      <Panel tone="inverse" className="p-3.5 sm:p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="grid h-10 w-10 sm:h-12 sm:w-12 shrink-0 place-items-center rounded-xl sm:rounded-2xl bg-white/10 font-bold backdrop-blur-xs border border-white/20">
+              <ShieldCheck size={22} className="text-[#55d6dc]" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#55d6dc] text-[#003135] uppercase tracking-wider">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#55d6dc] text-[#003135] uppercase tracking-wider whitespace-nowrap shrink-0">
                   System Administrator
                 </span>
-                <span className="text-xs text-white/80 font-medium">Root Academic Command &amp; Infrastructure</span>
+                <span className="text-[11px] sm:text-xs text-white/80 font-medium">Root Academic Command</span>
               </div>
-              <h2 className="mt-1 text-lg font-bold text-white tracking-tight">Executive Institutional Command Center</h2>
-              <p className="text-xs text-white/70">
-                GMR Institute of Technology · {dbStats?.departmentsCount ?? departments.length} Autonomous Departments · Verified Institutional Governance
+              <h2 className="mt-1 text-base sm:text-lg font-bold text-white tracking-tight">Executive Institutional Command Center</h2>
+              <p className="text-[11px] sm:text-xs text-white/75">
+                GMR Institute of Technology · {dbStats?.departmentsCount ?? departments.length} Autonomous Departments · Real-Time Campus Operations
               </p>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigate('departments')}
-              className="px-3.5 py-2 rounded-lg bg-white text-[#003135] text-xs font-bold hover:bg-[#eaf5f4] btn-interactive shadow-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <Building2 size={14} />
-              All Departments
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('telemetry')}
-              className="px-3.5 py-2 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 btn-interactive backdrop-blur-xs border border-white/20 flex items-center gap-1.5 cursor-pointer"
-            >
-              <Activity size={14} />
-              System Health
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('users')}
-              className="px-3.5 py-2 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs border border-white/20 flex items-center gap-1.5 cursor-pointer"
-            >
-              <UserRoundCog size={14} />
-              User Governance
-            </button>
           </div>
         </div>
 
         {/* Real Telemetry Metric Grid */}
-        <div className="mt-4 pt-3.5 border-t border-white/15 grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="mt-3.5 pt-3 border-t border-white/15 grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
           <div className="rounded-xl bg-white/10 dark:bg-black/25 p-3 border border-white/10 flex items-center gap-3">
             <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#55d6dc]/20 text-[#55d6dc]">
               <Building2 size={18} />
@@ -16665,68 +17377,75 @@ function SuperAdminOverviewDeck({
 
       {/* Main 2-Column Cockpit Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* Left Column: All Academic Departments Hub */}
+        {/* Left Column: Live Running Classes Across Campus */}
         <Panel className="p-4 lg:col-span-7 flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-3 pb-2 border-b border-[#edf2f1] dark:border-[#124349]">
+          <div className="flex items-center justify-between gap-2 mb-3 pb-2 border-b border-[#edf2f1] dark:border-[#124349]">
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
-                <Building2 size={14} />
-                All {departments.length} Academic Departments
+                <Clock size={14} />
+                Live Running Sessions (Period {clockState.period || 1})
               </h3>
               <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
-                Curricular statistics, faculty strength, and schedule inspection
+                Real-time active theory &amp; lab cohorts across campus right now
               </p>
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('departments')}
-              className="text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
+              onClick={() => onNavigate('availability')}
+              className="shrink-0 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
             >
-              Full Directory
+              Space Matrix
             </button>
           </div>
 
-          <div className="overflow-y-auto lg:max-h-[calc(100vh-520px)] max-h-[65vh] min-h-[220px] pr-1 grid gap-2.5 sm:grid-cols-2">
-            {departments.map((dept: any) => (
-              <div
-                key={dept.department_id}
-                className="p-3 rounded-xl flex flex-col justify-between hover:shadow-xs transition border border-[#dce4e3] dark:border-[#124349] bg-[#fafcfb] dark:bg-[#072a2f]"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#e8efee] dark:bg-[#07363d] text-[#076970] dark:text-[#55d6dc]">
-                      {dept.department_id}
-                    </span>
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#eaf5f0] text-[#1b6d53] dark:bg-[#072b22] dark:text-[#45c39c] uppercase">
-                      Autonomous
-                    </span>
-                  </div>
-                  <h4 className="mt-1 text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">
-                    {dept.name}
-                  </h4>
-                  <div className="mt-1 text-[10px] text-[#526164] dark:text-[#a0c2bf] truncate">
-                    <strong>HOD:</strong> {dept.hod_name}
-                  </div>
+          {(() => {
+            const running = extractLiveClasses(liveClassesRes.data)
+            if (liveClassesRes.loading && !liveClassesRes.data) {
+              return (
+                <div className="p-6 text-center text-xs text-[#7a898c] flex items-center justify-center gap-2">
+                  <LoaderCircle size={14} className="animate-spin text-[#08747c]" />
+                  Loading live campus classes...
                 </div>
-
-                <div className="mt-2.5 pt-2 border-t border-[#edf2f1] dark:border-[#124349] flex items-center justify-between text-[10px]">
-                  <span className="text-[#7a898c]">
-                    {dept.faculty_count ?? 0} Faculty · {dept.laboratories_count ?? 0} Labs
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      window.dispatchEvent(new CustomEvent('gmritdu:select-dept', { detail: { department: dept.department_id } }))
-                      onNavigate('availability')
-                    }}
-                    className="font-bold text-[#08747c] dark:text-[#55d6dc] hover:underline flex items-center gap-0.5 cursor-pointer"
+              )
+            }
+            if (running.length === 0) {
+              return (
+                <div className="rounded-xl border border-dashed border-[#d6dfde] dark:border-[#124349] p-6 text-center space-y-2">
+                  <p className="text-xs font-semibold text-[#003135] dark:text-[#e0f2fe]">
+                    No active scheduled sessions during {clockState.day} Period {clockState.period || 1}.
+                  </p>
+                  <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
+                    Use the Bell Rail above to inspect any period (P1–P7), or manage department schedules from Academic Departments.
+                  </p>
+                </div>
+              )
+            }
+            return (
+              <div className="overflow-y-auto max-h-[340px] pr-1 grid gap-2 sm:grid-cols-2">
+                {running.slice(0, 12).map((cls: any, idx: number) => (
+                  <div
+                    key={String(cls.slot_id || cls.section_id || idx)}
+                    className="p-3 rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-[#fafcfb] dark:bg-[#072a2f] space-y-1"
                   >
-                    Facilities <ChevronRight size={11} />
-                  </button>
-                </div>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
+                        {cls.department_id || 'CSE'} · {cls.section_name || cls.section_id}
+                      </span>
+                      <span className="font-mono text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">
+                        {cls.room_number || cls.location || 'Room'}
+                      </span>
+                    </div>
+                    <h4 className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">
+                      {cls.subject_name || cls.subject_code}
+                    </h4>
+                    <p className="text-[11px] text-[#526164] dark:text-[#a0c2bf] truncate">
+                      {cls.faculty_name || 'Assigned Faculty'}
+                    </p>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )
+          })()}
         </Panel>
 
         {/* Right Column: Live Institutional Governance & Operations Console */}
@@ -18400,14 +19119,29 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
     if (!session?.token) return
     const evt = new EventSource(`/api/v1/notifications/stream?token=${encodeURIComponent(session.token)}`)
 
-    evt.onmessage = () => {
+    const emitSync = () => {
       window.dispatchEvent(new Event('gmritdu:data-change'))
     }
 
-    return () => evt.close()
+    evt.onmessage = emitSync
+    evt.addEventListener('notification', emitSync)
+    evt.addEventListener('booking_change', emitSync)
+    evt.addEventListener('data_change', emitSync)
+
+    return () => {
+      evt.removeEventListener('notification', emitSync)
+      evt.removeEventListener('booking_change', emitSync)
+      evt.removeEventListener('data_change', emitSync)
+      evt.close()
+    }
   }, [])
 
   async function handleLogout() {
+    try {
+      await backendFetch('/api/v1/auth/logout', { method: 'POST' })
+    } catch {
+      // Clear client session even if network request fails
+    }
     if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', '/')
       document.title = 'GMRITDU | Autonomous Academic Management System'
@@ -18454,20 +19188,49 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
     const onNavEvent = (e: any) => {
       if (e.detail?.screen) handleNavigate(e.detail.screen)
     }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDrawerOpen(false)
+        setNotificationsOpen(false)
+        setSupportModalOpen(false)
+      }
+    }
     window.addEventListener('gmritdu:navigate', onNavEvent)
-    return () => window.removeEventListener('gmritdu:navigate', onNavEvent)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('gmritdu:navigate', onNavEvent)
+      window.removeEventListener('keydown', onKeyDown)
+    }
   }, [])
 
   const clock = now ? getScheduleState(now) : null
 
   const matchedNav = useMemo(() => {
     if (!globalSearch.trim()) return []
-    const q = globalSearch.toLowerCase()
-    return navItems.filter((i) => i.label.toLowerCase().includes(q))
+    const q = globalSearch.trim().toLowerCase()
+    const aliases: Record<string, string> = {
+      labs: 'labs practicals laboratory',
+      availability: 'rooms halls seminar spaces free faculty',
+      bookings: 'approvals reservations lab bookings',
+      telemetry: 'health system telemetry audit',
+      people: 'faculty staff workload',
+      substitutions: 'subs leave substitution',
+      ingestion: 'upload publish timetable csv pdf',
+    }
+    return navItems.filter((i) => {
+      const hay = `${i.label} ${i.mobileLabel || ''} ${i.id} ${aliases[i.id] || ''}`.toLowerCase()
+      return hay.includes(q)
+    })
   }, [navItems, globalSearch])
 
   return (
     <div className="min-h-screen bg-[#f3f6f5] dark:bg-[#111c24] text-[#172326] dark:text-[#edf5f8] transition-colors duration-200 max-w-full overflow-x-hidden">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:rounded-lg focus:bg-[#003135] focus:px-3 focus:py-2 focus:text-xs focus:font-bold focus:text-white focus:shadow-lg"
+      >
+        Skip to workspace content
+      </a>
       {/* Top Universal Institutional Header */}
       <header className="fixed inset-x-0 top-0 z-40 flex h-16 items-center justify-between border-b border-[#dce4e3] dark:border-[#2e4656] bg-white/95 dark:bg-[#15222c]/95 px-4 backdrop-blur-md sm:px-6">
         <div className="flex items-center gap-3">
@@ -18503,6 +19266,13 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
             <input
               value={globalSearch}
               onChange={(e) => setGlobalSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && matchedNav.length > 0) {
+                  e.preventDefault()
+                  handleNavigate(matchedNav[0].id)
+                }
+              }}
+              aria-label="Jump to academic workspace"
               placeholder="Jump to academic workspace..."
               className="w-full bg-transparent text-xs outline-none text-[#172326] dark:text-white"
             />
@@ -18644,11 +19414,7 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
             className="flex items-center gap-2 rounded-lg p-1 hover:bg-[#edf2f1] dark:hover:bg-[#072d32] transition"
           >
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#003135] text-xs font-bold text-white">
-              {user.fullName
-                .split(' ')
-                .map((n) => n[0])
-                .slice(0, 2)
-                .join('')}
+              {getAvatarInitials(user.fullName)}
             </span>
             <div className="hidden text-left sm:block">
               <strong className="block max-w-[130px] truncate text-xs font-bold text-[#003135] dark:text-[#55d6dc]">
@@ -18663,12 +19429,13 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
 
       {/* Left Sidebar Navigation */}
       <aside
-        aria-hidden={isMobileViewport && !drawerOpen}
+        aria-label="Primary sidebar navigation"
+        inert={isMobileViewport && !drawerOpen}
         className={`fixed top-0 bottom-0 left-0 z-50 flex w-64 flex-col bg-[#002d31] dark:bg-gradient-to-b dark:from-[#0c373d] dark:via-[#102933] dark:to-[#111c24] dark:border-r dark:border-[#264a52] p-4 text-white transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] lg:top-16 lg:z-30 lg:w-60 ${
           drawerOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full lg:translate-x-0'
         }`}
       >
-        <div className="mb-4 flex items-center justify-between lg:hidden">
+        <div className="mb-3 flex items-center justify-between lg:hidden">
           <div className="flex items-center gap-2">
             <BrandMark />
             <strong className="text-sm font-bold">GMRITDU</strong>
@@ -18681,6 +19448,41 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
           >
             <X size={18} />
           </button>
+        </div>
+
+        {/* Mobile Quick Search inside Drawer */}
+        <div className="mb-3 lg:hidden">
+          <div className="relative">
+            <Search size={13} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-[#87a6a4]" />
+            <input
+              value={globalSearch}
+              onChange={(e) => setGlobalSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && matchedNav.length > 0) {
+                  e.preventDefault()
+                  handleNavigate(matchedNav[0].id)
+                }
+              }}
+              aria-label="Jump to module"
+              placeholder="Jump to module..."
+              className="h-9 w-full rounded-lg border border-white/15 bg-white/10 pl-8 pr-2.5 text-xs text-white placeholder:text-[#9bbec0] outline-none focus:border-[#55d6dc]"
+            />
+          </div>
+          {matchedNav.length > 0 && (
+            <div className="mt-1.5 rounded-lg border border-white/15 bg-[#012226] p-1 space-y-0.5">
+              {matchedNav.slice(0, 5).map((item) => (
+                <button
+                  key={`drawer-match-${item.id}`}
+                  type="button"
+                  onClick={() => handleNavigate(item.id)}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-white hover:bg-white/10"
+                >
+                  <item.icon size={13} className="text-[#55d6dc]" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="mb-4 rounded-xl border border-white/10 bg-white/5 p-3">
@@ -18696,18 +19498,19 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
           </strong>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto">
+        <nav aria-label="Workspace modules" className="flex-1 space-y-1 overflow-y-auto">
           {navItems.map(({ id, label, icon: NavIcon }) => (
             <button
               key={id}
               onClick={() => handleNavigate(id)}
-              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-xs font-medium transition ${
+              aria-current={activeScreen === id ? 'page' : undefined}
+              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#55d6dc] ${
                 activeScreen === id
                   ? 'bg-[#0b5055] dark:bg-[#155059] dark:border dark:border-[#38e0d2]/40 text-white shadow-xs font-semibold'
                   : 'text-[#b7ced0] hover:bg-white/10 hover:text-white'
               }`}
             >
-              <NavIcon size={16} />
+              <NavIcon size={16} aria-hidden="true" />
               <span className="truncate">{label}</span>
             </button>
           ))}
@@ -18750,7 +19553,7 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
       )}
 
       {/* Main Workspace Body */}
-      <main className="min-h-screen px-3 pt-16 pb-24 sm:px-5 lg:ml-60 lg:px-6 lg:pb-6">
+      <main id="main-content" tabIndex={-1} className="min-h-screen px-3 pt-16 pb-24 sm:px-5 lg:ml-60 lg:px-6 lg:pb-6 outline-none">
         <div key={activeScreen} className="mx-auto max-w-[1520px] view-enter">
           {activeScreen === 'profile' ? (
             <ProfileScreen user={user} />
@@ -18767,25 +19570,33 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
       </main>
 
       {/* Mobile Bottom Navigation Bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid h-16 grid-cols-4 border-t border-[#dce4e3] dark:border-[#2e4656] bg-white/95 dark:bg-[#15222c]/95 px-2 backdrop-blur-md lg:hidden">
-        {navItems.slice(0, 3).map(({ id, label, icon: NavIcon }) => (
-          <button
-            key={id}
-            onClick={() => handleNavigate(id)}
-            className={`flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition ${
-              activeScreen === id ? 'text-[#08747c] dark:text-[#55d6dc] font-bold' : 'text-[#7a898c]'
-            }`}
-          >
-            <NavIcon size={18} />
-            <span className="truncate max-w-[64px]">{label.split(' ')[0]}</span>
-          </button>
-        ))}
+      <nav aria-label="Mobile quick navigation" className="fixed inset-x-0 bottom-0 z-30 grid min-h-16 grid-cols-4 border-t border-[#dce4e3] dark:border-[#2e4656] bg-white/95 dark:bg-[#15222c]/95 px-1.5 py-1 pb-safe backdrop-blur-md lg:hidden">
+        {navItems.slice(0, 3).map(({ id, label, mobileLabel, icon: NavIcon }) => {
+          const active = activeScreen === id
+          return (
+            <button
+              key={id}
+              onClick={() => handleNavigate(id)}
+              aria-current={active ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-1 rounded-xl mx-0.5 py-1 text-[10px] transition focus-visible:outline-2 focus-visible:outline-[#08747c] ${
+                active
+                  ? 'bg-[#ebf7f6] dark:bg-[#0b3d44] text-[#08747c] dark:text-[#55d6dc] font-bold'
+                  : 'text-[#647376] dark:text-[#8ea5a3] font-medium hover:bg-[#f3f6f5] dark:hover:bg-[#1f3240]'
+              }`}
+            >
+              <NavIcon size={18} aria-hidden="true" />
+              <span className="truncate max-w-[72px]">{mobileLabel || label.split(' ')[0]}</span>
+            </button>
+          )
+        })}
         <button
           onClick={() => setDrawerOpen(true)}
-          className="flex flex-col items-center justify-center gap-1 text-[10px] font-medium text-[#7a898c]"
+          aria-label="All Tabs — Open full navigation menu"
+          aria-expanded={drawerOpen}
+          className="flex flex-col items-center justify-center gap-1 rounded-xl mx-0.5 py-1 text-[10px] font-medium text-[#647376] dark:text-[#8ea5a3] hover:bg-[#f3f6f5] dark:hover:bg-[#1f3240] focus-visible:outline-2 focus-visible:outline-[#08747c]"
         >
-          <Menu size={18} />
-          <span>Menu</span>
+          <Menu size={18} aria-hidden="true" />
+          <span>All Tabs</span>
         </button>
       </nav>
 

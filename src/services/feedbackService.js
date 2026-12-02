@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { db } = require('../config/database');
 const { notifyRole, notifyUser } = require('./notificationService');
+const { getDeanSchoolScope } = require('./departmentService');
 
 async function submitFeedback(data, currentUser) {
   const { rating, title, department_id } = data;
@@ -153,6 +154,16 @@ async function updateFeedbackStatus(feedbackId, status, adminNotes, currentUser)
     throw new Error(`Feedback '${feedbackId}' not found.`);
   }
 
+  if (currentUser && currentUser.role === 'DEPT_ADMIN' && existing.department_id && existing.department_id !== currentUser.departmentId) {
+    throw new Error('Unauthorized: cannot update feedback from another department.');
+  }
+  if (currentUser && currentUser.role === 'DEAN' && existing.department_id) {
+    const scope = await getDeanSchoolScope(currentUser.userId);
+    if (scope && Array.isArray(scope.departmentIds) && !scope.departmentIds.includes(existing.department_id)) {
+      throw new Error('Unauthorized: cannot update feedback outside your school scope.');
+    }
+  }
+
   await db.run(
     `
       UPDATE user_feedback
@@ -184,6 +195,16 @@ async function deleteFeedback(feedbackId, currentUser) {
     throw new Error(`Feedback '${feedbackId}' not found.`);
   }
 
+  if (currentUser && currentUser.role === 'DEPT_ADMIN' && existing.department_id && existing.department_id !== currentUser.departmentId) {
+    throw new Error('Unauthorized: cannot update feedback from another department.');
+  }
+  if (currentUser && currentUser.role === 'DEAN' && existing.department_id) {
+    const scope = await getDeanSchoolScope(currentUser.userId);
+    if (scope && Array.isArray(scope.departmentIds) && !scope.departmentIds.includes(existing.department_id)) {
+      throw new Error('Unauthorized: cannot update feedback outside your school scope.');
+    }
+  }
+
   if (
     currentUser &&
     currentUser.role === 'DEPT_ADMIN' &&
@@ -191,6 +212,12 @@ async function deleteFeedback(feedbackId, currentUser) {
     existing.department_id !== currentUser.departmentId
   ) {
     throw new Error('Unauthorized: cannot delete feedback from another department.');
+  }
+  if (currentUser && currentUser.role === 'DEAN' && existing.department_id) {
+    const scope = await getDeanSchoolScope(currentUser.userId);
+    if (scope && Array.isArray(scope.departmentIds) && !scope.departmentIds.includes(existing.department_id)) {
+      throw new Error('Unauthorized: cannot delete feedback outside your school scope.');
+    }
   }
 
   await db.run('DELETE FROM user_feedback WHERE feedback_id = $1', [feedbackId]);

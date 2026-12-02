@@ -95,7 +95,7 @@ router.put('/schools/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN']), as
   try {
     if (req.user.role === 'DEAN') {
       const deanScope = await getDeanSchoolScope(req.user.userId);
-      if (!deanScope || deanScope !== req.params.id) {
+      if (!deanScope || deanScope.schoolId !== req.params.id) {
         return res.status(403).json({ status: 'error', message: 'Forbidden: Deans may only update their assigned school' });
       }
     }
@@ -120,10 +120,10 @@ router.post('/', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN']), async (req, 
     let targetSchoolId = req.body.schoolId || req.body.school_id || null;
     if (req.user.role === 'DEAN') {
       const deanScope = await getDeanSchoolScope(req.user.userId);
-      if (!deanScope) {
+      if (!deanScope || !deanScope.schoolId) {
         return res.status(403).json({ status: 'error', message: 'Forbidden: Dean school assignment not found' });
       }
-      targetSchoolId = deanScope;
+      targetSchoolId = deanScope.schoolId;
     }
     const dept = await createDepartment({
       departmentId: req.body.departmentId || req.body.department_id,
@@ -152,7 +152,7 @@ router.put('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'
     }
     if (req.user.role === 'DEAN') {
       const deanScope = await getDeanSchoolScope(req.user.userId);
-      if (!deanScope || existing.school_id !== deanScope) {
+      if (!deanScope || existing.school_id !== deanScope.schoolId) {
         return res.status(403).json({ status: 'error', message: 'Forbidden: Deans may only update departments inside their school' });
       }
     }
@@ -177,7 +177,7 @@ router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN']), async (
     }
     if (req.user.role === 'DEAN') {
       const deanScope = await getDeanSchoolScope(req.user.userId);
-      if (!deanScope || existing.school_id !== deanScope) {
+      if (!deanScope || existing.school_id !== deanScope.schoolId) {
         return res.status(403).json({ status: 'error', message: 'Forbidden: Deans may only delete departments inside their school' });
       }
     }

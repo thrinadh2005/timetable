@@ -37,7 +37,7 @@ async function initiateRecovery(data, ipAddress = '127.0.0.1') {
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
   if (variant === 'EMAIL_OTP') {
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpCode = String(crypto.randomInt(100000, 1000000));
 
     await db.run(
       `
@@ -55,7 +55,7 @@ async function initiateRecovery(data, ipAddress = '127.0.0.1') {
       : `${userPart[0]}***`;
     const maskedEmail = `${maskedUser}@${domain}`;
 
-    const discloseOtp = process.env.NODE_ENV === 'development' || process.env.SANDBOX_DISCLOSE_OTP === 'true';
+    const discloseOtp = process.env.NODE_ENV !== 'production' && process.env.SANDBOX_DISCLOSE_OTP === 'true';
 
     return {
       success: true,
@@ -117,7 +117,10 @@ async function initiateRecovery(data, ipAddress = '127.0.0.1') {
       logSecurityEvent('RECOVERY_EMERGENCY_DISABLED', 'CRITICAL', `Emergency recovery attempted but the feature is not configured for: ${cleanId}`, ipAddress, cleanId);
       throw new Error('Administrative emergency recovery is disabled. Contact IT to configure the ADMIN_EMERGENCY_KEY.');
     }
-    if (!emergencyKey || emergencyKey.trim() !== EMERGENCY_MASTER_KEY) {
+    const expectedBuf = Buffer.from(String(EMERGENCY_MASTER_KEY), 'utf8');
+    const suppliedBuf = Buffer.from(String(emergencyKey || '').trim(), 'utf8');
+    const keyValid = expectedBuf.length === suppliedBuf.length && crypto.timingSafeEqual(expectedBuf, suppliedBuf);
+    if (!keyValid) {
       logSecurityEvent('RECOVERY_EMERGENCY_KEY_INVALID', 'CRITICAL', `Invalid emergency key attempt for user: ${cleanId}`, ipAddress, cleanId);
       throw new Error('Invalid Administrative Master Emergency Key.');
     }

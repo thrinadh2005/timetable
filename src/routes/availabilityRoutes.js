@@ -113,27 +113,19 @@ router.delete('/bookings/:bookingId', requireAuth, requireRole(['SUPER_ADMIN', '
   }
 });
 
-// Get Role-Specific Real-Time Live Dashboard
+// Get Role-Specific Real-Time Live Dashboard (always derives privilege from verified JWT; guests receive public campus stats only)
 router.get('/role-dashboard', async (req, res) => {
   try {
-    const { day, period, role, department, pnr, userId, email, sectionId, section } = req.query;
+    const { day, period, department, sectionId, section } = req.query;
 
-    let user = req.user || null;
-    if (!user && (role || pnr || userId || email)) {
-      user = {
-        role: role ? role.toUpperCase() : 'GUEST',
-        pnr: pnr || null,
-        userId: userId || null,
-        email: email || null,
-        departmentId: department || 'CSE'
-      };
-    }
+    // Never trust unauthenticated role or userId overrides from query params.
+    const user = req.user || null;
 
     const data = await getRoleSpecificDashboard(user, {
       dayOfWeek: day || 'MONDAY',
       periodIndex: period || 1,
-      departmentId: department || 'CSE',
-      sectionId: sectionId || section || null
+      departmentId: user?.departmentId || department || 'CSE',
+      sectionId: user?.sectionId || sectionId || section || null
     });
 
     res.json({

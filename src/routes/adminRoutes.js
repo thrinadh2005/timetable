@@ -29,7 +29,7 @@ async function isDepartmentScopeViolation(user, sectionId) {
   if (user.role === 'DEAN') {
     if (!dept) return false;
     const deanSchool = await getDeanSchoolScope(user.userId);
-    const allowedDepts = await getSchoolDepartments(deanSchool);
+    const allowedDepts = deanSchool ? (deanSchool.departmentIds || await getSchoolDepartments(deanSchool.schoolId)) : [];
     return !allowedDepts.includes(dept);
   }
   if (user.role === 'COORDINATOR' || user.role === 'DEPT_ADMIN') {
@@ -146,7 +146,7 @@ async function resolveUserScopeDepts(user) {
   if (user.role === 'SUPER_ADMIN') return null;
   if (user.role === 'DEAN') {
     const deanSchool = await getDeanSchoolScope(user.userId);
-    return await getSchoolDepartments(deanSchool);
+    return deanSchool ? (deanSchool.departmentIds || await getSchoolDepartments(deanSchool.schoolId)) : [];
   }
   return user.departmentId ? [String(user.departmentId).trim().toUpperCase()] : [];
 }

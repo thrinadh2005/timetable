@@ -36,6 +36,8 @@ const NODE_ENV = process.env.NODE_ENV || 'production';
 
 // Do not advertise the framework via the X-Powered-By response header.
 app.disable('x-powered-by');
+// Trust first reverse proxy hop (Nginx, Oracle Cloud LB, Render, Cloudflare) so req.ip & rate limiters reflect real client IP.
+app.set('trust proxy', process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) || 1 : 1);
 
 // Async database schema & institutional seed initialization
 let bootstrapPromise = null;
@@ -186,9 +188,23 @@ app.use((req, res, next) => {
 
 // Centralized Error Handler
 app.use((err, req, res, next) => {
+  if (err && (err.name === 'MulterError' || err.type === 'entity.too.large' || /Invalid file extension/i.test(err.message || ''))) {
+    return res.status(400).json({
+      success: false,
+      error: err.code || 'BAD_REQUEST',
+      message: err.message
+    });
+  }
+  if (err && err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+    return res.status(400).json({
+      success: false,
+      error: 'INVALID_JSON',
+      message: 'Malformed JSON request payload.'
+    });
+  }
   console.error('Unhandled Server Exception:', err);
   const isDev = NODE_ENV === 'development';
-  res.status(500).json({
+  res.status(err?.status || 500).json({
     success: false,
     error: 'INTERNAL_SERVER_ERROR',
     message: isDev ? err.message : 'An unexpected institutional server error occurred. Please contact IT support.',

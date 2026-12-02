@@ -14,17 +14,18 @@ const { getDeanSchoolScope } = require('../services/departmentService');
 
 router.get('/', async (req, res) => {
   try {
-    const { department, school, scope, pnr, email, role, section_id, sectionId, incharge_id, inchargeId } = req.query;
+    const { department, school, scope, section_id, sectionId, incharge_id, inchargeId } = req.query;
 
+    // Derive role & identity solely from verified JWT (`req.user`) to avoid unauthenticated scope spoofing.
     const result = await getUserSpecificLaboratories({
       user: req.user || null,
       department: department || null,
       // `school` narrows the directory to one academic school (Dean school-wide scope).
       school: school || null,
-      scope: scope || ((req.user || role || pnr || email || section_id || sectionId || incharge_id || inchargeId) ? 'MY_LABS' : 'ALL'),
-      pnr: pnr || (req.user ? (req.user.pnr || req.user.pnrno) : null),
-      email: email || (req.user ? req.user.email : null),
-      role: role || (req.user ? req.user.role : null),
+      scope: scope || (req.user ? 'MY_LABS' : 'ALL'),
+      pnr: req.user ? (req.user.pnr || req.user.pnrno) : null,
+      email: req.user ? req.user.email : null,
+      role: req.user ? req.user.role : null,
       sectionId: section_id || sectionId || (req.user ? req.user.sectionId : null),
       inchargeId: incharge_id || inchargeId || null
     });
@@ -51,8 +52,16 @@ router.get('/', async (req, res) => {
 // Admin Facility Management: Create Laboratory
 router.post('/', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), async (req, res) => {
   try {
-    const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
-    const lab = await createLaboratory(req.body, req.user, ip);
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const targetDept = String(req.body.department_id || req.user.departmentId || 'CSE').trim().toUpperCase();
+    if (req.user.role === 'DEPT_ADMIN' && req.user.departmentId && targetDept !== String(req.user.departmentId).trim().toUpperCase()) {
+      return res.status(403).json({
+        success: false,
+        error: 'OUT_OF_DEPARTMENT',
+        message: 'Forbidden: Department Heads may only create laboratories within their own department.'
+      });
+    }
+    const lab = await createLaboratory({ ...req.body, department_id: targetDept }, req.user, ip);
     res.status(201).json({
       success: true,
       message: `Laboratory '${lab.name}' created successfully.`,
@@ -70,7 +79,14 @@ router.post('/', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), async 
 // Admin Facility Management: Update Laboratory & Capacity
 router.put('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), async (req, res) => {
   try {
-    const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const existing = await getLaboratoryDetails(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'NOT_FOUND', message: `Laboratory '${req.params.id}' was not found.` });
+    }
+    if (req.user.role === 'DEPT_ADMIN' && req.user.departmentId && String(existing.department_id).toUpperCase() !== String(req.user.departmentId).toUpperCase()) {
+      return res.status(403).json({ success: false, error: 'OUT_OF_DEPARTMENT', message: 'Forbidden: Cannot modify laboratories outside your department.' });
+    }
     const lab = await updateLaboratory(req.params.id, req.body, req.user, ip);
     res.json({
       success: true,
@@ -90,7 +106,14 @@ router.put('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), asyn
 // Admin Facility Management: Delete Laboratory
 router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), async (req, res) => {
   try {
-    const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const existing = await getLaboratoryDetails(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'NOT_FOUND', message: `Laboratory '${req.params.id}' was not found.` });
+    }
+    if (req.user.role === 'DEPT_ADMIN' && req.user.departmentId && String(existing.department_id).toUpperCase() !== String(req.user.departmentId).toUpperCase()) {
+      return res.status(403).json({ success: false, error: 'OUT_OF_DEPARTMENT', message: 'Forbidden: Cannot delete laboratories outside your department.' });
+    }
     const result = await deleteLaboratory(req.params.id, req.user, ip);
     res.json({
       success: true,
@@ -317,21 +340,29 @@ router.post('/incidents', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN',
 router.patch('/incidents/:id/status', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'NON_TEACHING_STAFF']), async (req, res) => {
   try {
     const { status, resolution_notes } = req.body;
+    const validStatuses = ['REPORTED', 'UNDER_INVESTIGATION', 'RESOLVED', 'CLOSED'];
+    const nextStatus = String(status || 'RESOLVED').toUpperCase();
+    if (!validStatuses.includes(nextStatus)) {
+      return res.status(400).json({ success: false, error: 'INVALID_STATUS', message: `Invalid status. Allowed: ${validStatuses.join(', ')}` });
+    }
     const { db } = require('../config/database');
     const existing = await db.get('SELECT * FROM lab_incidents WHERE incident_id = $1', [req.params.id]);
     if (!existing) {
       return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Incident not found.' });
     }
+    if (req.user.role !== 'SUPER_ADMIN' && req.user.departmentId && String(existing.department_id).toUpperCase() !== String(req.user.departmentId).toUpperCase()) {
+      return res.status(403).json({ success: false, error: 'OUT_OF_DEPARTMENT', message: 'Forbidden: Incident belongs to another department.' });
+    }
 
     await db.run('UPDATE lab_incidents SET status = $1, resolution_notes = $2 WHERE incident_id = $3', [
-      status || 'RESOLVED',
+      nextStatus,
       resolution_notes || '',
       req.params.id
     ]);
 
     res.json({
       success: true,
-      message: `Incident ${req.params.id} updated to ${status}.`
+      message: `Incident ${req.params.id} updated to ${nextStatus}.`
     });
   } catch (err) {
     res.status(400).json({

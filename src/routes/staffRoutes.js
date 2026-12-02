@@ -20,7 +20,7 @@ async function enforceStaffDeptScope(req, res, next) {
     const targetDept = String(deptId || req.user.departmentId || '').trim().toUpperCase();
     if (req.user.role === 'DEAN') {
       const deanSchool = await getDeanSchoolScope(req.user.userId);
-      const allowedDepts = await getSchoolDepartments(deanSchool);
+      const allowedDepts = deanSchool ? (deanSchool.departmentIds || await getSchoolDepartments(deanSchool.schoolId)) : [];
       if (!allowedDepts.includes(targetDept)) {
         return res.status(403).json({ status: 'error', message: 'Forbidden: Deans may only manage staff within their assigned school' });
       }

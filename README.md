@@ -250,6 +250,9 @@ npm run typecheck
 # Recompile production frontend bundle
 npm run build:frontend
 
+# Run comprehensive automated test suite (20 tests across 10 suites)
+npm test
+
 # Synchronize database with official institutional datasets
 npm run seed
 
@@ -259,6 +262,8 @@ npm run db:migrate
 # Launch production server
 npm start
 ```
+
+For production hosting on **Oracle Cloud Always Free Tier** with custom domain DNS, Nginx SSE proxying, and Let's Encrypt HTTPS, see [ORACLE_CLOUD_DEPLOYMENT.md](./ORACLE_CLOUD_DEPLOYMENT.md).
 
 ---
 

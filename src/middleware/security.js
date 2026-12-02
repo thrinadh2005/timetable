@@ -38,19 +38,27 @@ function resetLoginAttempts(identifier) {
 
 function rateLimiter(limit = 20, windowMs = 60000) {
   return (req, res, next) => {
-    const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
-    // Allow higher throughput for local automated testing suites
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const isTestOrDev = process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development';
     const isLocalhost = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1' || ip === 'localhost';
-    const effectiveLimit = isLocalhost ? Math.max(limit * 20, 500) : limit;
+    // Only relax rate limits for local loopback when running automated tests or local dev (never blindly in production).
+    const effectiveLimit = (isLocalhost && (isTestOrDev || process.env.ALLOW_LOCAL_RATE_BYPASS === 'true'))
+      ? Math.max(limit * 20, 500)
+      : limit;
 
     const now = Date.now();
-    let record = rateLimitMap.get(ip);
+    const bucketKey = `${req.baseUrl || ''}:${ip}`;
+    let record = rateLimitMap.get(bucketKey);
     if (!record || now - record.startTime > windowMs) {
       record = { count: 1, startTime: now };
-      rateLimitMap.set(ip, record);
+      rateLimitMap.set(bucketKey, record);
     } else {
       record.count += 1;
       if (record.count > effectiveLimit) {
+        const retryAfterSec = Math.max(1, Math.ceil((record.startTime + windowMs - now) / 1000));
+        res.setHeader('Retry-After', String(retryAfterSec));
+        res.setHeader('X-RateLimit-Limit', String(effectiveLimit));
+        res.setHeader('X-RateLimit-Remaining', '0');
         return res.status(429).json({
           success: false,
           error: 'RATE_LIMIT_EXCEEDED',
@@ -58,6 +66,8 @@ function rateLimiter(limit = 20, windowMs = 60000) {
         });
       }
     }
+    res.setHeader('X-RateLimit-Limit', String(effectiveLimit));
+    res.setHeader('X-RateLimit-Remaining', String(Math.max(0, effectiveLimit - record.count)));
     next();
   };
 }
@@ -66,20 +76,39 @@ function securityHeaders(req, res, next) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-XSS-Protection', '1; mode=block');
-  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+  }
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://fonts.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';");
   next();
 }
 
-function sanitizeInput(obj) {
+const RAW_CREDENTIAL_KEYS = new Set([
+  'password',
+  'confirmPassword',
+  'currentPassword',
+  'newPassword',
+  'emergencyKey',
+  'masterKey',
+  'idToken',
+  'credential'
+]);
+
+function sanitizeInput(obj, keyName = '') {
+  if (RAW_CREDENTIAL_KEYS.has(keyName)) {
+    return obj;
+  }
   if (typeof obj === 'string') {
     return obj.replace(/<[^>]*>?/gm, '').trim();
   }
+  if (Array.isArray(obj)) {
+    return obj.map((item) => sanitizeInput(item));
+  }
   if (typeof obj === 'object' && obj !== null) {
     for (const key of Object.keys(obj)) {
-      obj[key] = sanitizeInput(obj[key]);
+      obj[key] = sanitizeInput(obj[key], key);
     }
   }
   return obj;

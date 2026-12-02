@@ -41,15 +41,16 @@ router.post('/upload', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'C
       });
     }
 
-    const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
-    const deptId = req.body.departmentId || req.user.departmentId || 'CSE';
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const deptId = String(req.body.departmentId || req.user.departmentId || 'CSE').trim().toUpperCase();
+    const userDept = req.user.departmentId ? String(req.user.departmentId).trim().toUpperCase() : null;
 
     // Role boundary: Dept Admin and Coordinator can only ingest for their department
-    if ((req.user.role === 'DEPT_ADMIN' || req.user.role === 'COORDINATOR') && req.user.departmentId && req.user.departmentId !== deptId) {
+    if ((req.user.role === 'DEPT_ADMIN' || req.user.role === 'COORDINATOR') && userDept && userDept !== deptId) {
       return res.status(403).json({
         success: false,
         error: 'ROLE_PERMISSION_DENIED',
-        message: `Department coordinators and administrators can only ingest and alter timetables for ${req.user.departmentId}.`
+        message: `Department coordinators and administrators can only ingest and alter timetables for ${userDept}.`
       });
     }
 
@@ -95,12 +96,25 @@ router.get('/staged', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'CO
   }
 });
 
+function isDocOutOfScope(user, docDept) {
+  if (user.role === 'SUPER_ADMIN') return false;
+  if (!user.departmentId || !docDept) return false;
+  return String(user.departmentId).trim().toUpperCase() !== String(docDept).trim().toUpperCase();
+}
+
 /**
  * Get details and slots of a staged document.
  */
 router.get('/staged/:docId', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
   try {
     const doc = await getStagedDocument(req.params.docId);
+    if (isDocOutOfScope(req.user, doc.department_id)) {
+      return res.status(403).json({
+        success: false,
+        error: 'OUT_OF_DEPARTMENT',
+        message: 'Forbidden: You may only access staged timetables for your own department.'
+      });
+    }
     res.json({
       success: true,
       data: doc
@@ -119,7 +133,15 @@ router.get('/staged/:docId', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMI
  */
 router.put('/staged/:docId/slots', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
   try {
-    const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const doc = await getStagedDocument(req.params.docId);
+    if (isDocOutOfScope(req.user, doc.department_id)) {
+      return res.status(403).json({
+        success: false,
+        error: 'OUT_OF_DEPARTMENT',
+        message: 'Forbidden: You may only edit staged timetables for your own department.'
+      });
+    }
     const { slots } = req.body;
     if (!Array.isArray(slots)) {
       return res.status(400).json({
@@ -149,7 +171,15 @@ router.put('/staged/:docId/slots', requireAuth, requireRole(['SUPER_ADMIN', 'DEP
  */
 router.post('/commit/:docId', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
   try {
-    const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const doc = await getStagedDocument(req.params.docId);
+    if (isDocOutOfScope(req.user, doc.department_id)) {
+      return res.status(403).json({
+        success: false,
+        error: 'OUT_OF_DEPARTMENT',
+        message: 'Forbidden: You may only publish staged timetables for your own department.'
+      });
+    }
     const result = await commitStagedDocument(req.params.docId, req.user, ip);
     res.json({
       success: true,
