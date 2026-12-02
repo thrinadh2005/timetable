@@ -129,9 +129,9 @@ router.post('/', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 
     });
   } catch (err) {
     const isConflict = err.message && (err.message.includes('Conflict') || err.message.includes('already'));
-    res.status(isConflict ? 409 : 400).json({
+    res.status(err.status || (isConflict ? 409 : 400)).json({
       success: false,
-      error: isConflict ? 'FACULTY_SCHEDULE_CONFLICT' : 'SUBSTITUTION_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : isConflict ? 'FACULTY_SCHEDULE_CONFLICT' : 'SUBSTITUTION_FAILED',
       message: err.message
     });
   }
@@ -150,9 +150,9 @@ const handleStatusUpdate = async (req, res) => {
       data: result
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(err.status || (err.message && err.message.includes('does not exist') ? 404 : 400)).json({
       success: false,
-      error: 'UPDATE_STATUS_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : 'UPDATE_STATUS_FAILED',
       message: err.message
     });
   }
@@ -172,9 +172,9 @@ router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADM
       message: result.message
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(err.status || (err.message && err.message.includes('does not exist') ? 404 : 400)).json({
       success: false,
-      error: 'CANCELLATION_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : 'CANCELLATION_FAILED',
       message: err.message
     });
   }

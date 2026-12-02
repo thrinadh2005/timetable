@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const { db } = require('../config/database');
 const { notifyRole, notifyUser } = require('./notificationService');
-const { getDeanSchoolScope } = require('./departmentService');
+const { assertDepartmentScope } = require('./departmentService');
 
 async function submitFeedback(data, currentUser) {
   const { rating, title, department_id } = data;
@@ -151,17 +151,17 @@ async function updateFeedbackStatus(feedbackId, status, adminNotes, currentUser)
 
   const existing = await db.get('SELECT * FROM user_feedback WHERE feedback_id = $1', [feedbackId]);
   if (!existing) {
-    throw new Error(`Feedback '${feedbackId}' not found.`);
+    const err = new Error(`Feedback '${feedbackId}' not found.`);
+    err.status = 404;
+    throw err;
   }
 
-  if (currentUser && currentUser.role === 'DEPT_ADMIN' && existing.department_id && existing.department_id !== currentUser.departmentId) {
-    throw new Error('Unauthorized: cannot update feedback from another department.');
-  }
-  if (currentUser && currentUser.role === 'DEAN' && existing.department_id) {
-    const scope = await getDeanSchoolScope(currentUser.userId);
-    if (scope && Array.isArray(scope.departmentIds) && !scope.departmentIds.includes(existing.department_id)) {
-      throw new Error('Unauthorized: cannot update feedback outside your school scope.');
-    }
+  if (currentUser && currentUser.role !== 'SUPER_ADMIN') {
+    await assertDepartmentScope(
+      currentUser,
+      existing.department_id,
+      'Unauthorized: cannot update feedback outside your department or school scope.'
+    );
   }
 
   await db.run(
@@ -192,31 +192,31 @@ async function updateFeedbackStatus(feedbackId, status, adminNotes, currentUser)
 async function deleteFeedback(feedbackId, currentUser) {
   const existing = await db.get('SELECT * FROM user_feedback WHERE feedback_id = $1', [feedbackId]);
   if (!existing) {
-    throw new Error(`Feedback '${feedbackId}' not found.`);
+    const err = new Error(`Feedback '${feedbackId}' not found.`);
+    err.status = 404;
+    throw err;
   }
 
-  if (currentUser && currentUser.role === 'DEPT_ADMIN' && existing.department_id && existing.department_id !== currentUser.departmentId) {
-    throw new Error('Unauthorized: cannot update feedback from another department.');
-  }
-  if (currentUser && currentUser.role === 'DEAN' && existing.department_id) {
-    const scope = await getDeanSchoolScope(currentUser.userId);
-    if (scope && Array.isArray(scope.departmentIds) && !scope.departmentIds.includes(existing.department_id)) {
-      throw new Error('Unauthorized: cannot update feedback outside your school scope.');
-    }
-  }
+  const isGovernor = currentUser && ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'].includes(currentUser.role);
+  const isOwner = currentUser && existing.user_id && existing.user_id === currentUser.userId;
 
-  if (
-    currentUser &&
-    currentUser.role === 'DEPT_ADMIN' &&
-    existing.department_id &&
-    existing.department_id !== currentUser.departmentId
-  ) {
-    throw new Error('Unauthorized: cannot delete feedback from another department.');
-  }
-  if (currentUser && currentUser.role === 'DEAN' && existing.department_id) {
-    const scope = await getDeanSchoolScope(currentUser.userId);
-    if (scope && Array.isArray(scope.departmentIds) && !scope.departmentIds.includes(existing.department_id)) {
-      throw new Error('Unauthorized: cannot delete feedback outside your school scope.');
+  if (currentUser && currentUser.role !== 'SUPER_ADMIN') {
+    if (isGovernor) {
+      await assertDepartmentScope(
+        currentUser,
+        existing.department_id,
+        'Unauthorized: cannot delete feedback outside your department or school scope.'
+      );
+    } else if (isOwner) {
+      if (existing.status !== 'PENDING') {
+        const err = new Error('Cannot withdraw feedback after it has been reviewed or actioned.');
+        err.status = 403;
+        throw err;
+      }
+    } else {
+      const err = new Error('Unauthorized: only your own pending feedback or department governance may delete tickets.');
+      err.status = 403;
+      throw err;
     }
   }
 

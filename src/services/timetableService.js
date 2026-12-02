@@ -39,19 +39,27 @@ async function getSectionDepartment(sectionId) {
   return row ? row.department_id : null;
 }
 
-async function getAcademicHierarchy(schoolId = null) {
+async function getAcademicHierarchy(schoolId = null, departmentId = null) {
   const years = await db.all('SELECT * FROM academic_years ORDER BY year_id ASC');
   const semesters = await db.all('SELECT * FROM semesters ORDER BY semester_number ASC');
 
-  const deptFilter = schoolId
-    ? 'WHERE department_id IN (SELECT department_id FROM departments WHERE school_id = $1)'
-    : '';
-  const scoped = (sql) => (schoolId ? db.all(sql, [schoolId.toUpperCase()]) : db.all(sql));
+  const normDept = departmentId && departmentId !== 'ALL' ? String(departmentId).trim().toUpperCase() : null;
+  const normSchool = !normDept && schoolId && schoolId !== 'ALL' ? String(schoolId).trim().toUpperCase() : null;
+
+  const deptFilter = normDept
+    ? 'WHERE department_id = $1'
+    : normSchool
+      ? 'WHERE department_id IN (SELECT department_id FROM departments WHERE school_id = $1)'
+      : '';
+  const filterParam = normDept || normSchool;
+  const scoped = (sql) => (filterParam ? db.all(sql, [filterParam]) : db.all(sql));
 
   const [departments, subjects, rooms, laboratories] = await Promise.all([
-    schoolId
-      ? db.all('SELECT department_id, name FROM departments WHERE school_id = $1 ORDER BY department_id ASC', [schoolId.toUpperCase()])
-      : db.all('SELECT department_id, name FROM departments ORDER BY department_id ASC'),
+    normDept
+      ? db.all('SELECT department_id, name FROM departments WHERE department_id = $1 ORDER BY department_id ASC', [normDept])
+      : normSchool
+        ? db.all('SELECT department_id, name FROM departments WHERE school_id = $1 ORDER BY department_id ASC', [normSchool])
+        : db.all('SELECT department_id, name FROM departments ORDER BY department_id ASC'),
     scoped(`SELECT subject_id, department_id, semester_id, subject_code, subject_name, course_type FROM subjects ${deptFilter} ORDER BY subject_code ASC`),
     scoped(`SELECT room_id, department_id, room_number, room_type, capacity, facilities_description FROM rooms ${deptFilter} ORDER BY room_number ASC`),
     scoped(`SELECT lab_id, department_id, name, room_id, staff_incharge_id, capacity, equipment_details FROM laboratories ${deptFilter} ORDER BY name ASC`)
@@ -573,9 +581,168 @@ async function updateTimetableSlot(slotId, slotData, adminUser, ipAddress = '127
   return updated;
 }
 
+async function getFacultyNavigatorData({
+  dayOfWeek = 'MONDAY',
+  periodIndex = null,
+  departmentId = null,
+  schoolId = null,
+  labId = null,
+  subjectId = null,
+  requesterRole = 'STUDENT'
+} = {}) {
+  const normDay = String(dayOfWeek || 'MONDAY').trim().toUpperCase();
+  const normDept = departmentId && String(departmentId).toUpperCase() !== 'ALL'
+    ? String(departmentId).trim().toUpperCase()
+    : null;
+  const normSchool = !normDept && schoolId && String(schoolId).toUpperCase() !== 'ALL'
+    ? String(schoolId).trim().toUpperCase()
+    : null;
+  const parsedPeriod = periodIndex !== null && periodIndex !== undefined && String(periodIndex).toUpperCase() !== 'ALL'
+    ? parseInt(periodIndex, 10)
+    : null;
+  const isStudent = requesterRole === 'STUDENT';
+
+  const where = ['tv.status = \'PUBLISHED\'', 'ts.day_of_week = $1'];
+  const params = [normDay];
+  if (parsedPeriod && !Number.isNaN(parsedPeriod)) {
+    params.push(parsedPeriod);
+    where.push(`ts.period_index = $${params.length}`);
+  }
+  if (normDept) {
+    params.push(normDept);
+    where.push(`sec.department_id = $${params.length}`);
+  } else if (normSchool) {
+    params.push(normSchool);
+    where.push(`sec.department_id IN (SELECT department_id FROM departments WHERE school_id = $${params.length})`);
+  }
+  if (labId && String(labId).toUpperCase() !== 'ALL') {
+    params.push(String(labId).trim());
+    where.push(`(ts.lab_id = $${params.length} OR ts.room_id = $${params.length})`);
+  }
+  if (subjectId && String(subjectId).toUpperCase() !== 'ALL') {
+    params.push(String(subjectId).trim());
+    where.push(`(ts.subject_id = $${params.length} OR sub.subject_code = $${params.length})`);
+  }
+
+  const [slots, approvedSubstitutions, freeStaffRows, labMeta] = await Promise.all([
+    db.all(
+      `
+        SELECT ts.slot_id, ts.day_of_week, ts.period_index, ts.start_time, ts.end_time, ts.is_laboratory,
+               sec.section_id, sec.section_name, sec.department_id, sem.semester_number,
+               sub.subject_id, sub.subject_code, sub.subject_name, sub.course_type,
+               st.staff_id as faculty_id, st.full_name as faculty_name, st.designation as faculty_designation,
+               r.room_id, r.room_number, l.lab_id, l.name as lab_name
+        FROM timetable_slots ts
+        JOIN subjects sub ON ts.subject_id = sub.subject_id
+        JOIN sections sec ON ts.section_id = sec.section_id
+        JOIN semesters sem ON sec.semester_id = sem.semester_id
+        JOIN staff st ON ts.faculty_id = st.staff_id
+        JOIN rooms r ON ts.room_id = r.room_id
+        LEFT JOIN laboratories l ON ts.lab_id = l.lab_id
+        JOIN timetable_versions tv ON ts.version_id = tv.version_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY ts.period_index ASC, sec.department_id ASC, sem.semester_number ASC, sec.section_name ASC
+      `,
+      params
+    ),
+    db.all(
+      `
+        SELECT cs.slot_id, cs.substitute_faculty_id, st.full_name as substitute_name, st.designation as substitute_designation
+        FROM class_substitutions cs
+        JOIN staff st ON cs.substitute_faculty_id = st.staff_id
+        WHERE cs.day_of_week = $1 AND cs.status = 'APPROVED'
+      `,
+      [normDay]
+    ),
+    normDept
+      ? db.all(
+          `SELECT staff_id, full_name, designation, department_id FROM staff WHERE department_id = $1 AND category = 'TEACHING' ORDER BY full_name ASC`,
+          [normDept]
+        )
+      : Promise.resolve([]),
+    labId
+      ? db.get(
+          `
+            SELECT l.lab_id, l.name as lab_name, l.department_id, r.room_number,
+                   st.staff_id as incharge_id, st.full_name as incharge_name, st.designation as incharge_designation
+            FROM laboratories l
+            LEFT JOIN rooms r ON l.room_id = r.room_id
+            LEFT JOIN staff st ON l.staff_incharge_id = st.staff_id
+            WHERE l.lab_id = $1 OR l.room_id = $1
+          `,
+          [String(labId).trim()]
+        )
+      : Promise.resolve(null)
+  ]);
+
+  const substMap = new Map();
+  approvedSubstitutions.forEach((s) => substMap.set(s.slot_id, s));
+
+  const navigatorRows = slots.map((s) => {
+    const sub = substMap.get(s.slot_id);
+    const activeFacultyId = sub ? sub.substitute_faculty_id : s.faculty_id;
+    const activeFacultyName = sub ? sub.substitute_name : s.faculty_name;
+    const activeFacultyDesig = sub ? sub.substitute_designation : s.faculty_designation;
+    return {
+      slot_id: s.slot_id,
+      day_of_week: s.day_of_week,
+      period_index: s.period_index,
+      time_slot: `${s.start_time} - ${s.end_time}`,
+      department_id: s.department_id,
+      semester_number: s.semester_number,
+      section_name: s.section_name,
+      cohort_label: `${s.department_id} Sem ${s.semester_number} Sec ${s.section_name}`,
+      subject_code: s.subject_code,
+      subject_name: s.subject_name,
+      course_type: s.course_type,
+      faculty_id: isStudent ? null : activeFacultyId,
+      faculty_name: activeFacultyName,
+      faculty_designation: activeFacultyDesig,
+      is_substituted: Boolean(sub),
+      assigned_laboratory: s.lab_name || null,
+      lab_id: s.lab_id || null,
+      room_number: s.room_number,
+      faculty_status: 'IN_SESSION'
+    };
+  });
+
+  const busyIdsAtPeriod = new Set(
+    (parsedPeriod ? slots.filter((s) => s.period_index === parsedPeriod) : slots)
+      .map((s) => (substMap.get(s.slot_id)?.substitute_faculty_id || s.faculty_id))
+  );
+  const availableFaculty = freeStaffRows
+    .filter((f) => !busyIdsAtPeriod.has(f.staff_id))
+    .map((f) => ({
+      staff_id: isStudent ? null : f.staff_id,
+      full_name: f.full_name,
+      designation: f.designation,
+      department_id: f.department_id,
+      availability: 'AVAILABLE'
+    }));
+
+  return {
+    dayOfWeek: normDay,
+    periodIndex: parsedPeriod,
+    departmentId: normDept || 'ALL',
+    labIncharge: labMeta
+      ? {
+          lab_id: labMeta.lab_id,
+          lab_name: labMeta.lab_name,
+          room_number: labMeta.room_number,
+          incharge_id: isStudent ? null : labMeta.incharge_id,
+          incharge_name: labMeta.incharge_name,
+          incharge_designation: labMeta.incharge_designation
+        }
+      : null,
+    scheduleEntries: navigatorRows,
+    availableFaculty
+  };
+}
+
 module.exports = {
   getAcademicHierarchy,
   getSectionTimetable,
+  getFacultyNavigatorData,
   addTimetableSlot,
   updateTimetableSlot,
   deleteTimetableSlot,

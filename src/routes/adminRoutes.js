@@ -265,15 +265,32 @@ router.post('/users', requireRole(USER_ADMIN_ROLES), async (req, res) => {
     }
 
     const scopeDepts = await resolveUserScopeDepts(req.user);
+    const explicitDept = department_id ? String(department_id).trim().toUpperCase() : null;
+    if ((req.user.role === 'DEPT_ADMIN' || req.user.role === 'COORDINATOR') && explicitDept && scopeDepts && !scopeDepts.includes(explicitDept)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Cannot register accounts outside your department scope.'
+      });
+    }
     const resolvedDept = (req.user.role === 'DEPT_ADMIN' || req.user.role === 'COORDINATOR')
-      ? String(req.user.departmentId || department_id || '').trim().toUpperCase()
-      : (department_id ? String(department_id).trim().toUpperCase() : null);
+      ? String(req.user.departmentId || explicitDept || '').trim().toUpperCase()
+      : explicitDept;
 
     if (req.user.role !== 'SUPER_ADMIN' && scopeDepts) {
       if (!resolvedDept || !scopeDepts.includes(resolvedDept)) {
         return res.status(403).json({
           success: false,
           message: 'Forbidden: Cannot register accounts outside your department or school scope.'
+        });
+      }
+    }
+
+    if (role === 'TEACHING_STAFF' || role === 'NON_TEACHING_STAFF') {
+      const existingStaff = await db.get('SELECT department_id FROM staff WHERE UPPER(staff_id) = UPPER($1)', [pnrno.trim()]);
+      if (existingStaff && req.user.role !== 'SUPER_ADMIN' && scopeDepts && !scopeDepts.includes(String(existingStaff.department_id || '').trim().toUpperCase())) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: This Staff ID belongs to a staff member outside your department or school scope.'
         });
       }
     }
@@ -575,16 +592,31 @@ router.delete('/users/:id', requireRole(USER_ADMIN_ROLES), async (req, res) => {
   }
 });
 
-// Query Administrative Audit Logs
-router.get('/audit-logs', requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), async (req, res) => {
+// Query Administrative Audit Logs (Super Admin global; Dean school-scoped; HOD dept-scoped)
+router.get('/audit-logs', requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
   try {
     const limit = parseInt(req.query.limit, 10) || 100;
-    const logs = await db.all(`
-      SELECT log_id, admin_id, admin_name, action, entity_name, entity_id, old_value, new_value, ip_address, timestamp
-      FROM audit_logs
-      ORDER BY timestamp DESC
-      LIMIT $1
-    `, [limit]);
+    const scopeDepts = await resolveUserScopeDepts(req.user);
+    let logs;
+    if (req.user.role === 'SUPER_ADMIN' || !scopeDepts) {
+      logs = await db.all(`
+        SELECT log_id, admin_id, admin_name, action, entity_name, entity_id, old_value, new_value, ip_address, timestamp
+        FROM audit_logs
+        ORDER BY timestamp DESC
+        LIMIT $1
+      `, [limit]);
+    } else if (scopeDepts.length === 0) {
+      logs = [];
+    } else {
+      logs = await db.all(`
+        SELECT a.log_id, a.admin_id, a.admin_name, a.action, a.entity_name, a.entity_id, a.old_value, a.new_value, a.ip_address, a.timestamp
+        FROM audit_logs a
+        LEFT JOIN users u ON a.admin_id = u.user_id
+        WHERE UPPER(COALESCE(u.department_id, '')) = ANY($1) OR a.admin_id = $2
+        ORDER BY a.timestamp DESC
+        LIMIT $3
+      `, [scopeDepts, req.user.userId, limit]);
+    }
 
     res.json({
       success: true,

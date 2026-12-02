@@ -16,11 +16,12 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 // Smart Class Adjustment & Recommendations Engine
 router.get('/recommendations', async (req, res) => {
   try {
-    const { day, period, department, excludeFacultyId } = req.query;
+    const { day, period, department, school, excludeFacultyId } = req.query;
     const result = await getClassAdjustmentRecommendations({
       dayOfWeek: day || 'MONDAY',
       periodIndex: period || 1,
       departmentId: department || 'CSE',
+      schoolId: school || null,
       excludeFacultyId: excludeFacultyId || null
     });
     res.json({
@@ -39,8 +40,8 @@ router.get('/recommendations', async (req, res) => {
 // Live Class Finder for Students & Departments: Which class is happening and where it is happening
 router.get('/live-classes', async (req, res) => {
   try {
-    const { day, period, department } = req.query;
-    const result = await getLiveClassesByCohort(day, period ? parseInt(period, 10) : null, department);
+    const { day, period, department, school } = req.query;
+    const result = await getLiveClassesByCohort(day, period ? parseInt(period, 10) : null, department, school || null);
     res.json({
       success: true,
       data: result
@@ -76,10 +77,22 @@ router.post('/plan-event', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEP
   }
 });
 
-// Get confirmed facility bookings
+// Get confirmed facility bookings (redacts private coordinator details for Student viewers on others' bookings)
 router.get('/bookings', async (req, res) => {
   try {
-    const bookings = await getFacilityBookings(req.query.facilityId);
+    let bookings = await getFacilityBookings(req.query.facilityId);
+    if (req.user && req.user.role === 'STUDENT') {
+      bookings = bookings.map((b) =>
+        b.booked_by_user_id === req.user.userId
+          ? b
+          : {
+              ...b,
+              coordinator_name: 'Reserved Session',
+              coordinator_contact: null,
+              coordinator_roll: null
+            }
+      );
+    }
     res.json({
       success: true,
       count: bookings.length,
@@ -105,9 +118,9 @@ router.delete('/bookings/:bookingId', requireAuth, requireRole(['SUPER_ADMIN', '
       data: result
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(err.status || (err.message && err.message.includes('not found') ? 404 : 400)).json({
       success: false,
-      error: 'CANCELLATION_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : 'CANCELLATION_FAILED',
       message: err.message
     });
   }
@@ -147,18 +160,22 @@ router.get('/', async (req, res) => {
     const {
       semester,
       day,
+      date,
       period,
       duration,
       type,
       department,
       school,
       status,
-      q
+      q,
+      equipment,
+      minCapacity
     } = req.query;
 
     const data = await getFacilityAvailability({
       semesterId: semester || 'ALL',
       dayOfWeek: (day || 'MONDAY').toUpperCase(),
+      bookingDate: date || null,
       periodIndex: period || 1,
       duration: duration ? parseInt(duration, 10) : 1,
       facilityType: (type || 'ALL').toUpperCase(),
@@ -166,8 +183,25 @@ router.get('/', async (req, res) => {
       // `school` narrows availability to one academic school (Dean school-wide scope).
       schoolId: school || 'ALL',
       statusFilter: (status || 'ALL').toUpperCase(),
-      searchQuery: q || ''
+      searchQuery: q || '',
+      equipmentQuery: equipment || '',
+      minCapacity: minCapacity ? parseInt(minCapacity, 10) : 0
     });
+
+    if (req.user && req.user.role === 'STUDENT' && Array.isArray(data.facilities)) {
+      data.facilities = data.facilities.map((fac) => {
+        if (!fac.event || fac.event.booked_by_user_id === req.user.userId) return fac;
+        return {
+          ...fac,
+          event: {
+            ...fac.event,
+            coordinator_name: fac.event.is_pending ? 'Pending Student/Staff Request' : 'Reserved Session',
+            coordinator_contact: null,
+            coordinator_roll: null
+          }
+        };
+      });
+    }
 
     res.json({
       success: true,
@@ -232,7 +266,7 @@ router.get(['/facility/:id/weekly', '/facilities/:id/weekly'], async (req, res) 
 // Get faculty available (free) during a specific period
 router.get('/free-faculty', async (req, res) => {
   try {
-    const { day, period, excludeFaculty, excludeFacultyId, department } = req.query;
+    const { day, period, excludeFaculty, excludeFacultyId, department, school } = req.query;
     if (!day || !period) {
       return res.status(400).json({
         success: false,
@@ -245,7 +279,8 @@ router.get('/free-faculty', async (req, res) => {
       day.toUpperCase(),
       period,
       excludeFacultyId || excludeFaculty || null,
-      department || 'CSE'
+      department || 'CSE',
+      school || null
     );
 
     res.json({
@@ -268,7 +303,7 @@ const {
   deleteFacility
 } = require('../services/availabilityService');
 
-router.post('/facilities', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), async (req, res) => {
+router.post('/facilities', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
   try {
     const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
     const facility = await createFacility(req.body, req.user, ip);
@@ -278,15 +313,15 @@ router.post('/facilities', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN'
       data: facility
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(err.status || 400).json({
       success: false,
-      error: 'CREATE_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : 'CREATE_FAILED',
       message: err.message
     });
   }
 });
 
-router.put('/facilities/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), async (req, res) => {
+router.put('/facilities/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
   try {
     const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
     const facility = await updateFacility(req.params.id, req.body, req.user, ip);
@@ -296,16 +331,16 @@ router.put('/facilities/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADM
       data: facility
     });
   } catch (err) {
-    const isNotFound = err.message && err.message.includes('not found');
-    res.status(isNotFound ? 404 : 400).json({
+    const isNotFound = err.status === 404 || (err.message && err.message.includes('not found'));
+    res.status(err.status || (isNotFound ? 404 : 400)).json({
       success: false,
-      error: isNotFound ? 'NOT_FOUND' : 'UPDATE_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : isNotFound ? 'NOT_FOUND' : 'UPDATE_FAILED',
       message: err.message
     });
   }
 });
 
-router.delete('/facilities/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), async (req, res) => {
+router.delete('/facilities/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
   try {
     const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
     const result = await deleteFacility(req.params.id, req.user, ip);
@@ -315,10 +350,10 @@ router.delete('/facilities/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_
       data: result
     });
   } catch (err) {
-    const isNotFound = err.message && err.message.includes('not found');
-    res.status(isNotFound ? 404 : 400).json({
+    const isNotFound = err.status === 404 || (err.message && err.message.includes('not found'));
+    res.status(err.status || (isNotFound ? 404 : 400)).json({
       success: false,
-      error: isNotFound ? 'NOT_FOUND' : 'DELETE_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : isNotFound ? 'NOT_FOUND' : 'DELETE_FAILED',
       message: err.message
     });
   }

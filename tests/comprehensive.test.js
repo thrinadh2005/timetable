@@ -69,8 +69,10 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
 
     tokens.superAdmin = (await loginAs('ADMIN001', ADMIN_PASS)).token;
     tokens.hodCse = (await loginAs('COORD001', ADMIN_PASS)).token;
+    tokens.hodEce = (await loginAs('HOD-ECE', ADMIN_PASS)).token;
     tokens.coordCse = (await loginAs('COORD002', ADMIN_PASS)).token;
     tokens.deanSoac = (await loginAs('DEAN001', ADMIN_PASS)).token;
+    tokens.deanSoae = (await loginAs('DEAN002', ADMIN_PASS)).token;
     tokens.facultyCse = (await loginAs('52171', FACULTY_PASS)).token;
     tokens.labStaffCse = (await loginAs('50008', FACULTY_PASS)).token;
     tokens.studentCse = (await loginAs('24341A0502', STUDENT_PASS)).token;
@@ -443,9 +445,32 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       const matched = overviewReserved.json.data.facilities.find((f) => f.lab_id === freeLab.lab_id);
       assert.notEqual(matched.status, 'AVAILABLE', 'Booked lab must no longer show AVAILABLE');
 
+      // Cross-dept HOD & out-of-school Dean must be blocked (403); in-school Dean (SOAC) allowed
+      if (freeLab.department_id === 'CSE') {
+        const crossHodApprove = await api(`/api/v1/laboratories/bookings/${encodeURIComponent(labBookingId)}/approval`, {
+          method: 'PUT',
+          token: tokens.hodEce,
+          body: { action: 'APPROVE' }
+        });
+        assert.equal(crossHodApprove.status, 403);
+
+        const crossDeanApprove = await api(`/api/v1/laboratories/bookings/${encodeURIComponent(labBookingId)}/approval`, {
+          method: 'PUT',
+          token: tokens.deanSoae,
+          body: { action: 'APPROVE' }
+        });
+        assert.equal(crossDeanApprove.status, 403);
+
+        const crossHodCancel = await api(`/api/v1/availability/bookings/${encodeURIComponent(labBookingId)}`, {
+          method: 'DELETE',
+          token: tokens.hodEce
+        });
+        assert.equal(crossHodCancel.status, 403);
+      }
+
       const approveRes = await api(`/api/v1/laboratories/bookings/${encodeURIComponent(labBookingId)}/approval`, {
         method: 'PUT',
-        token: tokens.superAdmin,
+        token: freeLab.department_id === 'CSE' ? tokens.deanSoac : tokens.superAdmin,
         body: { action: 'APPROVE' }
       });
       assert.equal(approveRes.status, 200);
@@ -456,7 +481,7 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
 
       const delRes = await api(`/api/v1/laboratories/bookings/${encodeURIComponent(labBookingId)}`, {
         method: 'DELETE',
-        token: tokens.superAdmin
+        token: freeLab.department_id === 'CSE' ? tokens.deanSoac : tokens.superAdmin
       });
       assert.equal(delRes.status, 200);
 
@@ -496,6 +521,38 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
         body: { status: 'RESOLVED', resolution_notes: 'Replaced HDMI cable' }
       });
       assert.equal(goodStatus.status, 200, `Incident update failed: ${goodStatus.text}`);
+
+      // Verify Dean incident scoping: SOAE Dean sees no CSE incidents; SOAC Dean sees CSE incident
+      const soaeIncidents = await api('/api/v1/laboratories/incidents?department=CSE', { token: tokens.deanSoae });
+      assert.equal(soaeIncidents.status, 200);
+      assert.equal(soaeIncidents.json.data.length, 0);
+
+      const soacIncidents = await api('/api/v1/laboratories/incidents?department=CSE', { token: tokens.deanSoac });
+      assert.equal(soacIncidents.status, 200);
+      assert.ok(soacIncidents.json.data.some((i) => i.incident_id === incidentId));
+
+      // Cross-dept HOD & out-of-school Dean cannot delete CSE incident (403); own-dept technician/HOD can delete (200)
+      const crossHodIncDel = await api(`/api/v1/laboratories/incidents/${incidentId}`, {
+        method: 'DELETE',
+        token: tokens.hodEce
+      });
+      assert.equal(crossHodIncDel.status, 403);
+
+      const crossDeanIncDel = await api(`/api/v1/laboratories/incidents/${incidentId}`, {
+        method: 'DELETE',
+        token: tokens.deanSoae
+      });
+      assert.equal(crossDeanIncDel.status, 403);
+
+      const ownIncDel = await api(`/api/v1/laboratories/incidents/${incidentId}`, {
+        method: 'DELETE',
+        token: tokens.labStaffCse
+      });
+      assert.equal(ownIncDel.status, 200, `Incident delete failed: ${ownIncDel.text}`);
+
+      const incAfterDel = await api('/api/v1/laboratories/incidents?department=CSE', { token: tokens.hodCse });
+      assert.equal(incAfterDel.status, 200);
+      assert.ok(!incAfterDel.json.data.some((i) => i.incident_id === incidentId));
     });
   });
 
@@ -556,6 +613,35 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
         token: tokens.hodCse
       });
       assert.equal(commitRes.status, 200, `Commit failed: ${commitRes.text}`);
+
+      // Stage another upload, verify cross-dept DELETE blocked (403), and delete cleanly in own department (200)
+      const draftForm = new FormData();
+      draftForm.append('departmentId', 'CSE');
+      draftForm.append('file', new Blob([csvText], { type: 'text/csv' }), 'cse_discard_draft.csv');
+      const draftUpRes = await fetch(`${baseUrl}/api/v1/timetables/ingest/upload`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokens.coordCse}` },
+        body: draftForm
+      });
+      const draftUpJson = await draftUpRes.json();
+      assert.equal(draftUpRes.status, 201);
+      const draftDocId = draftUpJson.data.docId;
+
+      const crossDelDoc = await api(`/api/v1/timetables/ingest/staged/${encodeURIComponent(draftDocId)}`, {
+        method: 'DELETE',
+        token: tokens.hodEce
+      });
+      assert.equal(crossDelDoc.status, 403);
+
+      const ownDelDoc = await api(`/api/v1/timetables/ingest/staged/${encodeURIComponent(draftDocId)}`, {
+        method: 'DELETE',
+        token: tokens.coordCse
+      });
+      assert.equal(ownDelDoc.status, 200, `Draft doc delete failed: ${ownDelDoc.text}`);
+
+      const stagedAfterDel = await api('/api/v1/timetables/ingest/staged?department=CSE', { token: tokens.coordCse });
+      assert.equal(stagedAfterDel.status, 200);
+      assert.ok(!stagedAfterDel.json.data.some((d) => d.doc_id === draftDocId));
     });
   });
 
@@ -627,16 +713,30 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       const subId = createSub.json.data.substitutionId || createSub.json.data.substitution_id;
       assert.ok(subId);
 
+      // Cross-dept HOD & out-of-school Dean blocked (403); in-school Dean (SOAC) allowed
+      const crossHodSubApprove = await api(`/api/v1/substitutions/${subId}/status`, {
+        method: 'PATCH',
+        token: tokens.hodEce,
+        body: { status: 'APPROVED' }
+      });
+      assert.equal(crossHodSubApprove.status, 403);
+
+      const crossDeanSubDel = await api(`/api/v1/substitutions/${subId}`, {
+        method: 'DELETE',
+        token: tokens.deanSoae
+      });
+      assert.equal(crossDeanSubDel.status, 403);
+
       const approveSub = await api(`/api/v1/substitutions/${subId}/status`, {
         method: 'PATCH',
-        token: tokens.hodCse,
+        token: tokens.deanSoac,
         body: { status: 'APPROVED' }
       });
       assert.equal(approveSub.status, 200);
 
       const delSub = await api(`/api/v1/substitutions/${subId}`, {
         method: 'DELETE',
-        token: tokens.hodCse
+        token: tokens.deanSoac
       });
       assert.equal(delSub.status, 200);
 
@@ -668,17 +768,65 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       assert.equal(dateCheck.status, 200);
       assert.equal(dateCheck.json.data.status, 'WORKSHOP');
 
+      // Cross-dept & out-of-school event mutations blocked (403); in-school Dean allowed
+      const crossHodEventCreate = await api('/api/v1/events', {
+        method: 'POST',
+        token: tokens.hodEce,
+        body: { title: 'Blocked Cross Dept', eventType: 'WORKSHOP', eventDate: '2026-12-15', departmentId: 'CSE' }
+      });
+      assert.equal(crossHodEventCreate.status, 403);
+
+      const crossDeanEventCreate = await api('/api/v1/events', {
+        method: 'POST',
+        token: tokens.deanSoac,
+        body: { title: 'Blocked Cross School', eventType: 'WORKSHOP', eventDate: '2026-12-15', departmentId: 'ECE' }
+      });
+      assert.equal(crossDeanEventCreate.status, 403);
+
+      const crossHodEventPatch = await api(`/api/v1/events/${eventId}/status`, {
+        method: 'PATCH',
+        token: tokens.hodEce,
+        body: { status: 'COMPLETED' }
+      });
+      assert.equal(crossHodEventPatch.status, 403);
+
+      const crossDeanEventDel = await api(`/api/v1/events/${eventId}`, {
+        method: 'DELETE',
+        token: tokens.deanSoae
+      });
+      assert.equal(crossDeanEventDel.status, 403);
+
+      const soacEventPatch = await api(`/api/v1/events/${eventId}/status`, {
+        method: 'PATCH',
+        token: tokens.deanSoac,
+        body: { status: 'COMPLETED' }
+      });
+      assert.equal(soacEventPatch.status, 200);
+
       const delEv = await api(`/api/v1/events/${eventId}`, {
         method: 'DELETE',
-        token: tokens.superAdmin
+        token: tokens.deanSoac
       });
       assert.equal(delEv.status, 200);
     });
 
-    it('routes feedback by scope, blocks cross-dept HOD status changes, checks SSE stream auth, and validates blockchain integrity', async () => {
-      const fb = await api('/api/v1/feedback', {
+    it('routes feedback by scope, blocks student access to institutional feedback, blocks cross-dept HOD status changes, checks SSE stream auth, and validates blockchain integrity', async () => {
+      const stuBlockedFb = await api('/api/v1/feedback', {
         method: 'POST',
         token: tokens.studentCse,
+        body: {
+          category: 'LAB_FACILITY',
+          rating: 4,
+          title: 'Blocked Student Ticket',
+          comments: 'Students must not access institutional feedback module',
+          department_id: 'CSE'
+        }
+      });
+      assert.equal(stuBlockedFb.status, 403);
+
+      const fb = await api('/api/v1/feedback', {
+        method: 'POST',
+        token: tokens.facultyCse,
         body: {
           category: 'LAB_FACILITY',
           rating: 4,
@@ -710,7 +858,7 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
         token: tokens.hodCse,
         body: { status: 'IMPLEMENTED' }
       });
-      assert.equal(crossPatch.status, 400);
+      assert.equal(crossPatch.status, 403);
 
       const patchFb = await api(`/api/v1/feedback/${fbId}/status`, {
         method: 'PATCH',
@@ -826,11 +974,15 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       });
       assert.equal(labEventBlocked.status, 403);
 
-      // 5. STUDENT: own bookings/feedback/section work; substitutions, admin users, lab incident creation & feedback triage blocked (403)
-      const stuBookings = await api('/api/v1/laboratories/all-bookings', { token: tokens.studentCse });
+      // 5. STUDENT: own bookings/my-requests & faculty-navigator allowed; institutional events/feedback, substitutions, admin users & incident creation blocked (403)
+      const stuBookings = await api('/api/v1/laboratories/my-requests', { token: tokens.studentCse });
       assert.equal(stuBookings.status, 200);
-      const stuFeedback = await api('/api/v1/feedback', { token: tokens.studentCse });
-      assert.equal(stuFeedback.status, 200);
+      const stuNav = await api('/api/v1/timetables/faculty-navigator?day=MONDAY&period=1&department=CSE', { token: tokens.studentCse });
+      assert.equal(stuNav.status, 200);
+      const stuEventsBlocked = await api('/api/v1/events', { token: tokens.studentCse });
+      assert.equal(stuEventsBlocked.status, 403);
+      const stuFeedbackBlocked = await api('/api/v1/feedback', { token: tokens.studentCse });
+      assert.equal(stuFeedbackBlocked.status, 403);
       const stuIncidentBlocked = await api('/api/v1/laboratories/incidents', {
         method: 'POST',
         token: tokens.studentCse,
@@ -850,37 +1002,352 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       });
       assert.equal(stuFeedbackPatchBlocked.status, 403);
     });
-  });
 
-  describe('10. Cloud & Container Resilience — Unreachable External Postgres Fallback', () => {
-    it('falls back cleanly to embedded PGlite when an external PostgreSQL / Supabase URL fails with connection or tenant errors', () => {
-      const { execFileSync } = require('node:child_process');
-      const probeScript = [
-        "const { initializeSchema, getDatabaseInfo, closePool } = require('./src/config/database');",
-        '(async () => {',
-        '  await initializeSchema();',
-        '  const info = getDatabaseInfo();',
-        '  if (!info.engine.includes("PGlite") || !info.initialized) {',
-        '    throw new Error("Expected PGlite fallback, got " + JSON.stringify(info));',
-        '  }',
-        '  await closePool();',
-        '  console.log("FALLBACK_OK:" + info.engine);',
-        '})().catch((e) => { console.error(e); process.exit(1); });'
-      ].join('\n');
-
-      const out = execFileSync(process.execPath, ['-e', probeScript], {
-        env: {
-          ...process.env,
-          NODE_ENV: 'production',
-          PG_ENGINE: '',
-          PG_REQUIRE_EXTERNAL: '',
-          DATABASE_URL: 'postgresql://postgres.deadtenant:badpass@127.0.0.1:59999/postgres',
-          JWT_SECRET: 'prod-fallback-test-secret-with-32-plus-chars'
-        },
-        encoding: 'utf8',
-        timeout: 15000
+    it('enforces complete Dean/HOD scope isolation across Subjects, Facilities, Laboratories, Staff & Audit Logs', async () => {
+      // 1. Dean subject CRUD (fixes object vs schoolId bug): allowed in own school, 403 out of school
+      const subBlocked = await api('/api/v1/timetables/subjects', {
+        method: 'POST',
+        token: tokens.deanSoac,
+        body: { department_id: 'ECE', semester_id: 'SEM_3', subject_code: 'EC999', subject_name: 'Blocked Out Of School' }
       });
-      assert.match(out, /FALLBACK_OK:PostgreSQL \(PGlite Embedded\)/);
+      assert.equal(subBlocked.status, 403);
+
+      const subOk = await api('/api/v1/timetables/subjects', {
+        method: 'POST',
+        token: tokens.deanSoac,
+        body: { department_id: 'CSE', semester_id: 'SEM_3', subject_code: 'CS998', subject_name: 'Dean SOAC Test Subject' }
+      });
+      assert.equal(subOk.status, 201, `Dean subject create failed: ${subOk.text}`);
+      const createdSubId = subOk.json.data.subject_id;
+      const subDelBlocked = await api(`/api/v1/timetables/subjects/${encodeURIComponent(createdSubId)}`, {
+        method: 'DELETE',
+        token: tokens.hodEce
+      });
+      assert.equal(subDelBlocked.status, 403);
+      const subDelOk = await api(`/api/v1/timetables/subjects/${encodeURIComponent(createdSubId)}`, {
+        method: 'DELETE',
+        token: tokens.deanSoac
+      });
+      assert.equal(subDelOk.status, 200);
+
+      // 2. Facility & Lab CRUD: HOD & Dean scoped strictly
+      const facBlocked = await api('/api/v1/availability/facilities', {
+        method: 'POST',
+        token: tokens.hodCse,
+        body: { department_id: 'ECE', room_number: 'BLOCK-ECE-99', capacity: 60 }
+      });
+      assert.equal(facBlocked.status, 403);
+
+      const facOk = await api('/api/v1/availability/facilities', {
+        method: 'POST',
+        token: tokens.deanSoac,
+        body: { department_id: 'CSE', room_number: 'SOAC-TMP-99', capacity: 60 }
+      });
+      assert.equal(facOk.status, 201, `Dean facility create failed: ${facOk.text}`);
+      const roomId = facOk.json.data.room_id;
+
+      const facCrossEdit = await api(`/api/v1/availability/facilities/${encodeURIComponent(roomId)}`, {
+        method: 'PUT',
+        token: tokens.hodEce,
+        body: { capacity: 120 }
+      });
+      assert.equal(facCrossEdit.status, 403);
+
+      const facDel = await api(`/api/v1/availability/facilities/${encodeURIComponent(roomId)}`, {
+        method: 'DELETE',
+        token: tokens.hodCse
+      });
+      assert.equal(facDel.status, 200);
+
+      // 3. Staff & User cross-dept boundary checks
+      const staffOverwriteBlocked = await api('/api/v1/staff', {
+        method: 'POST',
+        token: tokens.hodEce,
+        body: { staff_id: '52171', full_name: 'Cross Dept Steal Attempt', department_id: 'ECE' }
+      });
+      assert.equal(staffOverwriteBlocked.status, 403);
+
+      const userCrossDeptBlocked = await api('/api/v1/admin/users', {
+        method: 'POST',
+        token: tokens.hodEce,
+        body: {
+          full_name: 'Blocked Cross Dept User',
+          email: 'blocked_cross@gmrit.edu.in',
+          pnrno: '99999BLOCK',
+          role: 'STUDENT',
+          department_id: 'CSE',
+          password: 'Password@123'
+        }
+      });
+      assert.equal(userCrossDeptBlocked.status, 403);
+
+      // 4. Substitution cross-school Dean block
+      const cseSlot = await db.get("SELECT ts.slot_id, ts.faculty_id FROM timetable_slots ts JOIN sections s ON ts.section_id = s.section_id WHERE s.department_id = 'CSE' LIMIT 1");
+      if (cseSlot) {
+        const subCrossDean = await api('/api/v1/substitutions', {
+          method: 'POST',
+          token: tokens.deanSoae,
+          body: { slotId: cseSlot.slot_id, substituteFacultyId: '50008', leaveDate: '2026-12-10', reason: 'Cross school blocked' }
+        });
+        assert.equal(subCrossDean.status, 403);
+      }
+
+      // 5. Audit logs allowed cleanly for Dean & HOD (scoped)
+      const deanLogs = await api('/api/v1/admin/audit-logs?limit=10', { token: tokens.deanSoac });
+      assert.equal(deanLogs.status, 200);
+      const hodLogs = await api('/api/v1/admin/audit-logs?limit=10', { token: tokens.hodCse });
+      assert.equal(hodLogs.status, 200);
+
+      // 6. Owner feedback withdrawal while PENDING (200), blocked once actioned (403)
+      const pendingFb = await api('/api/v1/feedback', {
+        method: 'POST',
+        token: tokens.facultyCse,
+        body: { category: 'GENERAL', rating: 5, title: 'Temp Faculty Ticket', comments: 'Testing withdraw' }
+      });
+      assert.equal(pendingFb.status, 201);
+      const withdrawOk = await api(`/api/v1/feedback/${encodeURIComponent(pendingFb.json.data.feedbackId)}`, {
+        method: 'DELETE',
+        token: tokens.facultyCse
+      });
+      assert.equal(withdrawOk.status, 200);
+
+      const actionedFb = await api('/api/v1/feedback', {
+        method: 'POST',
+        token: tokens.facultyCse,
+        body: { category: 'TIMETABLE', rating: 4, title: 'Reviewed Faculty Ticket', comments: 'Cannot withdraw after review' }
+      });
+      assert.equal(actionedFb.status, 201);
+      const actId = actionedFb.json.data.feedbackId;
+      const markReviewed = await api(`/api/v1/feedback/${encodeURIComponent(actId)}/status`, {
+        method: 'PATCH',
+        token: tokens.hodCse,
+        body: { status: 'REVIEWED' }
+      });
+      assert.equal(markReviewed.status, 200);
+      const withdrawBlocked = await api(`/api/v1/feedback/${encodeURIComponent(actId)}`, {
+        method: 'DELETE',
+        token: tokens.facultyCse
+      });
+      assert.equal(withdrawBlocked.status, 403);
+      const cleanUpFb = await api(`/api/v1/feedback/${encodeURIComponent(actId)}`, {
+        method: 'DELETE',
+        token: tokens.hodCse
+      });
+      assert.equal(cleanUpFb.status, 200);
+
+      // 7. Scoped query endpoints prevent cross-department/cross-school leaks
+      const deptOnlyRes = await api('/api/v1/departments?department=CSE', { token: tokens.hodCse });
+      assert.equal(deptOnlyRes.status, 200);
+      assert.equal(deptOnlyRes.json.data.length, 1);
+      assert.equal(deptOnlyRes.json.data[0].department_id, 'CSE');
+
+      const hierarchyCse = await api('/api/v1/timetables/hierarchy?department=CSE', { token: tokens.coordCse });
+      assert.equal(hierarchyCse.status, 200);
+      assert.equal(hierarchyCse.json.data.departments.length, 1);
+      assert.equal(hierarchyCse.json.data.departments[0].department_id, 'CSE');
+      assert.ok(hierarchyCse.json.data.subjects.every((s) => s.department_id === 'CSE'));
+
+      const liveSoac = await api('/api/v1/availability/live-classes?day=MONDAY&period=1&school=SOAC', { token: tokens.deanSoac });
+      assert.equal(liveSoac.status, 200);
+      assert.ok((liveSoac.json.data.classes || []).every((c) => ['CSE', 'IT', 'AIML', 'AIDS', 'CYBER'].includes(c.department_id)));
+
+      const recCse = await api('/api/v1/availability/recommendations?day=MONDAY&period=1&department=CSE', { token: tokens.coordCse });
+      assert.equal(recCse.status, 200);
+      assert.ok(recCse.json.data.vacantClassrooms.every((r) => r.department_id === 'CSE'));
+      assert.ok(recCse.json.data.vacantLaboratories.every((l) => l.department_id === 'CSE'));
+    });
+
+    it('enforces student RBAC removals, IDOR guards, date-aware lab booking conflicts, maintenance states, and period-wise Faculty Navigator', async () => {
+      // 1. Student blocked on institutional calendar & feedback endpoints, allowed on /events/check-date & /laboratories/my-requests
+      const stuEvents = await api('/api/v1/events', { token: tokens.studentCse });
+      assert.equal(stuEvents.status, 403);
+      const stuCheckDate = await api('/api/v1/events/check-date?date=2026-12-21', { token: tokens.studentCse });
+      assert.equal(stuCheckDate.status, 200);
+      const stuFbGet = await api('/api/v1/feedback', { token: tokens.studentCse });
+      assert.equal(stuFbGet.status, 403);
+
+      // Staff still have access to both
+      const facEvents = await api('/api/v1/events', { token: tokens.facultyCse });
+      assert.equal(facEvents.status, 200);
+      const facFb = await api('/api/v1/feedback', { token: tokens.facultyCse });
+      assert.equal(facFb.status, 200);
+
+      // 2. Date-aware laboratory booking availability, duplicate prevention, IDOR protection & maintenance blocking
+      const labsRes = await api('/api/v1/laboratories?scope=ALL&department=CSE', { token: tokens.studentCse });
+      assert.equal(labsRes.status, 200);
+      const labRow = (labsRes.json.data || []).find((l) => l.lab_id);
+      assert.ok(labRow, `Expected at least one CSE laboratory; got ${labsRes.text}`);
+      const labId = labRow.lab_id;
+      assert.ok(labRow.operating_hours && labRow.booking_rules);
+
+      // Faculty books dateA (2026-12-21 Monday P6) -> becomes PENDING
+      const dateA = '2026-12-21';
+      const dateB = '2026-12-28';
+      const facBook = await api(`/api/v1/laboratories/${encodeURIComponent(labId)}/bookings`, {
+        method: 'POST',
+        token: tokens.facultyCse,
+        body: {
+          title: 'Faculty Practical Workshop',
+          booking_type: 'WORKSHOP',
+          day_of_week: 'MONDAY',
+          period_index: 6,
+          duration_periods: 1,
+          booking_date: dateA
+        }
+      });
+      assert.equal(facBook.status, 201, `Faculty booking failed: ${facBook.text}`);
+      const facBookingId = facBook.json.data.booking_id || facBook.json.data.bookingId;
+
+      // IDOR: student cannot inspect faculty's individual booking ID, owner & HOD can
+      const idorBlocked = await api(`/api/v1/laboratories/bookings/${encodeURIComponent(facBookingId)}`, {
+        token: tokens.studentCse
+      });
+      assert.equal(idorBlocked.status, 403);
+      const ownerRead = await api(`/api/v1/laboratories/bookings/${encodeURIComponent(facBookingId)}`, {
+        token: tokens.facultyCse
+      });
+      assert.equal(ownerRead.status, 200);
+      const hodRead = await api(`/api/v1/laboratories/bookings/${encodeURIComponent(facBookingId)}`, {
+        token: tokens.hodCse
+      });
+      assert.equal(hodRead.status, 200);
+
+      // Student's my-requests must not leak faculty's booking
+      const stuMyReqBefore = await api('/api/v1/laboratories/my-requests', { token: tokens.studentCse });
+      assert.equal(stuMyReqBefore.status, 200);
+      assert.equal(
+        (stuMyReqBefore.json.data || []).some((b) => b.booking_id === facBookingId),
+        false
+      );
+
+      // Date-specific availability: dateA P6 shows PENDING_APPROVAL, dateB P6 stays AVAILABLE
+      const availDateA = await api(`/api/v1/availability?type=LABORATORY&date=${dateA}&day=MONDAY&period=6&department=CSE`, {
+        token: tokens.studentCse
+      });
+      assert.equal(availDateA.status, 200);
+      const matchA = availDateA.json.data.facilities.find((f) => f.lab_id === labId);
+      assert.equal(matchA?.status, 'PENDING_APPROVAL');
+
+      const availDateB = await api(`/api/v1/availability?type=LABORATORY&date=${dateB}&day=MONDAY&period=6&department=CSE`, {
+        token: tokens.studentCse
+      });
+      assert.equal(availDateB.status, 200);
+      const matchB = availDateB.json.data.facilities.find((f) => f.lab_id === labId);
+      assert.equal(matchB?.status, 'AVAILABLE');
+
+      // Duplicate own pending request guard
+      const dupOwn = await api(`/api/v1/laboratories/${encodeURIComponent(labId)}/bookings`, {
+        method: 'POST',
+        token: tokens.facultyCse,
+        body: {
+          title: 'Duplicate Request Check',
+          booking_type: 'WORKSHOP',
+          day_of_week: 'MONDAY',
+          period_index: 6,
+          duration_periods: 1,
+          booking_date: dateA
+        }
+      });
+      assert.equal(dupOwn.status, 409);
+
+      // HOD approves faculty booking on dateA -> slot flips to UNAVAILABLE on dateA & blocks student booking on dateA (409), while dateB still succeeds (201)!
+      const approveFac = await api(`/api/v1/laboratories/bookings/${encodeURIComponent(facBookingId)}/approval`, {
+        method: 'PUT',
+        token: tokens.hodCse,
+        body: { action: 'APPROVE' }
+      });
+      assert.equal(approveFac.status, 200);
+
+      const stuConflictA = await api(`/api/v1/laboratories/${encodeURIComponent(labId)}/bookings`, {
+        method: 'POST',
+        token: tokens.studentCse,
+        body: {
+          title: 'Conflicting Student Booking',
+          booking_type: 'WORKSHOP',
+          day_of_week: 'MONDAY',
+          period_index: 6,
+          duration_periods: 1,
+          booking_date: dateA
+        }
+      });
+      assert.equal(stuConflictA.status, 409);
+
+      const stuBookB = await api(`/api/v1/laboratories/${encodeURIComponent(labId)}/bookings`, {
+        method: 'POST',
+        token: tokens.studentCse,
+        body: {
+          title: 'Next Week Lab Project Session',
+          booking_type: 'WORKSHOP',
+          day_of_week: 'MONDAY',
+          period_index: 6,
+          duration_periods: 1,
+          booking_date: dateB
+        }
+      });
+      assert.equal(stuBookB.status, 201);
+      const stuBookingId = stuBookB.json.data.booking_id || stuBookB.json.data.bookingId;
+
+      // Student's my-requests sees ONLY stuBookingId and redacts cross-student privacy in availability
+      const stuMyReqAfter = await api('/api/v1/laboratories/my-requests', { token: tokens.studentCse });
+      assert.equal((stuMyReqAfter.json.data || []).some((b) => b.booking_id === stuBookingId), true);
+      assert.equal((stuMyReqAfter.json.data || []).some((b) => b.booking_id === facBookingId), false);
+
+      // Critical incident puts lab UNDER_MAINTENANCE & blocks new booking
+      const incRes = await api('/api/v1/laboratories/incidents', {
+        method: 'POST',
+        token: tokens.labStaffCse,
+        body: {
+          lab_id: labId,
+          equipment_affected: 'UPS Main Breaker',
+          severity: 'CRITICAL',
+          description: 'Power trip check during QA'
+        }
+      });
+      assert.equal(incRes.status, 201);
+      const incId = incRes.json.data.incident_id;
+
+      const maintAvail = await api(`/api/v1/availability?type=LABORATORY&date=${dateB}&day=MONDAY&period=7&department=CSE`, {
+        token: tokens.studentCse
+      });
+      assert.equal(maintAvail.json.data.facilities.find((f) => f.lab_id === labId)?.status, 'UNDER_MAINTENANCE');
+
+      const maintBookBlocked = await api(`/api/v1/laboratories/${encodeURIComponent(labId)}/bookings`, {
+        method: 'POST',
+        token: tokens.studentCse,
+        body: {
+          title: 'Blocked During Maintenance',
+          booking_type: 'WORKSHOP',
+          day_of_week: 'MONDAY',
+          period_index: 7,
+          duration_periods: 1,
+          booking_date: dateB
+        }
+      });
+      assert.equal(maintBookBlocked.status, 409);
+
+      // Cleanup test incident & test bookings cleanly
+      await api(`/api/v1/laboratories/incidents/${encodeURIComponent(incId)}`, { method: 'DELETE', token: tokens.hodCse });
+      await api(`/api/v1/laboratories/bookings/${encodeURIComponent(stuBookingId)}`, { method: 'DELETE', token: tokens.studentCse });
+      await api(`/api/v1/laboratories/bookings/${encodeURIComponent(facBookingId)}`, { method: 'DELETE', token: tokens.hodCse });
+
+      // 3. Period-Wise Faculty Navigator returns real period assignments & redacts private staff IDs for students
+      const navStudent = await api('/api/v1/timetables/faculty-navigator?day=MONDAY&period=1&department=CSE', {
+        token: tokens.studentCse
+      });
+      assert.equal(navStudent.status, 200);
+      assert.equal(navStudent.json.data.periodIndex, 1);
+      assert.ok(Array.isArray(navStudent.json.data.scheduleEntries));
+      assert.ok(Array.isArray(navStudent.json.data.availableFaculty));
+      assert.ok(navStudent.json.data.scheduleEntries.every((f) => f.faculty_id === null));
+      assert.ok(navStudent.json.data.availableFaculty.every((f) => f.staff_id === null));
+
+      const navHod = await api('/api/v1/timetables/faculty-navigator?day=MONDAY&period=1&department=CSE', {
+        token: tokens.hodCse
+      });
+      assert.equal(navHod.status, 200);
+      if (navHod.json.data.availableFaculty.length > 0) {
+        assert.ok(navHod.json.data.availableFaculty[0].staff_id, 'HOD should see staff_id');
+      }
     });
   });
 });

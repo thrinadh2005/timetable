@@ -5,6 +5,23 @@ const {
   notifyRole,
   notifyUser
 } = require('./notificationService');
+const { assertDepartmentScope } = require('./departmentService');
+
+async function resolveSubstitutionDepartmentId(existing) {
+  if (!existing) return null;
+  if (existing.slot_id) {
+    const slot = await db.get(
+      'SELECT sec.department_id FROM timetable_slots ts JOIN sections sec ON ts.section_id = sec.section_id WHERE ts.slot_id = $1',
+      [existing.slot_id]
+    );
+    if (slot && slot.department_id) return slot.department_id;
+  }
+  if (existing.original_faculty_id) {
+    const st = await db.get('SELECT department_id FROM staff WHERE staff_id = $1', [existing.original_faculty_id]);
+    if (st && st.department_id) return st.department_id;
+  }
+  return null;
+}
 
 async function findSlotForSubstitution(params = {}) {
   const { facultyId, sectionId, dayOfWeek, periodIndex } = params;
@@ -95,13 +112,10 @@ async function createSubstitution(data, currentUser, ipAddress = '127.0.0.1') {
   );
 
   if (!slot) {
-    throw new Error(`Timetable slot '${slotId}' was not found.`);
+    const err = new Error(`Timetable slot '${slotId}' was not found.`);
+    err.status = 404;
+    throw err;
   }
-
-  const isSuperOrDean = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'DEAN';
-  const isHOD = currentUser.role === 'DEPT_ADMIN' && (!currentUser.departmentId || currentUser.departmentId === slot.sec_dept);
-  const isCoordinator = currentUser.role === 'COORDINATOR' && (!currentUser.departmentId || currentUser.departmentId === slot.sec_dept);
-  const isSelf = currentUser.role === 'TEACHING_STAFF' && currentUser.pnrno === slot.faculty_id;
 
   let userStaffId = null;
   const staffLink = await db.get(
@@ -111,10 +125,21 @@ async function createSubstitution(data, currentUser, ipAddress = '127.0.0.1') {
   if (staffLink) {
     userStaffId = staffLink.staff_id;
   }
-  const isSelfStaff = userStaffId && userStaffId === slot.faculty_id;
+  const isSelf = currentUser.role === 'TEACHING_STAFF' && (currentUser.pnrno === slot.faculty_id || (userStaffId && userStaffId === slot.faculty_id));
+  const isSelfStaff = Boolean(userStaffId && userStaffId === slot.faculty_id);
 
-  if (!isSuperOrDean && !isHOD && !isCoordinator && !isSelf && !isSelfStaff) {
-    throw new Error('Access denied: You do not have permission to reassign this class session.');
+  if (currentUser.role === 'SUPER_ADMIN') {
+    // Global permission
+  } else if (currentUser.role === 'DEAN' || currentUser.role === 'DEPT_ADMIN' || currentUser.role === 'COORDINATOR') {
+    await assertDepartmentScope(
+      currentUser,
+      slot.sec_dept,
+      'Access denied: Cannot assign substitutions outside your authorized department or school scope.'
+    );
+  } else if (!isSelf && !isSelfStaff) {
+    const err = new Error('Access denied: You do not have permission to reassign this class session.');
+    err.status = 403;
+    throw err;
   }
 
   if (slot.faculty_id === substituteFacultyId) {
@@ -171,7 +196,7 @@ async function createSubstitution(data, currentUser, ipAddress = '127.0.0.1') {
   const substitutionId = `SUB-${crypto.randomUUID().substring(0, 8).toUpperCase()}`;
   const effectiveDate = leaveDate || new Date().toISOString().split('T')[0];
   const leaveReason = reason ? reason.trim() : 'Faculty Leave / Duty Reassignment';
-  const initialStatus = (isSuperOrDean || isHOD) ? 'APPROVED' : 'PENDING';
+  const initialStatus = ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'].includes(currentUser.role) ? 'APPROVED' : 'PENDING';
 
   await db.transaction(async (tx) => {
     await tx.run(
@@ -346,15 +371,26 @@ async function getSubstitutions(filters = {}) {
 async function cancelSubstitution(substitutionId, currentUser, ipAddress = '127.0.0.1') {
   const existing = await db.get('SELECT * FROM class_substitutions WHERE substitution_id = $1', [substitutionId]);
   if (!existing) {
-    throw new Error(`Substitution '${substitutionId}' does not exist.`);
+    const err = new Error(`Substitution '${substitutionId}' does not exist.`);
+    err.status = 404;
+    throw err;
   }
 
-  const isDean = currentUser.role === 'SUPER_ADMIN';
-  const isHOD = currentUser.role === 'DEPT_ADMIN';
   const isCreator = existing.assigned_by_user_id === currentUser.userId;
+  const isAuthority = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'DEAN' || currentUser.role === 'DEPT_ADMIN';
 
-  if (!isDean && !isHOD && !isCreator) {
-    throw new Error('Access denied: You do not have permission to cancel this substitution.');
+  if (!isCreator && !isAuthority) {
+    const err = new Error('Access denied: You do not have permission to cancel this substitution.');
+    err.status = 403;
+    throw err;
+  }
+  if (!isCreator && currentUser.role !== 'SUPER_ADMIN') {
+    const targetDept = await resolveSubstitutionDepartmentId(existing);
+    await assertDepartmentScope(
+      currentUser,
+      targetDept,
+      'Access denied: Cannot cancel substitutions outside your department or school.'
+    );
   }
 
   await db.transaction(async (tx) => {
@@ -388,7 +424,9 @@ async function cancelSubstitution(substitutionId, currentUser, ipAddress = '127.
 async function updateSubstitutionStatus(substitutionId, status, currentUser, ipAddress = '127.0.0.1') {
   const existing = await db.get('SELECT * FROM class_substitutions WHERE substitution_id = $1', [substitutionId]);
   if (!existing) {
-    throw new Error(`Substitution '${substitutionId}' does not exist.`);
+    const err = new Error(`Substitution '${substitutionId}' does not exist.`);
+    err.status = 404;
+    throw err;
   }
 
   const normalizedStatus = (status === 'ACCEPTED' || status === 'APPROVED') ? 'APPROVED' :
@@ -406,7 +444,17 @@ async function updateSubstitutionStatus(substitutionId, status, currentUser, ipA
   const isRequester = existing.assigned_by_user_id === currentUser.userId || (currentStaffId && currentStaffId === existing.original_faculty_id);
 
   if (!isAuthority && !isTargetFaculty && !isRequester) {
-    throw new Error('Access denied: You are not authorized to respond to or modify this substitution request.');
+    const err = new Error('Access denied: You are not authorized to respond to or modify this substitution request.');
+    err.status = 403;
+    throw err;
+  }
+  if (!isTargetFaculty && !isRequester && currentUser.role !== 'SUPER_ADMIN') {
+    const targetDept = await resolveSubstitutionDepartmentId(existing);
+    await assertDepartmentScope(
+      currentUser,
+      targetDept,
+      'Access denied: Cannot modify substitutions outside your department or school.'
+    );
   }
 
   await db.transaction(async (tx) => {

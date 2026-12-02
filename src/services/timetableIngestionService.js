@@ -794,12 +794,52 @@ async function commitStagedDocument(docId, user, ipAddress = '127.0.0.1') {
   };
 }
 
+async function deleteStagedDocument(docId, user, ipAddress = '127.0.0.1') {
+  const existing = await db.get(
+    'SELECT doc_id, original_filename, department_id, status FROM timetable_documents WHERE doc_id = $1',
+    [docId]
+  );
+  if (!existing) {
+    const err = new Error('Staged timetable document not found.');
+    err.status = 404;
+    throw err;
+  }
+
+  await db.run('DELETE FROM timetable_documents WHERE doc_id = $1', [docId]);
+
+  logSecurityEvent(
+    'TIMETABLE_DOCUMENT_DELETED',
+    'INFO',
+    `Deleted ${existing.status.toLowerCase()} timetable upload ${existing.original_filename} (${docId})`,
+    ipAddress,
+    user ? user.email : 'ADMIN'
+  );
+
+  try {
+    broadcast('data_change', {
+      entity: 'TIMETABLE_DOCUMENT',
+      action: 'DELETE',
+      docId,
+      departmentId: existing.department_id
+    });
+  } catch (bErr) {
+    console.warn('[Broadcast Error]', bErr.message);
+  }
+
+  return {
+    success: true,
+    docId,
+    message: `Uploaded timetable record "${existing.original_filename}" (${docId}) deleted.`
+  };
+}
+
 module.exports = {
   processAndStageDocument,
   getStagedDocument,
   listStagedDocuments,
   updateStagedDocumentSlots,
   commitStagedDocument,
+  deleteStagedDocument,
   parsePdfTimetable,
   parseExcelTimetable
 };

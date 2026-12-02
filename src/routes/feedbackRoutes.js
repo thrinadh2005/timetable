@@ -4,9 +4,22 @@ const { submitFeedback, getFeedback, updateFeedbackStatus, deleteFeedback } = re
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { getDeanSchoolScope } = require('../services/departmentService');
 
-// POST /api/v1/feedback - Open to both authenticated users and guests
+function blockStudentFeedback(req, res) {
+  if (req.user && req.user.role === 'STUDENT') {
+    res.status(403).json({
+      success: false,
+      error: 'FORBIDDEN',
+      message: 'Institutional Feedback & Issue Reports module is not accessible from Student Login.'
+    });
+    return true;
+  }
+  return false;
+}
+
+// POST /api/v1/feedback - Authorized institutional staff/administrators and guests
 router.post('/', async (req, res) => {
   try {
+    if (blockStudentFeedback(req, res)) return;
     const currentUser = req.user || null;
     const result = await submitFeedback(req.body, currentUser);
     res.status(201).json({
@@ -23,10 +36,10 @@ router.post('/', async (req, res) => {
   }
 });
 
-// GET /api/v1/feedback - Reviewers see their governed scope; every other authenticated
-// subscriber sees only the feedback they personally submitted.
+// GET /api/v1/feedback - Reviewers see their governed scope; other authorized staff see their own tickets
 router.get('/', requireAuth, async (req, res) => {
   try {
+    if (blockStudentFeedback(req, res)) return;
     const { category, status, department } = req.query;
     const filter = { category, status };
 
@@ -63,6 +76,7 @@ router.get('/', requireAuth, async (req, res) => {
 // PATCH /api/v1/feedback/:id/status - Update feedback status
 router.patch('/:id/status', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
   try {
+    if (blockStudentFeedback(req, res)) return;
     const { status, admin_notes } = req.body;
     const result = await updateFeedbackStatus(req.params.id, status, admin_notes, req.user);
     res.json({
@@ -71,17 +85,18 @@ router.patch('/:id/status', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DE
       data: result
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(err.status || 400).json({
       success: false,
-      error: 'UPDATE_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : err.status === 404 ? 'NOT_FOUND' : 'UPDATE_FAILED',
       message: err.message
     });
   }
 });
 
-// DELETE /api/v1/feedback/:id - Remove feedback ticket
-router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
+// DELETE /api/v1/feedback/:id - Remove feedback ticket (governors within scope, or authorized submitter while PENDING)
+router.delete('/:id', requireAuth, async (req, res) => {
   try {
+    if (blockStudentFeedback(req, res)) return;
     const result = await deleteFeedback(req.params.id, req.user);
     res.json({
       success: true,
@@ -89,10 +104,10 @@ router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADM
       data: result
     });
   } catch (err) {
-    const isNotFound = err.message && err.message.includes('not found');
-    res.status(isNotFound ? 404 : 400).json({
+    const isNotFound = err.status === 404 || (err.message && err.message.includes('not found'));
+    res.status(err.status || (isNotFound ? 404 : 400)).json({
       success: false,
-      error: isNotFound ? 'NOT_FOUND' : 'DELETE_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : isNotFound ? 'NOT_FOUND' : 'DELETE_FAILED',
       message: err.message
     });
   }

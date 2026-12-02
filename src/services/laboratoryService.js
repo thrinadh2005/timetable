@@ -1,5 +1,23 @@
 const crypto = require('crypto');
 const { db } = require('../config/database');
+const { assertDepartmentScope } = require('./departmentService');
+
+function parseLocationFromRoom(roomNumber = '', fallbackName = '') {
+  const raw = String(roomNumber || fallbackName || '').trim();
+  if (!raw) return { building: 'Main Academic Block', floor: 'Standard Wing' };
+  const parts = raw.split('-').map((p) => p.trim()).filter(Boolean);
+  let building = 'Main Academic Block';
+  let floor = 'Standard Wing';
+  if (parts.length >= 2) {
+    const bCode = parts[0].toUpperCase();
+    building = bCode === '5' ? 'Block 5' : bCode === 'BV' ? 'Bhaskara Block (BV)' : bCode === 'BI' ? 'Bio-Innovation Block (BI)' : parts[0];
+    const fl = parts[1].toUpperCase();
+    floor = fl === 'G' ? 'Ground Floor' : fl === 'F' ? 'First Floor' : fl === 'S' ? 'Second Floor' : fl === 'T' ? 'Third Floor' : `Level ${parts[1]}`;
+  } else {
+    building = raw;
+  }
+  return { building, floor };
+}
 
 async function getLaboratoriesByDepartment(deptId = null, schoolId = null) {
   let query = `
@@ -44,36 +62,62 @@ async function getLaboratoriesByDepartment(deptId = null, schoolId = null) {
   const labs = await db.all(query, params);
 
   let slotAgg = [];
+  let maintAgg = [];
   try {
-    slotAgg = await db.all(`
-      SELECT ts.lab_id,
-             COUNT(DISTINCT ts.faculty_id)::int as faculty_count,
-             COUNT(DISTINCT ts.section_id)::int as section_count,
-             STRING_AGG(DISTINCT st.full_name, ',') as faculty_names,
-             STRING_AGG(DISTINCT ts.section_id, ',') as section_ids
-      FROM timetable_slots ts
-      JOIN staff st ON ts.faculty_id = st.staff_id
-      JOIN timetable_versions tv ON ts.version_id = tv.version_id
-      WHERE ts.is_laboratory = 1 AND tv.status = 'PUBLISHED' AND ts.lab_id IS NOT NULL
-      GROUP BY ts.lab_id
-    `);
+    [slotAgg, maintAgg] = await Promise.all([
+      db.all(`
+        SELECT ts.lab_id,
+               COUNT(DISTINCT ts.faculty_id)::int as faculty_count,
+               COUNT(DISTINCT ts.section_id)::int as section_count,
+               STRING_AGG(DISTINCT st.full_name, ',') as faculty_names,
+               STRING_AGG(DISTINCT ts.section_id, ',') as section_ids,
+               STRING_AGG(DISTINCT (sub.subject_code || ' — ' || sub.subject_name), '||') as subject_labels
+        FROM timetable_slots ts
+        JOIN staff st ON ts.faculty_id = st.staff_id
+        JOIN subjects sub ON ts.subject_id = sub.subject_id
+        JOIN timetable_versions tv ON ts.version_id = tv.version_id
+        WHERE ts.is_laboratory = 1 AND tv.status = 'PUBLISHED' AND ts.lab_id IS NOT NULL
+        GROUP BY ts.lab_id
+      `),
+      db.all(`
+        SELECT lab_id, COUNT(*)::int as open_incidents, MAX(severity) as max_severity
+        FROM lab_incidents
+        WHERE status IN ('REPORTED', 'UNDER_INVESTIGATION') AND severity IN ('CRITICAL', 'HIGH')
+        GROUP BY lab_id
+      `).catch(() => [])
+    ]);
   } catch (e) {
     slotAgg = [];
+    maintAgg = [];
   }
 
   const slotMap = {};
   slotAgg.forEach((s) => {
     slotMap[s.lab_id] = s;
   });
+  const maintMap = {};
+  maintAgg.forEach((m) => {
+    maintMap[m.lab_id] = m;
+  });
 
   return labs.map((lab) => {
     const meta = slotMap[lab.lab_id] || {};
+    const maint = maintMap[lab.lab_id] || null;
     const facultyList = meta.faculty_names ? meta.faculty_names.split(',').map((s) => s.trim()) : [];
     const sectionList = meta.section_ids ? meta.section_ids.split(',').map((s) => s.trim()) : [];
+    const supportedSubjects = meta.subject_labels ? meta.subject_labels.split('||').map((s) => s.trim()).filter(Boolean) : [];
     const concurrentBatches = Math.max(1, Math.floor((lab.capacity || 70) / 35));
+    const loc = parseLocationFromRoom(lab.room_number, lab.name);
 
     return {
       ...lab,
+      building: loc.building,
+      floor: loc.floor,
+      operating_hours: '09:00 AM - 05:00 PM (Mon-Sat)',
+      booking_rules: 'Academic classes take priority; student requests require HOD / Dean approval.',
+      supported_subjects: supportedSubjects,
+      has_active_maintenance: Boolean(maint),
+      maintenance_severity: maint ? maint.max_severity : null,
       shared_faculty_count: facultyList.length,
       shared_faculty_names: facultyList,
       shared_sections_count: sectionList.length,
@@ -107,7 +151,28 @@ async function getLaboratoryDetails(labId) {
     WHERE l.lab_id = $1
   `;
 
-  return db.get(query, [labId]);
+  const lab = await db.get(query, [labId]);
+  if (!lab) return null;
+  const loc = parseLocationFromRoom(lab.room_number, lab.name);
+  const subRows = await db.all(
+    `
+      SELECT DISTINCT sub.subject_code, sub.subject_name
+      FROM timetable_slots ts
+      JOIN subjects sub ON ts.subject_id = sub.subject_id
+      JOIN timetable_versions tv ON ts.version_id = tv.version_id
+      WHERE ts.lab_id = $1 AND tv.status = 'PUBLISHED'
+      ORDER BY sub.subject_code ASC
+    `,
+    [labId]
+  ).catch(() => []);
+  return {
+    ...lab,
+    building: loc.building,
+    floor: loc.floor,
+    operating_hours: '09:00 AM - 05:00 PM (Mon-Sat)',
+    booking_rules: 'Academic classes take priority; student requests require HOD / Dean approval.',
+    supported_subjects: subRows.map((s) => `${s.subject_code} — ${s.subject_name}`)
+  };
 }
 
 async function getLaboratorySchedule(labId) {
@@ -224,7 +289,10 @@ async function createLaboratory(data, user = {}, ip = '127.0.0.1') {
     throw new Error('Capacity must be a positive integer.');
   }
 
-  const dept = (department_id || 'CSE').toUpperCase();
+  const dept = (department_id || (user && user.departmentId) || 'CSE').toUpperCase();
+  if (user && user.role) {
+    await assertDepartmentScope(user, dept, 'Forbidden: Cannot create a laboratory outside your department or school scope.');
+  }
   const labId = (lab_id && lab_id.trim())
     ? lab_id.trim().toUpperCase()
     : `LAB_${name.trim().toUpperCase().replace(/[^A-Z0-9]/g, '_').substring(0, 15)}_${crypto.randomUUID().substring(0, 4).toUpperCase()}`;
@@ -292,11 +360,17 @@ async function createLaboratory(data, user = {}, ip = '127.0.0.1') {
 async function updateLaboratory(labId, updates, user = {}, ip = '127.0.0.1') {
   const existing = await getLaboratoryDetails(labId);
   if (!existing) {
-    throw new Error(`Laboratory '${labId}' was not found.`);
+    const err = new Error(`Laboratory '${labId}' was not found.`);
+    err.status = 404;
+    throw err;
   }
 
   const name = updates.name !== undefined ? updates.name.trim() : existing.name;
   const dept = updates.department_id !== undefined ? updates.department_id.toUpperCase() : existing.department_id;
+  if (user && user.role) {
+    await assertDepartmentScope(user, existing.department_id, 'Forbidden: Cannot modify laboratories outside your department or school scope.');
+    await assertDepartmentScope(user, dept, 'Forbidden: Cannot move a laboratory outside your department or school scope.');
+  }
   const inchargeId = updates.staff_incharge_id !== undefined ? (updates.staff_incharge_id || null) : existing.incharge_id;
   const equipment = updates.equipment_details !== undefined ? updates.equipment_details : existing.equipment_details;
 
@@ -357,7 +431,12 @@ async function updateLaboratory(labId, updates, user = {}, ip = '127.0.0.1') {
 async function deleteLaboratory(labId, user = {}, ip = '127.0.0.1') {
   const existing = await getLaboratoryDetails(labId);
   if (!existing) {
-    throw new Error(`Laboratory '${labId}' was not found.`);
+    const err = new Error(`Laboratory '${labId}' was not found.`);
+    err.status = 404;
+    throw err;
+  }
+  if (user && user.role) {
+    await assertDepartmentScope(user, existing.department_id, 'Forbidden: Cannot delete laboratories outside your department or school scope.');
   }
 
   await db.transaction(async (tx) => {

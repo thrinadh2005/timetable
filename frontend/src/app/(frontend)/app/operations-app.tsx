@@ -118,8 +118,15 @@ type InstitutionalDirectoryValue = {
 
 const InstitutionalDirectoryContext = createContext<InstitutionalDirectoryValue | null>(null)
 
-function useInstitutionalDirectoryState(): InstitutionalDirectoryValue {
-  const deptsRes = useLiveResource<{ status?: string; success?: boolean; data: DepartmentSummary[] }>('/api/v1/departments')
+function useInstitutionalDirectoryState(user?: BackendUser | null): InstitutionalDirectoryValue {
+  const role = user?.role || 'STUDENT'
+  const isGlobal = role === 'SUPER_ADMIN'
+  const deptEndpoint = isGlobal
+    ? '/api/v1/departments'
+    : role === 'DEAN'
+      ? (user?.schoolId ? `/api/v1/departments?school=${encodeURIComponent(user.schoolId)}` : '/api/v1/departments')
+      : `/api/v1/departments?department=${encodeURIComponent(user?.departmentId || 'CSE')}`
+  const deptsRes = useLiveResource<{ status?: string; success?: boolean; data: DepartmentSummary[] }>(deptEndpoint)
   const schoolsRes = useLiveResource<{ status?: string; success?: boolean; data: SchoolSummary[] }>('/api/v1/departments/schools')
   const departments = deptsRes.data?.data || []
   const schools = schoolsRes.data?.data || []
@@ -139,8 +146,8 @@ function useInstitutionalDirectoryState(): InstitutionalDirectoryValue {
   }
 }
 
-function InstitutionalDirectoryProvider({ children }: { children: ReactNode }) {
-  const value = useInstitutionalDirectoryState()
+function InstitutionalDirectoryProvider({ user, children }: { user?: BackendUser | null; children: ReactNode }) {
+  const value = useInstitutionalDirectoryState(user)
   return (
     <InstitutionalDirectoryContext.Provider value={value}>
       {children}
@@ -156,34 +163,86 @@ function useInstitutionalDirectory() {
   return ctx
 }
 
+function useRoleScopeDepts(user?: BackendUser | null) {
+  const { schools, departments } = useInstitutionalDirectory()
+  return useMemo(() => {
+    const role = user?.role || 'STUDENT'
+    const isGlobal = role === 'SUPER_ADMIN'
+    const deanSchool =
+      role === 'DEAN'
+        ? schools.find(
+            (sc) =>
+              (user?.schoolId && sc.school_id === user.schoolId) ||
+              (user?.email && sc.dean_email?.toLowerCase() === user.email.toLowerCase())
+          ) || null
+        : null
+
+    let allowedDepts: Set<string> | null = null
+    if (!isGlobal) {
+      if (role === 'DEAN') {
+        const targetSchoolId = user?.schoolId || deanSchool?.school_id
+        if (targetSchoolId) {
+          allowedDepts = new Set(
+            departments
+              .filter((d) => String(d.school_id || '').toUpperCase() === String(targetSchoolId).toUpperCase())
+              .map((d) => String(d.department_id || '').toUpperCase())
+              .filter(Boolean)
+          )
+        }
+      } else if (user?.departmentId) {
+        allowedDepts = new Set([String(user.departmentId).trim().toUpperCase()])
+      }
+    }
+
+    const defaultDept =
+      role === 'DEAN'
+        ? (allowedDepts && allowedDepts.size > 0 ? Array.from(allowedDepts)[0] : user?.departmentId || 'CSE')
+        : String(user?.departmentId || 'CSE').toUpperCase()
+
+    const canGovernDept = (dept?: string | null) => {
+      if (isGlobal) return true
+      const d = String(dept || '').trim().toUpperCase()
+      if (!d || d === 'ALL') return false
+      return Boolean(allowedDepts && allowedDepts.has(d))
+    }
+
+    return { isGlobal, deanSchool, allowedDepts, defaultDept, canGovernDept }
+  }, [user?.role, user?.schoolId, user?.email, user?.departmentId, schools, departments])
+}
+
 function DepartmentOptions({
   includeValue,
   suffix = '',
   showAllOption = false,
   allLabel = 'All Departments',
+  allowedDepts = null,
 }: {
   includeValue?: string
   suffix?: string
   showAllOption?: boolean
   allLabel?: string
+  allowedDepts?: Set<string> | null
 }) {
   const { departments } = useInstitutionalDirectory()
   const list = useMemo(() => {
     const map = new Map<string, string>()
     departments.forEach((d) => {
       const id = String(d.department_id || '').toUpperCase()
-      if (id) map.set(id, id)
+      if (!id) return
+      if (allowedDepts && allowedDepts.size > 0 && !allowedDepts.has(id)) return
+      map.set(id, id)
     })
     if (includeValue && includeValue !== 'ALL') {
       const upper = includeValue.toUpperCase()
-      if (!map.has(upper)) map.set(upper, upper)
+      if (!map.has(upper) && (!allowedDepts || allowedDepts.has(upper))) map.set(upper, upper)
     }
     return Array.from(map.keys())
-  }, [departments, includeValue])
+  }, [departments, includeValue, allowedDepts])
 
+  const allowAllOption = showAllOption && (!allowedDepts || allowedDepts.size > 1)
   return (
     <>
-      {showAllOption && <option value="ALL">{allLabel}</option>}
+      {allowAllOption && <option value="ALL">{allLabel}</option>}
       {list.map((id) => (
         <option key={id} value={id}>
           {id}{suffix}
@@ -482,6 +541,8 @@ const roleNames: Record<BackendRole, string> = {
 
 const navCatalog: Record<AcademicScreen, NavItem> = {
   overview: { id: 'overview', label: 'Campus Overview', mobileLabel: 'Overview', icon: Grid2X2 },
+  my_timetable: { id: 'my_timetable', label: 'My Timetable & Info', mobileLabel: 'Timetable', icon: CalendarDays },
+  faculty_navigator: { id: 'faculty_navigator', label: 'Faculty Navigator', mobileLabel: 'Faculty', icon: UserCheck },
   departments: { id: 'departments', label: 'Academic Departments', mobileLabel: 'Depts', icon: Building2 },
   timetable: { id: 'overview', label: 'Campus Overview', mobileLabel: 'Overview', icon: Grid2X2 },
   ingestion: { id: 'ingestion', label: 'Timetable Upload & Publishing', mobileLabel: 'Upload', icon: FileUp },
@@ -490,11 +551,12 @@ const navCatalog: Record<AcademicScreen, NavItem> = {
   availability: { id: 'availability', label: 'Facility Availability', mobileLabel: 'Spaces', icon: Building2 },
   bookings: { id: 'bookings', label: 'Laboratory Bookings', mobileLabel: 'Bookings', icon: FileClock },
   approvals: { id: 'bookings', label: 'Laboratory Bookings', mobileLabel: 'Bookings', icon: FileClock },
-  people: { id: 'people', label: 'Faculty Directory & Workload', mobileLabel: 'Faculty', icon: Users },
+  people: { id: 'people', label: 'Faculty Directory & Workload', mobileLabel: 'Directory', icon: Users },
   substitutions: { id: 'substitutions', label: 'Leave & Substitutions', mobileLabel: 'Subs', icon: UserCheck },
   recommendations: { id: 'availability', label: 'Facility Availability', mobileLabel: 'Spaces', icon: Sliders },
   users: { id: 'users', label: 'Users & Roles', mobileLabel: 'Users', icon: UserRoundCog },
   feedback: { id: 'feedback', label: 'System Feedback', mobileLabel: 'Feedback', icon: MessageSquareText },
+  notifications: { id: 'notifications', label: 'My Notifications', mobileLabel: 'Alerts', icon: Bell },
   telemetry: { id: 'telemetry', label: 'System Health', mobileLabel: 'Health', icon: HeartPulse },
 }
 
@@ -554,12 +616,15 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
   ],
   TEACHING_STAFF: [
     'overview',
-    'substitutions',
-    'calendar',
+    'my_timetable',
+    'faculty_navigator',
     'labs',
     'bookings',
+    'substitutions',
     'people',
+    'calendar',
     'feedback',
+    'notifications',
   ],
   NON_TEACHING_STAFF: [
     'overview',
@@ -567,14 +632,83 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
     'availability',
     'bookings',
     'feedback',
+    'notifications',
   ],
   STUDENT: [
     'overview',
-    'calendar',
+    'my_timetable',
+    'faculty_navigator',
     'labs',
     'bookings',
-    'feedback',
+    'notifications',
   ],
+}
+
+function getRoleNavItemLabel(id: AcademicScreen, role: BackendRole, fallback: string): string {
+  if (role === 'STUDENT') {
+    if (id === 'overview') return 'Student Dashboard'
+    if (id === 'my_timetable') return 'My Academic Timetable'
+    if (id === 'faculty_navigator') return 'Faculty Navigator'
+    if (id === 'labs') return 'Laboratory & Practicals'
+    if (id === 'bookings') return 'My Laboratory Requests'
+    if (id === 'notifications') return 'My Notifications'
+  }
+  if (role === 'TEACHING_STAFF') {
+    if (id === 'overview') return 'Faculty Dashboard'
+    if (id === 'my_timetable') return 'My Timetable & Subjects'
+    if (id === 'bookings') return 'My Lab Requests'
+    if (id === 'feedback') return 'My Issue Reports'
+  }
+  if (role === 'NON_TEACHING_STAFF') {
+    if (id === 'overview') return 'Lab In-Charge Dashboard'
+    if (id === 'labs') return 'Assigned Labs & Maintenance'
+    if (id === 'availability') return 'Lab Availability Calendar'
+    if (id === 'bookings') return 'Upcoming Lab Reservations'
+    if (id === 'feedback') return 'Maintenance & Issue Logs'
+  }
+  if (role === 'DEPT_ADMIN') {
+    if (id === 'overview') return 'Department Dashboard'
+    if (id === 'bookings') return 'Lab Requests & Approvals'
+  }
+  return fallback
+}
+
+function getRoleNavGroups(role: BackendRole, items: NavItem[]): Array<{ key: string; title: string; items: NavItem[] }> {
+  const byId = new Map(items.map((item) => [item.id, { ...item, label: getRoleNavItemLabel(item.id, role, item.label) }]))
+  const pick = (ids: AcademicScreen[]) => ids.map((id) => byId.get(id)).filter((x): x is NavItem => Boolean(x))
+
+  if (role === 'STUDENT') {
+    return [
+      { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
+      { key: 'academics', title: 'ACADEMICS', items: pick(['my_timetable', 'faculty_navigator']) },
+      { key: 'labs', title: 'LABORATORY & PRACTICALS', items: pick(['labs', 'bookings']) },
+      { key: 'personal', title: 'PERSONAL', items: pick(['notifications']) },
+    ].filter((g) => g.items.length > 0)
+  }
+
+  if (role === 'TEACHING_STAFF') {
+    return [
+      { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
+      { key: 'academics', title: 'ACADEMICS', items: pick(['my_timetable', 'faculty_navigator', 'people', 'calendar']) },
+      { key: 'labs', title: 'LABORATORY & COVERAGE', items: pick(['labs', 'bookings', 'substitutions']) },
+      { key: 'personal', title: 'PERSONAL', items: pick(['feedback', 'notifications']) },
+    ].filter((g) => g.items.length > 0)
+  }
+
+  if (role === 'NON_TEACHING_STAFF') {
+    return [
+      { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
+      { key: 'labops', title: 'LABORATORY OPERATIONS', items: pick(['labs', 'availability', 'bookings']) },
+      { key: 'personal', title: 'PERSONAL', items: pick(['feedback', 'notifications']) },
+    ].filter((g) => g.items.length > 0)
+  }
+
+  return [
+    { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
+    { key: 'labs', title: 'LABORATORY & SPACES', items: pick(['labs', 'availability', 'bookings']) },
+    { key: 'academics', title: 'ACADEMICS & SCHEDULING', items: pick(['departments', 'ingestion', 'people', 'substitutions', 'calendar']) },
+    { key: 'governance', title: 'ADMINISTRATION & SECURITY', items: pick(['users', 'feedback', 'telemetry']) },
+  ].filter((g) => g.items.length > 0)
 }
 
 const screenCopy: Record<
@@ -591,6 +725,18 @@ const screenCopy: Record<
     subtitle: 'Real-time active class sessions and facility utilization across all cohorts',
     action: 'Refresh Overview',
     empty: 'No live class sessions are currently running for this time slot.',
+  },
+  my_timetable: {
+    title: 'My Academic Timetable & Subjects',
+    subtitle: 'Cohort-scoped weekly timetable, practical sessions, and registered subjects',
+    action: 'Refresh Timetable',
+    empty: 'No academic timetable slots scheduled yet.',
+  },
+  faculty_navigator: {
+    title: 'Period-Wise Faculty Navigator',
+    subtitle: 'Real-time directory of period-wise assigned instructors, practical rooms, and free faculty',
+    action: 'Refresh Navigator',
+    empty: 'No scheduled faculty sessions matched the selected filters.',
   },
   departments: {
     title: 'Autonomous Academic Departments',
@@ -669,6 +815,12 @@ const screenCopy: Record<
     subtitle: 'Quality monitoring, scheduling collisions, facility issues, and feature upgrades',
     action: 'Submit Feedback',
     empty: 'No feedback reports have been submitted.',
+  },
+  notifications: {
+    title: 'My Notifications & Status Alerts',
+    subtitle: 'Personal updates on laboratory requests, approvals, schedule modifications, and substitutions',
+    action: 'Mark All Read',
+    empty: 'No notifications available right now.',
   },
   telemetry: {
     title: 'Institutional System Health & Audit',
@@ -1598,26 +1750,47 @@ function EditSlotButton({ slot }: { slot: AcademicRecord }) {
 }
 
 function DeleteSlotButton({ slotId }: { slotId: string }) {
-  const [state, setState] = useState<'idle' | 'working' | 'error'>('idle')
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [working, setWorking] = useState(false)
+  const [errMsg, setErrMsg] = useState<string | null>(null)
   async function remove() {
-    if (!window.confirm('Delete this timetable slot allocation?')) return
-    setState('working')
+    setWorking(true)
+    setErrMsg(null)
     try {
       await mutateAcademicEndpoint(`/api/v1/admin/slots/${encodeURIComponent(slotId)}`, 'DELETE')
+      setConfirmOpen(false)
       window.dispatchEvent(new Event('gmritdu:data-change'))
-    } catch {
-      setState('error')
+    } catch (e: any) {
+      setErrMsg(e?.message || 'Failed to delete timetable slot.')
+    } finally {
+      setWorking(false)
     }
   }
   return (
-    <button
-      type="button"
-      disabled={state === 'working'}
-      onClick={remove}
-      className="text-[10px] font-semibold text-[#913b2c] dark:text-[#f08575] hover:underline disabled:opacity-50"
-    >
-      {state === 'working' ? 'Deleting…' : state === 'error' ? 'Delete failed' : 'Delete'}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setErrMsg(null)
+          setConfirmOpen(true)
+        }}
+        className="text-[10px] font-semibold text-[#913b2c] dark:text-[#f08575] hover:underline cursor-pointer"
+      >
+        Delete
+      </button>
+      {confirmOpen && (
+        <ConfirmActionModal
+          title="Delete Timetable Slot?"
+          subject={`Slot ${slotId}`}
+          description="Removes this scheduled period from the published cohort timetable."
+          confirmLabel="Delete Slot"
+          loading={working}
+          error={errMsg}
+          onClose={() => setConfirmOpen(false)}
+          onConfirm={remove}
+        />
+      )}
+    </>
   )
 }
 
@@ -3666,9 +3839,11 @@ function FacilityAvailabilityHub({
   const [hubMode, setHubMode] = useState<'facilities' | 'faculty'>('facilities')
   const [selectedDay, setSelectedDay] = useState<string>(currentDay)
   const [selectedPeriod, setSelectedPeriod] = useState<number>(currentPeriod)
+  const { isGlobal, deanSchool, allowedDepts, defaultDept, canGovernDept } = useRoleScopeDepts(user)
+  const singleDeptMode = !isGlobal && user.role !== 'DEAN'
   const [selectedDuration, setSelectedDuration] = useState<number>(1)
   const [facilityType, setFacilityType] = useState<'ALL' | 'LABORATORY' | 'CLASSROOM'>('ALL')
-  const [department, setDepartment] = useState<string>('ALL')
+  const [department, setDepartment] = useState<string>(() => (singleDeptMode ? defaultDept : 'ALL'))
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'AVAILABLE' | 'OCCUPIED'>('ALL')
   const [facultyFilter, setFacultyFilter] = useState<'ALL' | 'FREE' | 'BUSY'>('FREE')
   const [searchQuery, setSearchQuery] = useState('')
@@ -3691,8 +3866,14 @@ function FacilityAvailabilityHub({
   const [deletingFacilityLoading, setDeletingFacilityLoading] = useState(false)
   const [deletingFacilityError, setDeletingFacilityError] = useState<string | null>(null)
   const [cancellingEventId, setCancellingEventId] = useState<string | null>(null)
-  const canCreateFacility = ['SUPER_ADMIN', 'DEPT_ADMIN'].includes(user.role)
-  const canManageEvents = ['SUPER_ADMIN', 'DEPT_ADMIN'].includes(user.role)
+  const canCreateFacility = ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'].includes(user.role)
+  const canManageEvents = ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'].includes(user.role)
+
+  useEffect(() => {
+    if (singleDeptMode && defaultDept && department !== defaultDept) {
+      setDepartment(defaultDept)
+    }
+  }, [singleDeptMode, defaultDept, department])
 
   const handleConfirmDeleteFacility = async () => {
     if (!deletingFacility) return
@@ -3721,10 +3902,14 @@ function FacilityAvailabilityHub({
     if (clockState.period !== null) setSelectedPeriod(clockState.period)
   }, [clockState.period])
 
-  const endpoint = `/api/v1/availability?day=${encodeURIComponent(selectedDay)}&period=${selectedPeriod}&duration=${selectedDuration}&type=${facilityType}&department=${encodeURIComponent(department)}&status=${statusFilter}&q=${encodeURIComponent(searchQuery)}`
+  const deanSchoolParam = user.role === 'DEAN' && department === 'ALL' && (user.schoolId || deanSchool?.school_id)
+    ? `&school=${encodeURIComponent(user.schoolId || deanSchool?.school_id || '')}`
+    : ''
+  const effectiveDeptParam = singleDeptMode ? defaultDept : department
+  const endpoint = `/api/v1/availability?day=${encodeURIComponent(selectedDay)}&period=${selectedPeriod}&duration=${selectedDuration}&type=${facilityType}&department=${encodeURIComponent(effectiveDeptParam)}${deanSchoolParam}&status=${statusFilter}&q=${encodeURIComponent(searchQuery)}`
   const freeFacultyEndpoint =
     hubMode === 'faculty'
-      ? `/api/v1/availability/free-faculty?day=${encodeURIComponent(selectedDay)}&period=${selectedPeriod}${department !== 'ALL' ? `&department=${encodeURIComponent(department)}` : ''}`
+      ? `/api/v1/availability/free-faculty?day=${encodeURIComponent(selectedDay)}&period=${selectedPeriod}${effectiveDeptParam !== 'ALL' ? `&department=${encodeURIComponent(effectiveDeptParam)}` : deanSchoolParam}`
       : null
 
   const freeFacultyRes = useLiveResource<{
@@ -4041,10 +4226,11 @@ function FacilityAvailabilityHub({
             </label>
             <select
               value={department}
+              disabled={singleDeptMode}
               onChange={(e) => setDepartment(e.target.value)}
-              className="h-8 w-full rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+              className="h-8 w-full rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none disabled:opacity-75"
             >
-              <DepartmentOptions showAllOption allLabel="All Departments" suffix=" Department" includeValue={department} />
+              <DepartmentOptions showAllOption={!singleDeptMode} allLabel="All Departments" suffix=" Department" includeValue={department} allowedDepts={allowedDepts} />
             </select>
           </div>
 
@@ -4431,7 +4617,7 @@ function FacilityAvailabilityHub({
                         <Plus size={11} /> Book
                       </button>
                     )}
-                    {isEvent && fac.event && (canManageEvents || String(fac.event.booked_by_user_id || '') === user.userId) && (
+                    {isEvent && fac.event && ((canManageEvents && canGovernDept(fac.department_id)) || String(fac.event.booked_by_user_id || '') === user.userId) && (
                       <button
                         type="button"
                         disabled={cancellingEventId === fac.event.booking_id}
@@ -4441,7 +4627,7 @@ function FacilityAvailabilityHub({
                         <XCircle size={11} /> Cancel
                       </button>
                     )}
-                    {canCreateFacility && (
+                    {canCreateFacility && canGovernDept(fac.department_id) && (
                       <>
                         <button
                           type="button"
@@ -4615,7 +4801,7 @@ function FacilityAvailabilityHub({
                             Book
                           </button>
                         )}
-                        {isEvent && fac.event && (canManageEvents || String(fac.event.booked_by_user_id || '') === user.userId) && (
+                        {isEvent && fac.event && ((canManageEvents && canGovernDept(fac.department_id)) || String(fac.event.booked_by_user_id || '') === user.userId) && (
                           <button
                             disabled={cancellingEventId === fac.event.booking_id}
                             onClick={() => handleCancelEvent(fac.event!.booking_id)}
@@ -4625,7 +4811,7 @@ function FacilityAvailabilityHub({
                             {cancellingEventId === fac.event.booking_id ? 'Cancelling…' : 'Cancel'}
                           </button>
                         )}
-                        {canCreateFacility && (
+                        {canCreateFacility && canGovernDept(fac.department_id) && (
                           <>
                             <button
                               type="button"
@@ -4694,8 +4880,9 @@ function FacilityAvailabilityHub({
 
       {(showAddClassroom || editingFacility) && (
         <AddClassroomModal
-          defaultDept={user.departmentId || 'CSE'}
+          defaultDept={defaultDept}
           restrictDept={user.role === 'DEPT_ADMIN'}
+          allowedDepts={allowedDepts}
           initialFacility={editingFacility}
           onClose={() => {
             setShowAddClassroom(false)
@@ -4727,12 +4914,14 @@ function FacilityAvailabilityHub({
 function AddClassroomModal({
   defaultDept,
   restrictDept,
+  allowedDepts = null,
   initialFacility,
   onClose,
   onSuccess,
 }: {
   defaultDept: string
   restrictDept: boolean
+  allowedDepts?: Set<string> | null
   initialFacility?: {
     facility_id: string
     department_id: string
@@ -4835,7 +5024,7 @@ function AddClassroomModal({
                 onChange={(e) => setDepartmentId(e.target.value)}
                 className={`${FORM_INPUT_CLASS} font-semibold`}
               >
-                <DepartmentOptions includeValue={departmentId} />
+                <DepartmentOptions includeValue={departmentId} allowedDepts={allowedDepts} />
               </select>
             </div>
             <div>
@@ -5206,60 +5395,104 @@ function LaboratoriesRegisterView({
   records: AcademicRecord[]
   clockState?: ScheduleState
   onNavigate: (screen: AcademicScreen) => void
-  onOpenBooking?: (labId: string, day?: string, period?: number, duration?: number) => void
+  onOpenBooking?: (labId: string, day?: string, period?: number, duration?: number, bookingDate?: string) => void
 }) {
+  const { isGlobal, deanSchool, allowedDepts, defaultDept, canGovernDept } = useRoleScopeDepts(user)
+  const singleDeptMode = !isGlobal && user.role !== 'DEAN'
+  const isStudent = user.role === 'STUDENT'
+  const isTechnician = user.role === 'NON_TEACHING_STAFF'
   const defaultDay = clockState?.day && clockState.day !== 'SUNDAY' ? clockState.day : 'MONDAY'
-  const [activeTab, setActiveTab] = useState<'labs' | 'incidents'>('labs')
-  const [deptFilter, setDeptFilter] = useState('ALL')
+
+  const [activeTab, setActiveTab] = useState<'labs' | 'calendar' | 'incidents'>('labs')
+  const [deptFilter, setDeptFilter] = useState(() => (singleDeptMode ? defaultDept : 'ALL'))
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'COMPUTING' | 'CORE_ENG' | 'AI_DATA'>('ALL')
   const [capacityFilter, setCapacityFilter] = useState<'ALL' | '<50' | '50-70' | '>70'>('ALL')
-  const [sortBy, setSortBy] = useState<'name_asc' | 'capacity_desc' | 'capacity_asc' | 'dept_asc' | 'code_asc'>('name_asc')
+  const [subjectFilter, setSubjectFilter] = useState<string>('ALL')
+  const [availabilityFilter, setAvailabilityFilter] = useState<'ALL' | 'AVAILABLE' | 'OCCUPIED' | 'PENDING_APPROVAL' | 'UNDER_MAINTENANCE' | 'UNAVAILABLE'>('ALL')
+  const [sortBy, setSortBy] = useState<'avail_first' | 'name_asc' | 'capacity_desc' | 'capacity_asc' | 'dept_asc'>('avail_first')
   const [scopeFilter, setScopeFilter] = useState<'ALL' | 'MY_LABS'>('ALL')
+  const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toLocaleDateString('en-CA'))
   const [checkDay, setCheckDay] = useState<string>(defaultDay)
-  const [checkPeriod, setCheckPeriod] = useState<number | null>(clockState?.period ?? 1)
-  const [freeLabsOnly, setFreeLabsOnly] = useState(false)
+  const [checkPeriod, setCheckPeriod] = useState<number>(clockState?.period || 1)
   const [searchTerm, setSearchTerm] = useState('')
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
   const [inspectedLab, setInspectedLab] = useState<{ id: string; name: string } | null>(null)
+  const [profileLab, setProfileLab] = useState<AcademicRecord | null>(null)
+  const [recentLabIds, setRecentLabIds] = useState<string[]>(() => {
+    try {
+      const saved = typeof window !== 'undefined' ? window.localStorage.getItem('gmritdu-recent-labs') : null
+      return saved ? JSON.parse(saved) : []
+    } catch {
+      return []
+    }
+  })
+
+  const trackRecentLab = (labId: string) => {
+    setRecentLabIds((prev) => {
+      const next = [labId, ...prev.filter((id) => id !== labId)].slice(0, 4)
+      try {
+        window.localStorage.setItem('gmritdu-recent-labs', JSON.stringify(next))
+      } catch {}
+      return next
+    })
+  }
 
   useEffect(() => {
-    if (clockState?.period !== undefined && clockState.period !== null) {
-      setCheckPeriod(clockState.period)
+    if (singleDeptMode && defaultDept && deptFilter !== defaultDept) {
+      setDeptFilter(defaultDept)
     }
-  }, [clockState?.period])
+  }, [singleDeptMode, defaultDept, deptFilter])
 
+  const handleDateChange = (nextDate: string) => {
+    setSelectedDate(nextDate)
+    if (nextDate) {
+      const dt = new Date(`${nextDate}T12:00:00`)
+      if (!Number.isNaN(dt.getTime())) {
+        const days = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY']
+        const d = days[dt.getDay()]
+        setCheckDay(!d || d === 'SUNDAY' ? 'MONDAY' : d)
+      }
+    }
+  }
+
+  const effectiveLabDept = singleDeptMode ? defaultDept : deptFilter
+  const labDeanSchoolQuery =
+    user.role === 'DEAN' && effectiveLabDept === 'ALL' && (user.schoolId || deanSchool?.school_id)
+      ? `&school=${encodeURIComponent(user.schoolId || deanSchool?.school_id || '')}`
+      : ''
   const labSlotAvailabilityRes = useLiveResource<{
     success: boolean
-    data: { facilities: Array<any> }
+    data: {
+      counts?: { available?: number; occupied?: number; pendingApproval?: number; underMaintenance?: number; unavailable?: number }
+      facilities: Array<any>
+    }
   }>(
-    checkPeriod !== null
-      ? `/api/v1/availability?type=LABORATORY&day=${encodeURIComponent(checkDay)}&period=${checkPeriod}`
-      : null
+    `/api/v1/availability?type=LABORATORY&day=${encodeURIComponent(checkDay)}&date=${encodeURIComponent(selectedDate)}&period=${checkPeriod}&department=${encodeURIComponent(effectiveLabDept)}${labDeanSchoolQuery}`
+  )
+
+  const myBookingsRes = useLiveResource<{
+    success: boolean
+    data: Array<{ booking_id: string; status: string; title: string; booking_date: string; lab_name: string }>
+  }>('/api/v1/laboratories/my-requests')
+
+  const myPendingCount = useMemo(
+    () => (myBookingsRes.data?.data || []).filter((b) => String(b.status || '').toUpperCase() === 'PENDING').length,
+    [myBookingsRes.data]
+  )
+  const myApprovedCount = useMemo(
+    () => (myBookingsRes.data?.data || []).filter((b) => ['CONFIRMED', 'APPROVED'].includes(String(b.status || '').toUpperCase())).length,
+    [myBookingsRes.data]
   )
 
   const labSlotMap = useMemo(() => {
     const m = new Map<string, any>()
     for (const f of labSlotAvailabilityRes.data?.data?.facilities || []) {
-      if (f.lab_id) {
-        m.set(String(f.lab_id), f)
-        m.set(String(f.lab_id).toUpperCase(), f)
-      }
-      if (f.room_id) {
-        m.set(String(f.room_id), f)
-        m.set(String(f.room_id).toUpperCase(), f)
-      }
-      if (f.facility_id) {
-        m.set(String(f.facility_id), f)
-        m.set(String(f.facility_id).toUpperCase(), f)
-      }
-      if (f.room_number) {
-        m.set(String(f.room_number), f)
-        m.set(String(f.room_number).toUpperCase(), f)
-      }
-      if (f.name) {
-        m.set(String(f.name), f)
-        m.set(String(f.name).toUpperCase(), f)
-      }
+      ;[f.lab_id, f.room_id, f.facility_id, f.room_number, f.name].forEach((k) => {
+        if (k) {
+          m.set(String(k), f)
+          m.set(String(k).toUpperCase(), f)
+        }
+      })
     }
     return m
   }, [labSlotAvailabilityRes.data])
@@ -5282,18 +5515,40 @@ function LaboratoriesRegisterView({
     )
   }, [labSlotMap])
 
-  const isLabFree = useCallback((r: AcademicRecord) => {
-    if (checkPeriod === null) return true
+  const getResolvedStatus = useCallback((r: AcademicRecord): 'AVAILABLE' | 'OCCUPIED' | 'PENDING_APPROVAL' | 'UNDER_MAINTENANCE' | 'UNAVAILABLE' => {
+    const meta = r.meta || {}
+    if (meta.has_active_maintenance) return 'UNDER_MAINTENANCE'
     const live = getLiveLabStatus(r)
-    return !live || live.status === 'AVAILABLE'
-  }, [checkPeriod, getLiveLabStatus])
+    const st = String(live?.status || 'AVAILABLE').toUpperCase()
+    if (st === 'UNDER_MAINTENANCE' || st === 'OCCUPIED' || st === 'PENDING_APPROVAL' || st === 'UNAVAILABLE') return st as any
+    if (st === 'EVENT') return 'UNAVAILABLE'
+    if (st === 'RESERVED') return 'PENDING_APPROVAL'
+    return 'AVAILABLE'
+  }, [getLiveLabStatus])
 
-  const freeLabsCount = useMemo(() => {
-    if (checkPeriod === null) return records.length
-    return records.filter((r) => isLabFree(r)).length
-  }, [records, isLabFree, checkPeriod])
+  const allSubjectOptions = useMemo(() => {
+    const set = new Set<string>()
+    records.forEach((r) => {
+      const subs = (r.meta as any)?.supported_subjects
+      if (Array.isArray(subs)) subs.forEach((s: string) => set.add(s))
+    })
+    return Array.from(set).sort()
+  }, [records])
 
-  // Incident state
+  const countsSummary = useMemo(() => {
+    let available = 0
+    let occupied = 0
+    let unavailable = 0
+    records.forEach((r) => {
+      const st = getResolvedStatus(r)
+      if (st === 'AVAILABLE' || st === 'PENDING_APPROVAL') available++
+      else if (st === 'OCCUPIED') occupied++
+      else unavailable++
+    })
+    return { total: records.length, available, occupied, unavailable }
+  }, [records, getResolvedStatus])
+
+  // Incident state (only fetched & shown for non-student roles)
   const [incidents, setIncidents] = useState<any[]>([])
   const [loadingIncidents, setLoadingIncidents] = useState(false)
   const [incidentSearch, setIncidentSearch] = useState('')
@@ -5313,12 +5568,35 @@ function LaboratoriesRegisterView({
   const [deletingLabLoading, setDeletingLabLoading] = useState(false)
   const [deletingLabError, setDeletingLabError] = useState<string | null>(null)
   const [resolvingIncident, setResolvingIncident] = useState<any | null>(null)
+  const [deletingIncident, setDeletingIncident] = useState<{ id: string; label: string } | null>(null)
+  const [deletingIncidentLoading, setDeletingIncidentLoading] = useState(false)
+  const [deletingIncidentError, setDeletingIncidentError] = useState<string | null>(null)
 
-  const isTechnician = user.role === 'NON_TEACHING_STAFF'
-  const canCreateLab = ['SUPER_ADMIN', 'DEPT_ADMIN'].includes(user.role)
-  const canViewAvailability = roleNavigation[user.role]?.includes('availability') ?? false
-  const canReportIncident = ['NON_TEACHING_STAFF', 'TEACHING_STAFF', 'DEPT_ADMIN', 'SUPER_ADMIN'].includes(user.role)
-  const canManageIncidents = ['NON_TEACHING_STAFF', 'DEPT_ADMIN', 'SUPER_ADMIN'].includes(user.role)
+  const canCreateLab = ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'].includes(user.role)
+  const canReportIncident = ['NON_TEACHING_STAFF', 'TEACHING_STAFF', 'COORDINATOR', 'DEAN', 'DEPT_ADMIN', 'SUPER_ADMIN'].includes(user.role)
+  const canManageIncidents = ['NON_TEACHING_STAFF', 'DEAN', 'DEPT_ADMIN', 'SUPER_ADMIN'].includes(user.role)
+
+  const handleConfirmDeleteIncident = async () => {
+    if (!deletingIncident) return
+    setDeletingIncidentLoading(true)
+    setDeletingIncidentError(null)
+    try {
+      const raw = await backendFetch(`/api/v1/laboratories/incidents/${encodeURIComponent(deletingIncident.id)}`, {
+        method: 'DELETE',
+      })
+      const res = (await raw.json().catch(() => ({}))) as any
+      if (!raw.ok || res?.success === false) throw new Error(res?.message || 'Failed to delete incident')
+      window.dispatchEvent(new CustomEvent('gmritdu:toast', {
+        detail: { message: res?.message || `Incident ${deletingIncident.id} removed.`, type: 'success' },
+      }))
+      setDeletingIncident(null)
+      await fetchIncidents()
+    } catch (err: any) {
+      setDeletingIncidentError(err?.message || 'Failed to delete incident.')
+    } finally {
+      setDeletingIncidentLoading(false)
+    }
+  }
 
   const handleConfirmDeleteLab = async () => {
     if (!deletingLab) return
@@ -5343,6 +5621,7 @@ function LaboratoriesRegisterView({
   }
 
   const fetchIncidents = async () => {
+    if (isStudent) return
     try {
       setLoadingIncidents(true)
       const raw = await backendFetch('/api/v1/laboratories/incidents')
@@ -5360,8 +5639,8 @@ function LaboratoriesRegisterView({
   }
 
   useEffect(() => {
-    fetchIncidents()
-  }, [])
+    if (!isStudent) fetchIncidents()
+  }, [isStudent])
 
   const filtered = useMemo(() => {
     let list = records.filter((r) => {
@@ -5369,7 +5648,15 @@ function LaboratoriesRegisterView({
       const dept = String(meta.department_id || '').toUpperCase()
       if (deptFilter !== 'ALL' && dept !== deptFilter) return false
 
-      // Category filter
+      const resolvedStatus = getResolvedStatus(r)
+      if (availabilityFilter !== 'ALL') {
+        if (availabilityFilter === 'AVAILABLE' && resolvedStatus !== 'AVAILABLE') return false
+        if (availabilityFilter === 'OCCUPIED' && resolvedStatus !== 'OCCUPIED') return false
+        if (availabilityFilter === 'PENDING_APPROVAL' && resolvedStatus !== 'PENDING_APPROVAL') return false
+        if (availabilityFilter === 'UNDER_MAINTENANCE' && resolvedStatus !== 'UNDER_MAINTENANCE') return false
+        if (availabilityFilter === 'UNAVAILABLE' && resolvedStatus !== 'UNAVAILABLE' && resolvedStatus !== 'UNDER_MAINTENANCE') return false
+      }
+
       const titleLower = r.title.toLowerCase()
       const equipLower = String(meta.equipment_details || '').toLowerCase()
       if (categoryFilter === 'COMPUTING') {
@@ -5391,7 +5678,11 @@ function LaboratoriesRegisterView({
         if (!isAI) return false
       }
 
-      // Capacity filter
+      if (subjectFilter !== 'ALL') {
+        const subs = (meta as any)?.supported_subjects
+        if (!Array.isArray(subs) || !subs.includes(subjectFilter)) return false
+      }
+
       const cap = Number(meta.capacity || 70)
       if (capacityFilter === '<50' && cap >= 50) return false
       if (capacityFilter === '50-70' && (cap < 50 || cap > 70)) return false
@@ -5407,18 +5698,17 @@ function LaboratoriesRegisterView({
         }
       }
 
-      if (freeLabsOnly && !isLabFree(r)) {
-        return false
-      }
-
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase()
-        const titleMatch = r.title.toLowerCase().includes(q)
-        const codeMatch = String(meta.lab_id || '').toLowerCase().includes(q)
-        const roomMatch = String(meta.room_number || meta.room_id || '').toLowerCase().includes(q)
-        const equipMatch = String(meta.equipment_details || '').toLowerCase().includes(q)
-        const inchargeMatch = String(meta.incharge_name || '').toLowerCase().includes(q)
-        if (!titleMatch && !codeMatch && !roomMatch && !equipMatch && !inchargeMatch) return false
+        const subs = Array.isArray((meta as any)?.supported_subjects) ? (meta as any).supported_subjects.join(' ').toLowerCase() : ''
+        const hit =
+          r.title.toLowerCase().includes(q) ||
+          String(meta.lab_id || '').toLowerCase().includes(q) ||
+          String(meta.room_number || meta.room_id || '').toLowerCase().includes(q) ||
+          String(meta.equipment_details || '').toLowerCase().includes(q) ||
+          String(meta.incharge_name || '').toLowerCase().includes(q) ||
+          subs.includes(q)
+        if (!hit) return false
       }
       return true
     })
@@ -5426,16 +5716,44 @@ function LaboratoriesRegisterView({
     list.sort((a, b) => {
       const metaA = a.meta || {}
       const metaB = b.meta || {}
+      if (sortBy === 'avail_first') {
+        const score = (rec: AcademicRecord) => {
+          const st = getResolvedStatus(rec)
+          return st === 'AVAILABLE' ? 0 : st === 'PENDING_APPROVAL' ? 1 : st === 'OCCUPIED' ? 2 : 3
+        }
+        const diff = score(a) - score(b)
+        if (diff !== 0) return diff
+        return a.title.localeCompare(b.title)
+      }
       if (sortBy === 'name_asc') return a.title.localeCompare(b.title)
       if (sortBy === 'capacity_desc') return Number(metaB.capacity || 70) - Number(metaA.capacity || 70)
       if (sortBy === 'capacity_asc') return Number(metaA.capacity || 70) - Number(metaB.capacity || 70)
       if (sortBy === 'dept_asc') return String(metaA.department_id || '').localeCompare(String(metaB.department_id || ''))
-      if (sortBy === 'code_asc') return String(metaA.lab_id || a.id).localeCompare(String(metaB.lab_id || b.id))
       return 0
     })
 
     return list
-  }, [records, deptFilter, categoryFilter, capacityFilter, sortBy, scopeFilter, searchTerm, isTechnician, user, freeLabsOnly, isLabFree])
+  }, [records, deptFilter, availabilityFilter, categoryFilter, subjectFilter, capacityFilter, sortBy, scopeFilter, searchTerm, isTechnician, user, getResolvedStatus])
+
+  const activeFilterCount = useMemo(() => {
+    let n = 0
+    if (searchTerm.trim()) n++
+    if (!singleDeptMode && deptFilter !== 'ALL') n++
+    if (availabilityFilter !== 'ALL') n++
+    if (categoryFilter !== 'ALL') n++
+    if (capacityFilter !== 'ALL') n++
+    if (subjectFilter !== 'ALL') n++
+    return n
+  }, [searchTerm, singleDeptMode, deptFilter, availabilityFilter, categoryFilter, capacityFilter, subjectFilter])
+
+  const clearAllFilters = () => {
+    setSearchTerm('')
+    if (!singleDeptMode) setDeptFilter('ALL')
+    setAvailabilityFilter('ALL')
+    setCategoryFilter('ALL')
+    setCapacityFilter('ALL')
+    setSubjectFilter('ALL')
+  }
 
   const filteredIncidents = useMemo(() => {
     return incidents.filter((inc) => {
@@ -5443,71 +5761,99 @@ function LaboratoriesRegisterView({
       if (incidentStatusFilter !== 'ALL' && inc.status !== incidentStatusFilter) return false
       if (incidentSearch.trim()) {
         const q = incidentSearch.toLowerCase()
-        const idMatch = String(inc.incident_id || '').toLowerCase().includes(q)
-        const labMatch = String(inc.lab_name || inc.lab_id || '').toLowerCase().includes(q)
-        const equipMatch = String(inc.equipment_affected || '').toLowerCase().includes(q)
-        const descMatch = String(inc.description || '').toLowerCase().includes(q)
-        const reporterMatch = String(inc.reporter_name || '').toLowerCase().includes(q)
-        if (!idMatch && !labMatch && !equipMatch && !descMatch && !reporterMatch) return false
+        if (
+          !String(inc.incident_id || '').toLowerCase().includes(q) &&
+          !String(inc.lab_name || inc.lab_id || '').toLowerCase().includes(q) &&
+          !String(inc.equipment_affected || '').toLowerCase().includes(q) &&
+          !String(inc.description || '').toLowerCase().includes(q) &&
+          !String(inc.reporter_name || '').toLowerCase().includes(q)
+        ) return false
       }
       return true
     })
   }, [incidents, incidentSeverityFilter, incidentStatusFilter, incidentSearch])
 
   const openIncidentsCount = incidents.filter((i) => i.status !== 'RESOLVED' && i.status !== 'CLOSED').length
-
-  const computingLabsCount = useMemo(() => {
-    return records.filter((r) => {
-      const name = String(r.title || r.meta?.name || '').toLowerCase()
-      const specs = String(r.meta?.equipment_details || '').toLowerCase()
-      return (
-        name.includes('computer') ||
-        name.includes('software') ||
-        name.includes('data') ||
-        name.includes('ai') ||
-        name.includes('network') ||
-        name.includes('programming') ||
-        specs.includes('pc') ||
-        specs.includes('workstation')
-      )
-    }).length
-  }, [records])
-
-  const hardwareLabsCount = useMemo(() => {
-    return Math.max(0, records.length - computingLabsCount)
-  }, [records, computingLabsCount])
+  const recentLabs = useMemo(
+    () => recentLabIds.map((id) => records.find((r) => String(r.meta?.lab_id || r.id) === id)).filter((x): x is AcademicRecord => Boolean(x)),
+    [recentLabIds, records]
+  )
 
   return (
-    <div className="space-y-2.5">
-      {/* Top View Mode Navigation & Action Bar */}
+    <div className="space-y-3.5">
+      {/* Top Sub-Navigation Tabs + Quick Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-        <div className="flex rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-1 w-fit">
+        <div className="flex flex-wrap rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-1 w-fit">
           <button
+            type="button"
             onClick={() => setActiveTab('labs')}
-            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${activeTab === 'labs'
+            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${activeTab === 'labs'
                 ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs'
                 : 'text-[#647376] dark:text-[#8ea5a3]'
               }`}
           >
-            Laboratory Infrastructure ({records.length})
+            Dashboard &amp; Lab Finder ({records.length})
           </button>
           <button
-            onClick={() => setActiveTab('incidents')}
-            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition flex items-center gap-1.5 ${activeTab === 'incidents'
+            type="button"
+            onClick={() => setActiveTab('calendar')}
+            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${activeTab === 'calendar'
                 ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs'
                 : 'text-[#647376] dark:text-[#8ea5a3]'
               }`}
           >
-            <span>Hardware Faults & Incidents</span>
-            {openIncidentsCount > 0 && (
-              <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-400">
-                {openIncidentsCount} Active
-              </span>
-            )}
+            Availability Calendar (Day View)
           </button>
+          {!isStudent && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('incidents')}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${activeTab === 'incidents'
+                  ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs'
+                  : 'text-[#647376] dark:text-[#8ea5a3]'
+                }`}
+            >
+              <span>Hardware Faults &amp; Incidents</span>
+              {openIncidentsCount > 0 && (
+                <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-400">
+                  {openIncidentsCount} Active
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAvailabilityFilter((cur) => (cur === 'AVAILABLE' ? 'ALL' : 'AVAILABLE'))}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
+              availabilityFilter === 'AVAILABLE'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'border border-emerald-600/40 bg-emerald-50/70 dark:bg-[#062c1e] text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
+            }`}
+          >
+            <CheckCircle2 size={13} />
+            {availabilityFilter === 'AVAILABLE' ? `Showing Free Only (${countsSummary.available})` : `Find a Free Lab (${countsSummary.available})`}
+          </button>
+          {isStudent && (
+            <button
+              type="button"
+              onClick={() => onNavigate('faculty_navigator')}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-3 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#f5f7f6] cursor-pointer"
+            >
+              <UserCheck size={13} />
+              Faculty Navigator
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onNavigate('bookings')}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-3 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#f5f7f6] cursor-pointer"
+          >
+            <FileClock size={13} />
+            {isStudent ? `My Requests (${myPendingCount})` : 'View Requests'}
+          </button>
           {canCreateLab && (
             <button
               type="button"
@@ -5520,294 +5866,377 @@ function LaboratoriesRegisterView({
           )}
           {canReportIncident && (
             <button
+              type="button"
               onClick={() => setShowIncidentModal(true)}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#08747c] px-3 text-xs font-semibold text-white shadow-xs hover:bg-[#003135] transition cursor-pointer"
             >
               <AlertTriangle size={13} />
-              Report Lab Incident / Fault
-            </button>
-          )}
-          {canViewAvailability && (
-            <button
-              onClick={() => onNavigate('availability')}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-3 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#f5f7f6] dark:hover:bg-[#0a353b] btn-interactive"
-            >
-              <CalendarDays size={13} />
-              Check Vacancy Matrix
+              Report Fault
             </button>
           )}
         </div>
       </div>
 
-      {/* KPI Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      {/* Real Database-Driven Laboratory Dashboard KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5">
         <Panel className="p-2.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex items-center justify-between">
           <div>
-            <span className="block text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Total Laboratories</span>
-            <span className="mt-0.5 text-base font-bold text-[#003135] dark:text-[#55d6dc]">{records.length} Labs</span>
+            <span className="block text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Accessible Labs</span>
+            <span className="mt-0.5 text-base font-bold text-[#003135] dark:text-[#55d6dc]">{countsSummary.total}</span>
           </div>
-          <FlaskConical size={20} className="text-[#08747c]/40" />
+          <FlaskConical size={18} className="text-[#08747c]/50" />
         </Panel>
-
-        <Panel className="p-2.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex items-center justify-between">
+        <Panel className="p-2.5 border border-emerald-200 dark:border-emerald-900/40 bg-emerald-50/50 dark:bg-[#062c1e]/50 rounded-xl flex items-center justify-between">
           <div>
-            <span className="block text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Computer / Workstation</span>
-            <span className="mt-0.5 text-base font-bold text-[#08747c] dark:text-[#55d6dc]">{computingLabsCount} Labs</span>
+            <span className="block text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">Available (P{checkPeriod})</span>
+            <span className="mt-0.5 text-base font-bold text-emerald-700 dark:text-emerald-400">{countsSummary.available}</span>
           </div>
-          <Activity size={20} className="text-[#08747c]/40" />
+          <CheckCircle2 size={18} className="text-emerald-500/60" />
         </Panel>
-
         <Panel className="p-2.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex items-center justify-between">
           <div>
-            <span className="block text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Engineering Hardware</span>
-            <span className="mt-0.5 text-base font-bold text-[#024950] dark:text-[#55d6dc]">{hardwareLabsCount} Labs</span>
+            <span className="block text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Occupied Classes</span>
+            <span className="mt-0.5 text-base font-bold text-[#08747c] dark:text-[#55d6dc]">{countsSummary.occupied}</span>
           </div>
-          <Building2 size={20} className="text-[#024950]/40" />
+          <Clock size={18} className="text-[#08747c]/50" />
         </Panel>
-
         <Panel className="p-2.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex items-center justify-between">
           <div>
-            <span className="block text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Active Faults & Incidents</span>
-            <span className="mt-0.5 text-base font-bold text-amber-600 dark:text-amber-400">
-              {openIncidentsCount} Open
-            </span>
+            <span className="block text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Booked / Maint.</span>
+            <span className="mt-0.5 text-base font-bold text-red-600 dark:text-red-400">{countsSummary.unavailable}</span>
           </div>
-          <AlertTriangle size={20} className="text-amber-500/40" />
+          <AlertTriangle size={18} className="text-red-500/50" />
+        </Panel>
+        <Panel className="p-2.5 border border-amber-200 dark:border-amber-900/40 bg-amber-50/60 dark:bg-[#38260a]/60 rounded-xl flex items-center justify-between">
+          <div>
+            <span className="block text-[10px] font-semibold text-amber-800 dark:text-amber-300">My Pending</span>
+            <span className="mt-0.5 text-base font-bold text-amber-700 dark:text-amber-400">{myPendingCount}</span>
+          </div>
+          <FileClock size={18} className="text-amber-500/60" />
+        </Panel>
+        <Panel className="p-2.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex items-center justify-between">
+          <div>
+            <span className="block text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">My Approved</span>
+            <span className="mt-0.5 text-base font-bold text-emerald-700 dark:text-emerald-400">{myApprovedCount}</span>
+          </div>
+          <ShieldCheck size={18} className="text-emerald-500/50" />
         </Panel>
       </div>
 
-      {activeTab === 'labs' ? (
+      {activeTab !== 'incidents' ? (
         <>
-          {/* Prominent Live Lab Vacancy & Period Finder Bar */}
-          <div className="p-3 sm:p-4 rounded-xl border border-[#08747c]/30 dark:border-[#08747c]/50 bg-gradient-to-r from-[#08747c]/10 via-[#08747c]/5 to-transparent dark:from-[#08747c]/20 dark:via-[#08747c]/10 dark:to-transparent flex flex-wrap items-center justify-between gap-3 shadow-2xs">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#003135] dark:text-[#55d6dc]">
-                <FlaskConical size={16} className="text-[#08747c] dark:text-[#55d6dc]" />
-                <span>Period Vacancy Filter:</span>
-              </div>
-
-              {/* Day Selector */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3]">Day:</span>
-                <select
-                  value={checkDay}
-                  onChange={(e) => setCheckDay(e.target.value)}
-                  className="h-8 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-bold text-[#003135] dark:text-[#55d6dc] outline-none shadow-2xs cursor-pointer"
-                >
-                  {ACADEMIC_DAYS.map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Period Selector Buttons */}
-              <div className="flex items-center gap-1 flex-wrap">
-                <span className="text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mr-0.5">Period:</span>
-                {[1, 2, 3, 4, 5, 6, 7].map((p) => (
+          {/* Recently Viewed Labs Strip */}
+          {recentLabs.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 px-1 text-[11px]">
+              <span className="font-bold uppercase tracking-wider text-[#647376] dark:text-[#8ea5a3] text-[10px]">
+                Recently Viewed:
+              </span>
+              {recentLabs.map((rl) => {
+                const lid = String(rl.meta?.lab_id || rl.id)
+                return (
                   <button
-                    key={p}
+                    key={lid}
                     type="button"
-                    onClick={() => setCheckPeriod(p)}
-                    className={`h-8 px-2.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                      checkPeriod === p
-                        ? 'bg-[#08747c] text-white shadow-2xs'
-                        : 'bg-white dark:bg-[#072a2f] text-[#526164] dark:text-[#8ea5a3] border border-[#d6dfde] dark:border-[#124349] hover:bg-[#edf2f1]'
-                    }`}
-                    title={`Check Period P${p}`}
+                    onClick={() => setProfileLab(rl)}
+                    className="rounded-full border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#062327] px-2.5 py-0.5 text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] cursor-pointer"
                   >
-                    P{p}
+                    {rl.title}
                   </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCheckPeriod(null)
-                    setFreeLabsOnly(false)
-                  }}
-                  className={`h-8 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    checkPeriod === null
-                      ? 'bg-[#003135] text-white'
-                      : 'text-[#647376] dark:text-[#8ea5a3] hover:underline'
-                  }`}
-                >
-                  All
-                </button>
-              </div>
+                )
+              })}
             </div>
+          )}
 
-            {/* Free Labs Only Toggle & Live Counter */}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setFreeLabsOnly((prev) => !prev)}
-                className={`h-8 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs ${
-                  freeLabsOnly
-                    ? 'bg-emerald-600 text-white ring-2 ring-emerald-400'
-                    : 'bg-white dark:bg-[#072a2f] border border-emerald-600/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
-                }`}
-              >
-                <span className={`w-2 h-2 rounded-full ${freeLabsOnly ? 'bg-white animate-pulse' : 'bg-emerald-500'}`} />
-                <span>{freeLabsOnly ? 'Showing Free Labs Only' : 'Filter Free Labs'}</span>
-                <span className="font-mono text-[11px] px-1.5 py-0.2 rounded bg-black/10 dark:bg-white/10 font-extrabold">
-                  {freeLabsCount} free
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {/* Filter and Search Bar for Laboratories */}
-          <Panel className="p-2.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-2 shadow-xs">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-              <div className="flex items-center gap-2 w-full sm:w-80">
-                <div className="relative flex-1">
+          {/* SINGLE Centralized Intelligent Filter Toolbar (Zero Duplicate Filters) */}
+          <Panel className="p-3 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-2.5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <div className="relative flex-1 min-w-[200px] sm:max-w-xs">
                   <Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-[#758386]" />
                   <input
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Search laboratory name, code, specs..."
+                    placeholder="Search lab name, code, room, equipment, subject..."
                     className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-9 pr-3 text-xs outline-none focus:border-[#08747c]"
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setMobileFiltersOpen((v) => !v)}
-                  className="md:hidden inline-flex h-9 items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] shrink-0 cursor-pointer"
-                >
-                  <Filter size={13} />
-                  <span>{mobileFiltersOpen ? 'Hide' : 'Filters'}</span>
-                </button>
-              </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {isTechnician && (
-                  <div className="flex rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-1">
-                    <button
-                      onClick={() => setScopeFilter('ALL')}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${scopeFilter === 'ALL'
-                          ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs'
-                          : 'text-[#647376] dark:text-[#8ea5a3]'
-                        }`}
-                    >
-                      All Labs
-                    </button>
-                    <button
-                      onClick={() => setScopeFilter('MY_LABS')}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${scopeFilter === 'MY_LABS'
-                          ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs'
-                          : 'text-[#647376] dark:text-[#8ea5a3]'
-                        }`}
-                    >
-                      My Custody Labs
-                    </button>
-                  </div>
-                )}
-
-                <select
-                  value={deptFilter}
-                  onChange={(e) => setDeptFilter(e.target.value)}
-                  className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
-                >
-                  <DepartmentOptions showAllOption allLabel="All Departments" suffix=" Labs" includeValue={deptFilter} />
-                </select>
-              </div>
-            </div>
-
-            {/* Secondary Category, Capacity & Sorting Bar */}
-            <div className={`${mobileFiltersOpen ? 'flex' : 'hidden md:flex'} flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[#edf2f1] dark:border-[#124349]`}>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-1">
-                  {(['ALL', 'COMPUTING', 'CORE_ENG', 'AI_DATA'] as const).map((cat) => (
-                    <button
-                      key={cat}
-                      onClick={() => setCategoryFilter(cat)}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${categoryFilter === cat
-                          ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs'
-                          : 'text-[#647376] dark:text-[#8ea5a3]'
-                        }`}
-                    >
-                      {cat === 'ALL' ? 'All Specializations' : cat === 'COMPUTING' ? 'Computing' : cat === 'CORE_ENG' ? 'Core Engineering' : 'AI & Data'}
-                    </button>
-                  ))}
+                <div>
+                  <input
+                    type="date"
+                    aria-label="Filter laboratory availability by date"
+                    value={selectedDate}
+                    onChange={(e) => handleDateChange(e.target.value)}
+                    className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                  />
                 </div>
 
                 <select
-                  value={capacityFilter}
-                  onChange={(e) => setCapacityFilter(e.target.value as any)}
-                  className="h-8 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
-                >
-                  <option value="ALL">All Capacities</option>
-                  <option value="<50">&lt; 50 Workstations</option>
-                  <option value="50-70">50 – 70 Workstations</option>
-                  <option value=">70">&gt; 70 Workstations</option>
-                </select>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Free Check:</span>
-                <select
+                  aria-label="Select academic day"
                   value={checkDay}
                   onChange={(e) => setCheckDay(e.target.value)}
-                  className="h-8 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                  className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
                 >
                   {ACADEMIC_DAYS.map((d) => (
                     <option key={d} value={d}>{d}</option>
                   ))}
                 </select>
+
                 <select
-                  value={checkPeriod === null ? 'ALL' : String(checkPeriod)}
-                  onChange={(e) => {
-                    const v = e.target.value
-                    setCheckPeriod(v === 'ALL' ? null : Number(v))
-                    if (v === 'ALL') setFreeLabsOnly(false)
-                  }}
-                  className="h-8 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                  aria-label="Select academic period"
+                  value={String(checkPeriod)}
+                  onChange={(e) => setCheckPeriod(Number(e.target.value))}
+                  className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
                 >
-                  <option value="ALL">Weekly Register</option>
-                  {[1, 2, 3, 4, 5, 6, 7].map((p) => (
-                    <option key={p} value={p}>Period P{p}</option>
-                  ))}
+                  {[1, 2, 3, 4, 5, 6, 7].map((p) => {
+                    const bell = bellSchedule.find((b) => b.period === p && b.type === 'period')
+                    return (
+                      <option key={p} value={String(p)}>
+                        Period P{p}{bell ? ` (${bell.startsAt}–${bell.endsAt})` : ''}
+                      </option>
+                    )
+                  })}
                 </select>
-                {checkPeriod !== null && (
+
+                <select
+                  aria-label="Filter by availability status"
+                  value={availabilityFilter}
+                  onChange={(e) => setAvailabilityFilter(e.target.value as any)}
+                  className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="AVAILABLE">Available / Free Only</option>
+                  <option value="OCCUPIED">Occupied (Class)</option>
+                  <option value="PENDING_APPROVAL">Pending Approval</option>
+                  <option value="UNDER_MAINTENANCE">Under Maintenance</option>
+                  <option value="UNAVAILABLE">Unavailable / Booked</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {activeFilterCount > 0 && (
                   <button
                     type="button"
-                    onClick={() => setFreeLabsOnly((v) => !v)}
-                    className={`h-8 rounded-lg border px-2.5 text-[11px] font-bold transition cursor-pointer ${freeLabsOnly
-                        ? 'border-emerald-600 bg-emerald-600 text-white'
-                        : 'border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] text-[#003135] dark:text-[#55d6dc]'
-                      }`}
+                    onClick={clearAllFilters}
+                    className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2.5 text-xs font-semibold text-[#913b2c] dark:text-[#f08575] hover:bg-red-50 dark:hover:bg-[#331114] cursor-pointer"
                   >
-                    Free Labs Only
+                    Clear All ({activeFilterCount})
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setMobileFiltersOpen((v) => !v)}
+                  className="md:hidden inline-flex h-9 items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] cursor-pointer"
+                >
+                  <Filter size={13} />
+                  <span>{mobileFiltersOpen ? 'Less' : 'More'}</span>
+                </button>
+              </div>
+            </div>
 
-                <span className="text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3] ml-1">Sort By:</span>
+            {/* Secondary Attribute Filters (Dept, Specialization, Capacity, Subject, Sort) */}
+            <div className={`${mobileFiltersOpen ? 'flex' : 'hidden md:flex'} flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[#edf2f1] dark:border-[#124349]`}>
+              <div className="flex flex-wrap items-center gap-2">
+                {isTechnician && (
+                  <div className="flex rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-0.5">
+                    {(['ALL', 'MY_LABS'] as const).map((sc) => (
+                      <button
+                        key={sc}
+                        type="button"
+                        onClick={() => setScopeFilter(sc)}
+                        className={`rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                          scopeFilter === sc ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs' : 'text-[#647376] dark:text-[#8ea5a3]'
+                        }`}
+                      >
+                        {sc === 'ALL' ? 'All Dept Labs' : 'My Custody Labs'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <select
+                  aria-label="Filter by department"
+                  value={deptFilter}
+                  disabled={singleDeptMode}
+                  onChange={(e) => setDeptFilter(e.target.value)}
+                  className="h-8 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none disabled:opacity-75"
+                >
+                  <DepartmentOptions showAllOption={!singleDeptMode} allLabel="All Departments" suffix=" Labs" includeValue={deptFilter} allowedDepts={allowedDepts} />
+                </select>
+
+                <select
+                  aria-label="Filter by specialization"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value as any)}
+                  className="h-8 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                >
+                  <option value="ALL">All Types</option>
+                  <option value="COMPUTING">Computing &amp; Software</option>
+                  <option value="CORE_ENG">Core Engineering</option>
+                  <option value="AI_DATA">AI &amp; Data Science</option>
+                </select>
+
+                <select
+                  aria-label="Filter by seating capacity"
+                  value={capacityFilter}
+                  onChange={(e) => setCapacityFilter(e.target.value as any)}
+                  className="h-8 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                >
+                  <option value="ALL">Any Capacity</option>
+                  <option value="<50">&lt; 50 Seats</option>
+                  <option value="50-70">50 – 70 Seats</option>
+                  <option value=">70">&gt; 70 Seats</option>
+                </select>
+
+                {allSubjectOptions.length > 0 && (
+                  <select
+                    aria-label="Filter by practical subject"
+                    value={subjectFilter}
+                    onChange={(e) => setSubjectFilter(e.target.value)}
+                    className="h-8 max-w-[210px] rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                  >
+                    <option value="ALL">All Practical Subjects</option>
+                    {allSubjectOptions.map((sub) => (
+                      <option key={sub} value={sub}>{sub}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">
+                  Showing {filtered.length} of {records.length}
+                </span>
+                <select
+                  aria-label="Sort laboratories"
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as any)}
-                  className="h-8 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                  className="h-8 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
                 >
-                  <option value="name_asc">Lab Name (A → Z)</option>
-                  <option value="capacity_desc">Capacity (Highest First)</option>
-                  <option value="capacity_asc">Capacity (Lowest First)</option>
-                  <option value="dept_asc">Department (A → Z)</option>
-                  <option value="code_asc">Lab Code (A → Z)</option>
+                  <option value="avail_first">Available First</option>
+                  <option value="name_asc">Name (A → Z)</option>
+                  <option value="capacity_desc">Capacity (High → Low)</option>
+                  <option value="capacity_asc">Capacity (Low → High)</option>
+                  <option value="dept_asc">Department</option>
                 </select>
               </div>
             </div>
           </Panel>
 
+          {activeTab === 'calendar' ? (
+            <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#edf2f1] dark:border-[#124349]">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+                    Day Availability Matrix — {selectedDate} ({checkDay} · Period P{checkPeriod})
+                  </h3>
+                  <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
+                    Click any period cell or &ldquo;Week View&rdquo; on a laboratory to view full weekly availability and reserve slots.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {[1, 2, 3, 4, 5, 6, 7].map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setCheckPeriod(p)}
+                      className={`h-7 px-2.5 rounded-md text-xs font-bold cursor-pointer transition ${
+                        checkPeriod === p ? 'bg-[#08747c] text-white' : 'bg-[#f5f7f6] dark:bg-[#072a2f] text-[#526164] dark:text-[#8ea5a3]'
+                      }`}
+                    >
+                      P{p}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filtered.length === 0 ? (
+                <div className="p-6 text-center text-xs text-[#7a898c]">No laboratories matched the active filter criteria.</div>
+              ) : (
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {filtered.map((record) => {
+                    const meta = record.meta || {}
+                    const labId = String(meta.lab_id || record.id)
+                    const resolved = getResolvedStatus(record)
+                    const live = getLiveLabStatus(record)
+                    const canBookSlot = resolved === 'AVAILABLE' || resolved === 'PENDING_APPROVAL'
+                    return (
+                      <div key={`cal-${labId}`} className="p-3 rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-[#fafcfb] dark:bg-[#042024] space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h4 className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{record.title}</h4>
+                            <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3] block">
+                              {String(meta.building || 'Block')} · Room {String(meta.room_number || '-')} · {Number(meta.capacity || 70)} seats
+                            </span>
+                          </div>
+                          <span className={`shrink-0 font-mono text-[9px] font-bold px-2 py-0.5 rounded ${
+                            resolved === 'AVAILABLE'
+                              ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                              : resolved === 'PENDING_APPROVAL'
+                                ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300'
+                                : resolved === 'UNDER_MAINTENANCE'
+                                  ? 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300'
+                                  : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}>
+                            {resolved.replace('_', ' ')}
+                          </span>
+                        </div>
+                        {live?.session && (
+                          <p className="text-[10px] text-[#526164] dark:text-[#8ea5a3] truncate">
+                            Class: {live.session.subject_code} · {live.session.faculty_name}
+                          </p>
+                        )}
+                        <div className="flex items-center justify-end gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              trackRecentLab(labId)
+                              setInspectedLab({ id: labId, name: record.title })
+                            }}
+                            className="rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc] cursor-pointer"
+                          >
+                            Week View
+                          </button>
+                          {onOpenBooking && (
+                            <button
+                              type="button"
+                              disabled={!canBookSlot}
+                              onClick={() => onOpenBooking(labId, checkDay, checkPeriod, 1, selectedDate)}
+                              className="rounded-lg bg-[#024950] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-45 cursor-pointer"
+                            >
+                              {canBookSlot ? `Book P${checkPeriod}` : 'Unavailable'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </Panel>
+          ) : (
+            <>
           {/* Mobile Cards (< md) */}
           <div className="md:hidden space-y-2.5 stagger-grid">
-            {filtered
-              .filter((record) => !freeLabsOnly || isLabFree(record))
-              .map((record) => {
+            {filtered.length === 0 ? (
+              <Panel className="p-6 text-center text-xs text-[#7a898c] space-y-2">
+                <p>No laboratories matched your selected filters.</p>
+                {activeFilterCount > 0 && (
+                  <button type="button" onClick={clearAllFilters} className="text-xs font-bold text-[#08747c] underline cursor-pointer">
+                    Clear All Filters
+                  </button>
+                )}
+              </Panel>
+            ) : (
+              filtered.map((record) => {
                 const meta = record.meta || {}
                 const labId = String(meta.lab_id || record.id)
                 const roomNumber = String(meta.room_number || meta.room_id || 'Room')
                 const dept = String(meta.department_id || 'CSE')
                 const capacity = Number(meta.capacity || 70)
                 const equipment = meta.equipment_details ? String(meta.equipment_details) : 'Standard Configuration'
-                const liveStatus = checkPeriod !== null ? getLiveLabStatus(record) : null
+                const resolvedStatus = getResolvedStatus(record)
+                const canBookSlot = resolvedStatus === 'AVAILABLE' || resolvedStatus === 'PENDING_APPROVAL'
 
                 return (
                   <Panel key={`card-${record.id}`} className="p-3.5 space-y-2.5 border border-[#dce4e3] dark:border-[#124349]">
@@ -5817,35 +6246,53 @@ function LaboratoriesRegisterView({
                           {labId} · {dept} · {capacity} seats
                         </span>
                         <h4 className="mt-0.5 text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{record.title}</h4>
-                        <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">Room {roomNumber}</span>
+                        <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
+                          {String(meta.building || 'Block')} · Room {roomNumber}
+                        </span>
                       </div>
-                      {checkPeriod !== null && (!liveStatus || liveStatus.status === 'AVAILABLE') ? (
-                        <span className="shrink-0 rounded-md bg-emerald-50 dark:bg-[#062c1e] border border-emerald-200 dark:border-emerald-800/40 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-                          FREE P{checkPeriod}
-                        </span>
-                      ) : checkPeriod !== null && liveStatus ? (
-                        <span className="shrink-0 rounded-md bg-red-50 dark:bg-[#331114] border border-red-200 dark:border-red-900/40 px-2 py-0.5 text-[10px] font-bold text-red-700 dark:text-red-400">
-                          {liveStatus.status}
-                        </span>
-                      ) : null}
+                      <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                        resolvedStatus === 'AVAILABLE'
+                          ? 'bg-emerald-50 dark:bg-[#062c1e] border-emerald-200 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-400'
+                          : resolvedStatus === 'PENDING_APPROVAL'
+                            ? 'bg-amber-50 dark:bg-[#38260a] border-amber-200 dark:border-amber-800/40 text-amber-700 dark:text-amber-300'
+                            : 'bg-red-50 dark:bg-[#331114] border-red-200 dark:border-red-900/40 text-red-700 dark:text-red-400'
+                      }`}>
+                        {resolvedStatus === 'AVAILABLE' ? `AVAILABLE P${checkPeriod}` : resolvedStatus.replace('_', ' ')}
+                      </span>
                     </div>
                     <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3] line-clamp-2">{equipment}</p>
                     <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-[#edf2f1] dark:border-[#124349]">
                       <button
-                        onClick={() => setInspectedLab({ id: labId, name: record.title })}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2.5 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc]"
+                        type="button"
+                        onClick={() => {
+                          trackRecentLab(labId)
+                          setProfileLab(record)
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2.5 py-1 text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] cursor-pointer"
                       >
-                        <Eye size={11} /> Matrix
+                        Details
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          trackRecentLab(labId)
+                          setInspectedLab({ id: labId, name: record.title })
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2.5 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc] cursor-pointer"
+                      >
+                        <Eye size={11} /> Week View
                       </button>
                       {onOpenBooking && (
                         <button
-                          onClick={() => onOpenBooking(labId, checkDay, checkPeriod ?? 1, 1)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#024950] px-2.5 py-1 text-[11px] font-semibold text-white"
+                          type="button"
+                          disabled={!canBookSlot}
+                          onClick={() => onOpenBooking(labId, checkDay, checkPeriod, 1, selectedDate)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#024950] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-45 cursor-pointer"
                         >
                           <Plus size={11} /> Book
                         </button>
                       )}
-                      {canCreateLab && (
+                      {canCreateLab && canGovernDept(dept) && (
                         <>
                           <button
                             type="button"
@@ -5878,41 +6325,48 @@ function LaboratoriesRegisterView({
                     </div>
                   </Panel>
                 )
-              })}
+              })
+            )}
           </div>
 
-          {/* High-Density Laboratory Registry Table (Desktop md+) */}
-          <div className="hidden md:block overflow-auto max-h-[calc(100vh-450px)] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
+          {/* High-Density Laboratory Directory Table (Desktop md+) */}
+          <div className="hidden md:block overflow-auto max-h-[calc(100vh-440px)] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
             <table className="w-full min-w-[960px] border-collapse text-left text-xs">
               <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#031d21]">
                 <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
-                  <th className="p-3 font-semibold text-[#003135] dark:text-[#55d6dc]">Lab Code & Venue</th>
-                  <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Laboratory Name</th>
-                  <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Department</th>
-                  <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Capacity</th>
-                  <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Hardware & Software Specifications</th>
-                  {checkPeriod !== null ? (
-                    <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Status ({checkDay} P{checkPeriod})</th>
-                  ) : (
-                    <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Staff In-Charge</th>
-                  )}
+                  <th className="p-3 font-semibold text-[#003135] dark:text-[#55d6dc]">Lab &amp; Location</th>
+                  <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Laboratory &amp; Supported Subjects</th>
+                  <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">In-Charge &amp; Dept</th>
+                  <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Capacity &amp; Specs</th>
+                  <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Status ({selectedDate} · P{checkPeriod})</th>
                   <th className="p-3 text-right font-semibold text-[#526164] dark:text-[#8ea5a3]">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {filtered
-                  .filter((record) => !freeLabsOnly || isLabFree(record))
-                  .map((record) => {
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-[#7a898c]">
+                      No laboratories matched your selected filters.{' '}
+                      {activeFilterCount > 0 && (
+                        <button type="button" onClick={clearAllFilters} className="text-[#08747c] font-bold underline cursor-pointer">
+                          Reset Filters
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ) : (
+                  filtered.map((record) => {
                     const meta = record.meta || {}
                     const labId = String(meta.lab_id || record.id)
                     const roomNumber = String(meta.room_number || meta.room_id || 'Room')
                     const dept = String(meta.department_id || 'CSE')
                     const capacity = Number(meta.capacity || 70)
-                    const equipment = meta.equipment_details ? String(meta.equipment_details) : 'Institutional Standard Configuration'
+                    const equipment = meta.equipment_details ? String(meta.equipment_details) : 'Standard Academic Configuration'
                     const inchargeName = meta.incharge_name ? String(meta.incharge_name) : null
-                    const inchargeDesignation = meta.incharge_designation ? String(meta.incharge_designation) : null
-                    const coInchargeName = meta.co_incharge_name ? String(meta.co_incharge_name) : null
-                    const liveStatus = checkPeriod !== null ? getLiveLabStatus(record) : null
+                    const liveStatus = getLiveLabStatus(record)
+                    const resolvedStatus = getResolvedStatus(record)
+                    const canBookSlot = resolvedStatus === 'AVAILABLE' || resolvedStatus === 'PENDING_APPROVAL'
+                    const supportedSubs = Array.isArray((meta as any).supported_subjects) ? ((meta as any).supported_subjects as string[]) : []
 
                     return (
                       <tr
@@ -5923,18 +6377,18 @@ function LaboratoriesRegisterView({
                           <span className="font-mono text-xs font-bold text-[#003135] dark:text-[#55d6dc] block">
                             {labId}
                           </span>
-                          <span className="font-mono text-[11px] text-[#647376] dark:text-[#8ea5a3] block mt-0.5">
-                            Room {roomNumber}
+                          <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3] block mt-0.5">
+                            {String(meta.building || 'Academic Block')} · {String(meta.floor || 'Wing')} · {roomNumber}
                           </span>
                         </td>
 
-                        <td className="p-3">
+                        <td className="p-3 max-w-xs">
                           <span className="font-semibold text-slate-900 dark:text-slate-100 text-xs block">
                             {record.title}
                           </span>
-                          {record.subtitle && (
-                            <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3] block mt-0.5">
-                              {record.subtitle}
+                          {supportedSubs.length > 0 && (
+                            <span className="text-[10px] text-[#08747c] dark:text-[#55d6dc] block mt-0.5 truncate" title={supportedSubs.join(', ')}>
+                              Subjects: {supportedSubs.slice(0, 2).join(', ')}{supportedSubs.length > 2 ? ` +${supportedSubs.length - 2}` : ''}
                             </span>
                           )}
                         </td>
@@ -5943,82 +6397,86 @@ function LaboratoriesRegisterView({
                           <span className="inline-block font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
                             {dept}
                           </span>
+                          {inchargeName && (
+                            <span className="text-[11px] text-slate-700 dark:text-slate-300 block mt-0.5 truncate max-w-[170px]">
+                              {inchargeName}
+                            </span>
+                          )}
                         </td>
 
-                        <td className="p-3 font-semibold text-slate-800 dark:text-slate-200">
-                          {capacity} Workstations
-                        </td>
-
-                        <td className="p-3 max-w-sm">
-                          <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3] line-clamp-2" title={equipment}>
+                        <td className="p-3 max-w-xs">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200 block">{capacity} Workstations</span>
+                          <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3] line-clamp-1" title={equipment}>
                             {equipment}
-                          </p>
+                          </span>
                         </td>
 
                         <td className="p-3">
-                          {checkPeriod !== null ? (
-                            !liveStatus || liveStatus.status === 'AVAILABLE' ? (
-                              <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-emerald-50 dark:bg-[#062c1e] border border-emerald-200 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-400 font-bold text-[11px]">
-                                <CheckCircle2 size={12} />
-                                FREE AT P{checkPeriod}
+                          {resolvedStatus === 'AVAILABLE' ? (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-emerald-50 dark:bg-[#062c1e] border border-emerald-200 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-400 font-bold text-[10px]">
+                              <CheckCircle2 size={12} />
+                              AVAILABLE (P{checkPeriod})
+                            </span>
+                          ) : resolvedStatus === 'UNDER_MAINTENANCE' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-red-50 dark:bg-[#331114] border border-red-200 dark:border-red-900/40 text-red-700 dark:text-red-400 font-bold text-[10px]">
+                              UNDER MAINTENANCE
+                            </span>
+                          ) : resolvedStatus === 'OCCUPIED' && liveStatus?.session ? (
+                            <div className="rounded bg-red-50 dark:bg-[#331114] p-1.5 border border-red-200 dark:border-red-900/40 text-[10px]">
+                              <span className="font-bold text-red-700 dark:text-red-400 block">
+                                OCCUPIED ({liveStatus.session.subject_code})
                               </span>
-                            ) : liveStatus.status === 'OCCUPIED' && liveStatus.session ? (
-                              <div className="rounded bg-red-50 dark:bg-[#331114] p-1.5 border border-red-200 dark:border-red-900/40 text-[10px]">
-                                <span className="font-bold text-red-700 dark:text-red-400 block">
-                                  IN SESSION ({liveStatus.session.subject_code})
-                                </span>
-                                <span className="text-slate-700 dark:text-slate-300 truncate block">
-                                  {liveStatus.session.cohort_label} · {liveStatus.session.faculty_name}
-                                </span>
-                              </div>
-                            ) : (
-                              <div className="rounded bg-amber-50 dark:bg-[#38260a] p-1.5 border border-amber-200 dark:border-amber-900/40 text-[10px]">
-                                <span className="font-bold text-amber-700 dark:text-amber-400 block">RESERVED</span>
-                                <span className="truncate block">{liveStatus.event?.title || 'Lab Event'}</span>
-                              </div>
-                            )
-                          ) : inchargeName ? (
-                            <div>
-                              <span className="font-semibold text-slate-900 dark:text-slate-100 block">
-                                {inchargeName}
+                              <span className="text-slate-700 dark:text-slate-300 truncate block">
+                                {liveStatus.session.faculty_name}
                               </span>
-                              {inchargeDesignation && (
-                                <span className="text-[10px] text-[#7a898c] dark:text-[#7ba09d] block truncate">
-                                  {inchargeDesignation}
-                                </span>
-                              )}
-                              {coInchargeName && (
-                                <span className="text-[10px] text-[#08747c] dark:text-[#55d6dc] block truncate mt-0.5">
-                                  Asst: {coInchargeName}
-                                </span>
-                              )}
                             </div>
+                          ) : resolvedStatus === 'PENDING_APPROVAL' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-50 dark:bg-[#38260a] border border-amber-200 dark:border-amber-800/40 text-amber-700 dark:text-amber-300 font-bold text-[10px]">
+                              PENDING APPROVAL
+                            </span>
                           ) : (
-                            <span className="text-[#a0afac] text-xs">—</span>
+                            <div className="rounded bg-slate-100 dark:bg-slate-800 p-1.5 border border-slate-200 dark:border-slate-700 text-[10px]">
+                              <span className="font-bold text-slate-700 dark:text-slate-300 block">UNAVAILABLE</span>
+                              {liveStatus?.event?.title && <span className="truncate block">{liveStatus.event.title}</span>}
+                            </div>
                           )}
                         </td>
 
                         <td className="p-3 text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
-                              onClick={() => setInspectedLab({ id: labId, name: record.title })}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#f0f4f3] dark:hover:bg-[#0a353b] btn-interactive"
+                              type="button"
+                              onClick={() => {
+                                trackRecentLab(labId)
+                                setProfileLab(record)
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] cursor-pointer"
+                            >
+                              Details
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                trackRecentLab(labId)
+                                setInspectedLab({ id: labId, name: record.title })
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#f0f4f3] cursor-pointer"
                             >
                               <Eye size={12} />
-                              Weekly Matrix
+                              Week View
                             </button>
                             {onOpenBooking && (
                               <button
-                                onClick={() =>
-                                  onOpenBooking(labId, checkDay, checkPeriod ?? 1, 1)
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg bg-[#024950] px-2.5 py-1 text-xs font-semibold text-white shadow-xs hover:bg-[#003135] btn-interactive cursor-pointer"
+                                type="button"
+                                disabled={!canBookSlot}
+                                onClick={() => onOpenBooking(labId, checkDay, checkPeriod, 1, selectedDate)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#024950] px-2.5 py-1 text-xs font-semibold text-white shadow-xs hover:bg-[#003135] transition disabled:opacity-45 cursor-pointer"
                               >
                                 <Plus size={12} />
                                 Book
                               </button>
                             )}
-                            {canCreateLab && (
+                            {canCreateLab && canGovernDept(dept) && (
                               <>
                                 <button
                                   type="button"
@@ -6031,7 +6489,7 @@ function LaboratoriesRegisterView({
                                     equipment_details: equipment,
                                   })}
                                   title="Edit laboratory details"
-                                  className="inline-flex items-center justify-center rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] p-1.5 text-[#003135] dark:text-[#55d6dc] hover:bg-[#f0f4f3] dark:hover:bg-[#0a353b] btn-interactive"
+                                  className="inline-flex items-center justify-center rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] p-1.5 text-[#003135] dark:text-[#55d6dc] hover:bg-[#f0f4f3] dark:hover:bg-[#0a353b]"
                                 >
                                   <Pencil size={12} />
                                 </button>
@@ -6042,7 +6500,7 @@ function LaboratoriesRegisterView({
                                     setDeletingLab({ id: labId, name: record.title })
                                   }}
                                   title="Delete laboratory"
-                                  className="inline-flex items-center justify-center rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 dark:bg-[#331114]/70 p-1.5 text-red-600 dark:text-red-300 hover:bg-red-100 dark:hover:bg-[#41171b] btn-interactive"
+                                  className="inline-flex items-center justify-center rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 dark:bg-[#331114]/70 p-1.5 text-red-600 dark:text-red-300 hover:bg-red-100 dark:hover:bg-[#41171b]"
                                 >
                                   <Trash2 size={12} />
                                 </button>
@@ -6052,10 +6510,13 @@ function LaboratoriesRegisterView({
                         </td>
                       </tr>
                     )
-                  })}
+                  })
+                )}
               </tbody>
             </table>
           </div>
+            </>
+          )}
         </>
       ) : (
         <>
@@ -6139,13 +6600,30 @@ function LaboratoriesRegisterView({
                     <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">{inc.description}</p>
                     <div className="flex items-center justify-between pt-2 border-t border-[#edf2f1] dark:border-[#124349] text-[10px] text-[#647376]">
                       <span>{inc.severity} · {inc.reporter_name}</span>
-                      {canManageIncidents && (
-                        <button
-                          onClick={() => setResolvingIncident(inc)}
-                          className="rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc]"
-                        >
-                          Update Status
-                        </button>
+                      {canManageIncidents && canGovernDept(inc.department_id) && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setResolvingIncident(inc)}
+                            className="rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc] cursor-pointer"
+                          >
+                            Update Status
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeletingIncidentError(null)
+                              setDeletingIncident({
+                                id: inc.incident_id,
+                                label: `${inc.incident_id} — ${inc.equipment_affected || 'Lab Incident'}`,
+                              })
+                            }}
+                            title="Delete incident"
+                            className="inline-flex items-center justify-center rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 dark:bg-[#331114]/70 p-1.5 text-red-600 dark:text-red-300 hover:bg-red-100 cursor-pointer"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
                       )}
                     </div>
                   </Panel>
@@ -6251,14 +6729,36 @@ function LaboratoriesRegisterView({
                           </span>
                         </td>
 
-                        {canManageIncidents && (
+                        {canManageIncidents && canGovernDept(inc.department_id) && (
                           <td className="p-3 text-right">
-                            <button
-                              onClick={() => setResolvingIncident(inc)}
-                              className="rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#f0f4f3] dark:hover:bg-[#0a353b] transition"
-                            >
-                              Update Status
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setResolvingIncident(inc)}
+                                className="rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#f0f4f3] dark:hover:bg-[#0a353b] transition cursor-pointer"
+                              >
+                                Update Status
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeletingIncidentError(null)
+                                  setDeletingIncident({
+                                    id: inc.incident_id,
+                                    label: `${inc.incident_id} — ${inc.equipment_affected || 'Lab Incident'}`,
+                                  })
+                                }}
+                                title="Delete incident"
+                                className="inline-flex items-center justify-center rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 dark:bg-[#331114]/70 p-1.5 text-red-600 dark:text-red-300 hover:bg-red-100 dark:hover:bg-[#41171b] btn-interactive cursor-pointer"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                        {canManageIncidents && !canGovernDept(inc.department_id) && (
+                          <td className="p-3 text-right">
+                            <span className="text-[10px] text-[#7a898c]">View only</span>
                           </td>
                         )}
                       </tr>
@@ -6311,8 +6811,9 @@ function LaboratoriesRegisterView({
       {/* Add / Edit Laboratory Modal */}
       {(showAddLabModal || editingLab) && (
         <AddLaboratoryModal
-          defaultDept={user.departmentId || 'CSE'}
+          defaultDept={defaultDept}
           restrictDept={user.role === 'DEPT_ADMIN'}
+          allowedDepts={allowedDepts}
           initialLab={editingLab}
           onClose={() => {
             setShowAddLabModal(false)
@@ -6323,6 +6824,161 @@ function LaboratoriesRegisterView({
           }}
         />
       )}
+
+      {/* Laboratory Details / Profile Modal */}
+      {profileLab && (() => {
+        const meta = profileLab.meta || {}
+        const labId = String(meta.lab_id || profileLab.id)
+        const dept = String(meta.department_id || 'CSE')
+        const roomNumber = String(meta.room_number || meta.room_id || '-')
+        const building = String(meta.building || 'Academic Block')
+        const floor = String(meta.floor || 'Campus Floor')
+        const capacity = Number(meta.capacity || 70)
+        const equipment = meta.equipment_details ? String(meta.equipment_details) : 'Standard Workstations & Projection System'
+        const inchargeName = String(meta.incharge_name || 'Department Lab Custodian')
+        const operatingHours = String(meta.operating_hours || '08:40 AM – 04:20 PM (Mon – Sat)')
+        const bookingRules = String(
+          meta.booking_rules ||
+            'Submit request with academic/workshop purpose. Student & Faculty requests require HOD approval unless auto-authorized.'
+        )
+        const subjects: string[] = Array.isArray((meta as any)?.supported_subjects) ? (meta as any).supported_subjects : []
+        const resolvedStatus = getResolvedStatus(profileLab)
+        const liveSlot = getLiveLabStatus(profileLab)
+        const canBookSlot = resolvedStatus === 'AVAILABLE' || resolvedStatus === 'PENDING_APPROVAL'
+
+        return (
+          <div className={FORM_MODAL_BACKDROP_CLASS} role="dialog" aria-modal="true">
+            <div className={FORM_MODAL_SCRIM_CLASS} onClick={() => setProfileLab(null)} />
+            <div className={`${FORM_MODAL_PANEL_CLASS} max-w-lg`}>
+              <header className={FORM_MODAL_HEADER_CLASS}>
+                <div>
+                  <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#38e0d2] uppercase">
+                    Laboratory Profile · {dept} · {labId}
+                  </span>
+                  <h2 className="text-sm font-bold text-[#003135] dark:text-[#f4f9fb]">{profileLab.title}</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setProfileLab(null)}
+                  aria-label="Close laboratory profile"
+                  className={FORM_MODAL_CLOSE_CLASS}
+                >
+                  <X size={16} />
+                </button>
+              </header>
+              <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-[#f7fbfb] dark:bg-[#042024] p-3">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#647376] dark:text-[#8ea5a3]">
+                      Live Availability ({selectedDate} · {checkDay} · P{checkPeriod})
+                    </span>
+                    <div className="mt-1 flex items-center gap-2">
+                      <span
+                        className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[10px] font-bold ${
+                          resolvedStatus === 'AVAILABLE'
+                            ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                            : resolvedStatus === 'PENDING_APPROVAL'
+                              ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300'
+                              : resolvedStatus === 'UNDER_MAINTENANCE'
+                                ? 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300'
+                                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {resolvedStatus.replace('_', ' ')}
+                      </span>
+                      {liveSlot?.session && (
+                        <span className="text-[11px] text-[#526164] dark:text-[#8ea5a3]">
+                          {liveSlot.session.subject_code} · {liveSlot.session.faculty_name}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileLab(null)
+                        setInspectedLab({ id: labId, name: profileLab.title })
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] cursor-pointer"
+                    >
+                      <Eye size={12} />
+                      Week Schedule
+                    </button>
+                    {onOpenBooking && (
+                      <button
+                        type="button"
+                        disabled={!canBookSlot}
+                        onClick={() => {
+                          setProfileLab(null)
+                          onOpenBooking(labId, checkDay, checkPeriod, 1, selectedDate)
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#024950] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#003135] disabled:opacity-45 cursor-pointer"
+                      >
+                        <Plus size={12} />
+                        Book This Lab
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  <div className="rounded-lg border border-[#edf2f1] dark:border-[#124349] p-2.5">
+                    <span className="block text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Building & Floor</span>
+                    <span className="mt-0.5 block font-bold text-[#003135] dark:text-[#e0f2fe]">{building} · {floor}</span>
+                  </div>
+                  <div className="rounded-lg border border-[#edf2f1] dark:border-[#124349] p-2.5">
+                    <span className="block text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Room & Capacity</span>
+                    <span className="mt-0.5 block font-bold text-[#003135] dark:text-[#e0f2fe]">{roomNumber} · {capacity} Seats</span>
+                  </div>
+                  <div className="col-span-2 sm:col-span-1 rounded-lg border border-[#edf2f1] dark:border-[#124349] p-2.5">
+                    <span className="block text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Assigned In-Charge</span>
+                    <span className="mt-0.5 block font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{inchargeName}</span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#edf2f1] dark:border-[#124349] p-3 space-y-2">
+                  <div>
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#647376] dark:text-[#8ea5a3]">
+                      Equipment & Facilities
+                    </span>
+                    <p className="mt-0.5 text-[#17282b] dark:text-[#d5e7e6]">{equipment}</p>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#647376] dark:text-[#8ea5a3]">
+                      Operating Hours
+                    </span>
+                    <p className="mt-0.5 text-[#17282b] dark:text-[#d5e7e6]">{operatingHours}</p>
+                  </div>
+                  {subjects.length > 0 && (
+                    <div>
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[#647376] dark:text-[#8ea5a3]">
+                        Supported Practical Subjects
+                      </span>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {subjects.map((sub) => (
+                          <span
+                            key={sub}
+                            className="rounded-md bg-[#ebf7f6] dark:bg-[#0a353b] px-2 py-0.5 text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc]"
+                          >
+                            {sub}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div>
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#647376] dark:text-[#8ea5a3]">
+                      Booking Rules & Policies
+                    </span>
+                    <p className="mt-0.5 text-[#526164] dark:text-[#9cb8b5]">{bookingRules}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
 
       {deletingLab && (
         <ConfirmActionModal
@@ -6336,6 +6992,19 @@ function LaboratoriesRegisterView({
           onConfirm={handleConfirmDeleteLab}
         />
       )}
+
+      {deletingIncident && (
+        <ConfirmActionModal
+          title="Delete Laboratory Incident?"
+          subject={deletingIncident.label}
+          description="Removes this hardware/facility fault record permanently from the laboratory incident log."
+          confirmLabel="Delete Incident"
+          loading={deletingIncidentLoading}
+          error={deletingIncidentError}
+          onClose={() => setDeletingIncident(null)}
+          onConfirm={handleConfirmDeleteIncident}
+        />
+      )}
     </div>
   )
 }
@@ -6343,12 +7012,14 @@ function LaboratoriesRegisterView({
 function AddLaboratoryModal({
   defaultDept,
   restrictDept,
+  allowedDepts = null,
   initialLab,
   onClose,
   onSuccess,
 }: {
   defaultDept: string
   restrictDept: boolean
+  allowedDepts?: Set<string> | null
   initialLab?: {
     lab_id: string
     name: string
@@ -6450,7 +7121,7 @@ function AddLaboratoryModal({
                 onChange={(e) => setDepartmentId(e.target.value)}
                 className={`${FORM_INPUT_CLASS} font-semibold`}
               >
-                <DepartmentOptions includeValue={departmentId} />
+                <DepartmentOptions includeValue={departmentId} allowedDepts={allowedDepts} />
               </select>
             </div>
             <div>
@@ -6537,11 +7208,13 @@ function FacultyDirectoryTableView({
   clockState?: ScheduleState
   onInspectFaculty: (staffId: string, name: string) => void
 }) {
+  const { isGlobal, deanSchool, allowedDepts, defaultDept, canGovernDept } = useRoleScopeDepts(user)
+  const singleDeptMode = !isGlobal && user.role !== 'DEAN'
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'TEACHING' | 'NON_TEACHING'>('ALL')
   const [workloadFilter, setWorkloadFilter] = useState<'ALL' | 'OVERLOADED' | 'OPTIMAL' | 'LIGHT'>('ALL')
   const [cadreFilter, setCadreFilter] = useState<'ALL' | 'PROFESSOR' | 'ASSOCIATE' | 'ASSISTANT' | 'TECHNICAL'>('ALL')
   const [sortBy, setSortBy] = useState<'workload_desc' | 'workload_asc' | 'name_asc' | 'dept_asc' | 'pnr_asc'>('workload_desc')
-  const [deptFilter, setDeptFilter] = useState<string>('ALL')
+  const [deptFilter, setDeptFilter] = useState<string>(() => (singleDeptMode ? defaultDept : 'ALL'))
   const [searchTerm, setSearchTerm] = useState('')
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
   const [availDay, setAvailDay] = useState<string>(
@@ -6550,6 +7223,11 @@ function FacultyDirectoryTableView({
   const [availPeriod, setAvailPeriod] = useState<number>(clockState?.period || 1)
   const [availFilter, setAvailFilter] = useState<'ALL' | 'FREE' | 'BUSY'>('ALL')
 
+  useEffect(() => {
+    if (singleDeptMode && defaultDept && deptFilter !== defaultDept) {
+      setDeptFilter(defaultDept)
+    }
+  }, [singleDeptMode, defaultDept, deptFilter])
   const canManageStaff = ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR'].includes(user.role)
   const canDeleteStaff = ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'].includes(user.role)
   const [staffModal, setStaffModal] = useState<{
@@ -6781,10 +7459,11 @@ function FacultyDirectoryTableView({
 
             <select
               value={deptFilter}
+              disabled={singleDeptMode}
               onChange={(e) => setDeptFilter(e.target.value)}
-              className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+              className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none disabled:opacity-75"
             >
-              <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} />
+              <DepartmentOptions showAllOption={!singleDeptMode} allLabel="All Departments" includeValue={deptFilter} allowedDepts={allowedDepts} />
             </select>
           </div>
         </div>
@@ -6910,7 +7589,7 @@ function FacultyDirectoryTableView({
                     mode: 'create',
                     staff_id: '',
                     full_name: '',
-                    department_id: user.departmentId || 'CSE',
+                    department_id: defaultDept,
                     category: 'TEACHING',
                     designation: 'Assistant Professor',
                     official_email: '',
@@ -6974,7 +7653,7 @@ function FacultyDirectoryTableView({
                       <CalendarDays size={11} /> Timetable
                     </button>
                   )}
-                  {canManageStaff && (
+                  {canManageStaff && canGovernDept(dept) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -6995,7 +7674,7 @@ function FacultyDirectoryTableView({
                       <Pencil size={11} /> Edit
                     </button>
                   )}
-                  {canDeleteStaff && (
+                  {canDeleteStaff && canGovernDept(dept) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -7180,7 +7859,7 @@ function FacultyDirectoryTableView({
                       ) : (
                         <span className="text-[11px] text-[#a0afac] px-1.5">On Duty</span>
                       )}
-                      {canManageStaff && (
+                      {canManageStaff && canGovernDept(dept) && (
                         <button
                           type="button"
                           onClick={() => {
@@ -7202,7 +7881,7 @@ function FacultyDirectoryTableView({
                           Edit
                         </button>
                       )}
-                      {canDeleteStaff && (
+                      {canDeleteStaff && canGovernDept(dept) && (
                         <button
                           type="button"
                           onClick={() => {
@@ -7288,7 +7967,7 @@ function FacultyDirectoryTableView({
                     onChange={(e) => setStaffModal((s) => s ? { ...s, department_id: e.target.value } : s)}
                     className={`${FORM_INPUT_CLASS} font-semibold`}
                   >
-                    <DepartmentOptions includeValue={staffModal.department_id} />
+                    <DepartmentOptions includeValue={staffModal.department_id} allowedDepts={allowedDepts} />
                   </select>
                 </div>
                 <div>
@@ -7626,8 +8305,8 @@ function SubstitutionsWorkflowView({
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'period_asc' | 'faculty_asc' | 'status'>('date_desc')
   const [searchTerm, setSearchTerm] = useState('')
   const [actioningId, setActioningId] = useState<string | null>(null)
-
-  const isHodOrAdmin = ['SUPER_ADMIN', 'DEPT_ADMIN'].includes(user.role)
+  const { allowedDepts, canGovernDept } = useRoleScopeDepts(user)
+  const isHodOrAdmin = ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'].includes(user.role)
 
   const handleAction = async (subId: string, action: 'APPROVE' | 'REJECT') => {
     setActioningId(subId)
@@ -7778,7 +8457,7 @@ function SubstitutionsWorkflowView({
             onChange={(e) => setDeptFilter(e.target.value)}
             className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
           >
-            <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} />
+            <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} allowedDepts={allowedDepts} />
           </select>
 
           <select
@@ -7793,7 +8472,7 @@ function SubstitutionsWorkflowView({
             <option value="status">Status</option>
           </select>
 
-          {['TEACHING_STAFF', 'DEPT_ADMIN', 'SUPER_ADMIN'].includes(user.role) && (
+          {['TEACHING_STAFF', 'COORDINATOR', 'DEPT_ADMIN', 'DEAN', 'SUPER_ADMIN'].includes(user.role) && (
             <button
               onClick={() => setShowRequestModal(true)}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#08747c] px-3 text-xs font-semibold text-white shadow-xs hover:bg-[#003135] transition"
@@ -7823,6 +8502,8 @@ function SubstitutionsWorkflowView({
             const subjectName = meta.subject_name ? String(meta.subject_name) : record.title
             const isPending = status === 'PENDING'
             const isApproved = status === 'APPROVED'
+            const subDept = String(meta.department_id || meta.sec_dept || '')
+            const isRowAuthority = isHodOrAdmin && canGovernDept(subDept)
             const isRecipient = user.pnr && (meta.substitute_faculty_id === user.pnr || String(meta.substitute_faculty_name || '').toLowerCase().includes(user.fullName.toLowerCase()))
             const isRequester = String(meta.assigned_by_user_id || '') === user.userId
 
@@ -7843,9 +8524,9 @@ function SubstitutionsWorkflowView({
                     {status}
                   </span>
                 </div>
-                {isPending && (isHodOrAdmin || isRecipient || isRequester) && (
+                {(isPending || isApproved) && ((isPending && (isRowAuthority || isRecipient)) || isRowAuthority || isRequester) && (
                   <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-[#edf2f1] dark:border-[#124349]">
-                    {(isHodOrAdmin || isRecipient) && (
+                    {isPending && (isRowAuthority || isRecipient) && (
                       <>
                         <button
                           disabled={actioningId === subId}
@@ -7863,7 +8544,7 @@ function SubstitutionsWorkflowView({
                         </button>
                       </>
                     )}
-                    {(isHodOrAdmin || isRequester) && (
+                    {(isRowAuthority || isRequester) && (
                       <button
                         disabled={actioningId === subId}
                         onClick={() => handleCancelSubstitution(subId)}
@@ -7977,16 +8658,20 @@ function SubstitutionsWorkflowView({
                     </td>
 
                     <td className="p-3 text-right">
-                      {isPending ? (
+                      {isPending || isApproved ? (
                         (() => {
+                          const subDept = String(meta.department_id || meta.sec_dept || '')
+                          const isRowAuthority = isHodOrAdmin && canGovernDept(subDept)
                           const isRecipient = user.pnr && (meta.substitute_faculty_id === user.pnr || String(meta.substitute_faculty_name || '').toLowerCase().includes(user.fullName.toLowerCase()))
-                          const canDecide = isHodOrAdmin || isRecipient
-                          const canCancel = isHodOrAdmin || isRequester
+                          const canDecide = isPending && (isRowAuthority || isRecipient)
+                          const canCancel = isRowAuthority || isRequester
                           if (!canDecide && !canCancel) {
-                            return (
+                            return isPending ? (
                               <span className="font-mono text-[10px] text-amber-600 dark:text-amber-400 font-semibold">
                                 Pending Peer Response
                               </span>
+                            ) : (
+                              <span className="text-[11px] text-[#a0afac]">Active Coverage</span>
                             )
                           }
                           return (
@@ -8061,10 +8746,13 @@ function HODApprovalsCenterView({
   const [subStatusFilter, setSubStatusFilter] = useState<string>('ALL')
   const [deptFilter, setDeptFilter] = useState<string>('ALL')
   const [actioningId, setActioningId] = useState<string | null>(null)
+  const { allowedDepts } = useRoleScopeDepts(user)
 
-  const subQuery = user.role === 'SUPER_ADMIN' || user.role === 'DEAN'
+  const subQuery = user.role === 'SUPER_ADMIN'
     ? '?status=ALL'
-    : `?status=ALL&department=${encodeURIComponent(user.departmentId || 'CSE')}`
+    : user.role === 'DEAN' && user.schoolId
+      ? `?status=ALL&school=${encodeURIComponent(user.schoolId)}`
+      : `?status=ALL&department=${encodeURIComponent(user.departmentId || 'CSE')}`
   const subsResource = useLiveResource<unknown>(`/api/v1/substitutions${subQuery}`)
   const normalizedSubs = useMemo(() => (subsResource.data ? normalizeAcademicResponse(subsResource.data) : null), [subsResource.data])
 
@@ -8282,7 +8970,7 @@ function HODApprovalsCenterView({
                     onChange={(e) => setDeptFilter(e.target.value)}
                     className="h-8 px-2 text-xs font-semibold rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] text-[#003135] dark:text-[#55d6dc] outline-none"
                   >
-                    <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} />
+                    <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} allowedDepts={allowedDepts} />
                   </select>
                 )}
               </div>
@@ -8667,6 +9355,144 @@ function HODApprovalsCenterView({
   )
 }
 
+function SectionTimetableModal({
+  initialDept,
+  user,
+  onClose,
+}: {
+  initialDept: string
+  user?: BackendUser
+  onClose: () => void
+}) {
+  const { isGlobal, allowedDepts, defaultDept, canGovernDept } = useRoleScopeDepts(user)
+  const singleDeptMode = !isGlobal && user?.role !== 'DEAN'
+  const [department, setDepartment] = useState<string>(() => (singleDeptMode ? defaultDept : initialDept || defaultDept))
+  const [semester, setSemester] = useState<string>('SEM_3')
+  const [section, setSection] = useState<string>('A')
+
+  const secRes = useLiveResource<{
+    success?: boolean
+    data?: {
+      slots?: Array<any>
+      version?: { version_number?: number; version_name?: string } | null
+      message?: string
+    }
+  }>(
+    `/api/v1/timetables/section?department=${encodeURIComponent(department)}&semester=${encodeURIComponent(semester)}&section=${encodeURIComponent(section)}`
+  )
+
+  const slotRecords: AcademicRecord[] = useMemo(() => {
+    const raw = secRes.data?.data?.slots || []
+    return raw.map((s: any, idx: number) => ({
+      id: String(s.slot_id || idx),
+      title: String(s.subject_name || s.subject_code || 'Scheduled Class'),
+      subtitle: `${s.faculty_name || 'Faculty'} · ${s.is_laboratory && s.lab_name ? s.lab_name : `Room ${s.room_number || s.room_id || '-'}`}`,
+      status: s.is_laboratory ? 'LAB' : 'THEORY',
+      meta: {
+        ...s,
+        department_id: department,
+        semester_id: semester,
+        section_name: section,
+      },
+    }))
+  }, [secRes.data, department, semester, section])
+
+  const canEditSlots =
+    Boolean(user && ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR'].includes(user.role)) &&
+    canGovernDept(department)
+
+  return (
+    <div className={FORM_MODAL_BACKDROP_CLASS} role="dialog" aria-modal="true">
+      <div className={FORM_MODAL_SCRIM_CLASS} onClick={onClose} />
+      <div className={`${FORM_MODAL_PANEL_CLASS} max-w-5xl`}>
+        <header className={FORM_MODAL_HEADER_CLASS}>
+          <div>
+            <span className="font-mono text-[10px] font-bold uppercase text-[#08747c] dark:text-[#38e0d2]">
+              Live Section Schedule Explorer
+            </span>
+            <h3 className="font-bold text-sm text-[#003135] dark:text-[#f4f9fb]">
+              {department} · {semester.replace('SEM_', 'Semester ')} · Section {section}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close section timetable explorer"
+            className={FORM_MODAL_CLOSE_CLASS}
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              value={department}
+              disabled={singleDeptMode}
+              onChange={(e) => setDepartment(e.target.value)}
+              aria-label="Select department"
+              className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none disabled:opacity-75"
+            >
+              <DepartmentOptions includeValue={department} allowedDepts={allowedDepts} />
+            </select>
+
+            <select
+              value={semester}
+              onChange={(e) => setSemester(e.target.value)}
+              aria-label="Select semester"
+              className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+            >
+              {['SEM_1', 'SEM_2', 'SEM_3', 'SEM_4', 'SEM_5', 'SEM_6', 'SEM_7', 'SEM_8'].map((sem) => (
+                <option key={sem} value={sem}>
+                  {sem.replace('SEM_', 'Semester ')}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={section}
+              onChange={(e) => setSection(e.target.value)}
+              aria-label="Select section"
+              className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+            >
+              {['A', 'B', 'C', 'D'].map((sec) => (
+                <option key={sec} value={sec}>
+                  Section {sec}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => secRes.retry()}
+              className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#edf2f1] dark:hover:bg-[#072d32] cursor-pointer"
+            >
+              <RefreshCw size={12} /> Refresh
+            </button>
+          </div>
+
+          {secRes.loading && !secRes.data ? (
+            <LoadingSkeleton />
+          ) : secRes.error ? (
+            <div className="rounded-xl border border-amber-200 dark:border-amber-900/40 bg-amber-50 dark:bg-amber-950/30 p-4 text-xs text-amber-800 dark:text-amber-300">
+              No published section record found for {department} {semester.replace('SEM_', 'Sem ')} Section {section}. Try another semester or section above.
+            </div>
+          ) : (
+            <TimetableMasterView
+              records={slotRecords}
+              canDelete={canEditSlots}
+              activePeriod={null}
+              department={department}
+              semester={semester}
+              section={section}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function DepartmentsDirectoryView({
   records,
   user,
@@ -8678,32 +9504,34 @@ function DepartmentsDirectoryView({
   onSelectDept: (deptId: string) => void
   onNavigate: (screen: AcademicScreen) => void
 }) {
-  const { schools } = useInstitutionalDirectory()
+  const { schools, departments } = useInstitutionalDirectory()
+  const { isGlobal, deanSchool, allowedDepts } = useRoleScopeDepts(user)
   const [searchTerm, setSearchTerm] = useState('')
   const [schoolFilter, setSchoolFilter] = useState<string>('ALL')
   const [sortBy, setSortBy] = useState<'code_asc' | 'faculty_desc' | 'lab_desc'>('code_asc')
+  const [inspectingTimetableDept, setInspectingTimetableDept] = useState<string | null>(null)
 
   const role = user?.role || 'STUDENT'
-  const deanSchool = useMemo(
-    () =>
-      role === 'DEAN'
-        ? schools.find(
-          (sc) =>
-            (user?.schoolId && sc.school_id === user.schoolId) ||
-            (user?.email && sc.dean_email?.toLowerCase() === user.email.toLowerCase())
-        ) || null
-        : null,
-    [role, schools, user?.schoolId, user?.email]
-  )
-  const visibleSchools = useMemo(
-    () => (deanSchool ? [deanSchool] : schools),
-    [deanSchool, schools]
-  )
+  const singleDeptSchoolId = useMemo(() => {
+    if (isGlobal || role === 'DEAN') return null
+    const dId = String(user?.departmentId || '').toUpperCase()
+    const matchedDept = departments.find((d) => String(d.department_id || '').toUpperCase() === dId)
+    return matchedDept?.school_id ? String(matchedDept.school_id).toUpperCase() : null
+  }, [isGlobal, role, user?.departmentId, departments])
+
+  const visibleSchools = useMemo(() => {
+    if (isGlobal) return schools
+    if (deanSchool) return [deanSchool]
+    if (singleDeptSchoolId) return schools.filter((sc) => String(sc.school_id || '').toUpperCase() === singleDeptSchoolId)
+    return []
+  }, [isGlobal, deanSchool, singleDeptSchoolId, schools])
   const canCreateSchool = role === 'SUPER_ADMIN'
   const canEditAnySchool = role === 'SUPER_ADMIN'
   const canEditOwnSchool = role === 'DEAN'
   const canCreateDept = role === 'SUPER_ADMIN' || role === 'DEAN'
-  const canDeleteDept = role === 'SUPER_ADMIN'
+  const canDeleteDept = (deptId: string, deptSchool?: string) =>
+    role === 'SUPER_ADMIN' ||
+    (role === 'DEAN' && (!deanSchool || deanSchool.school_id === deptSchool))
   const canEditDept = (deptId: string, deptSchool?: string) =>
     role === 'SUPER_ADMIN' ||
     (role === 'DEAN' && (!deanSchool || deanSchool.school_id === deptSchool)) ||
@@ -8738,6 +9566,7 @@ function DepartmentsDirectoryView({
       const deptId = String(meta.department_id || r.id).toUpperCase()
       const rowSchool = String(meta.school_id || '').toUpperCase()
 
+      if (allowedDepts && allowedDepts.size > 0 && !allowedDepts.has(deptId)) return false
       if (deanSchool && rowSchool !== deanSchool.school_id) return false
       if (schoolFilter !== 'ALL' && rowSchool !== schoolFilter) return false
 
@@ -8933,7 +9762,10 @@ function DepartmentsDirectoryView({
           {visibleSchools.length > 0 && (
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 stagger-grid">
               {visibleSchools.map((sc) => {
-                const isThisDeansSchool = canEditOwnSchool && String(sc.dean_email || '').toLowerCase() === String(user?.email || '').toLowerCase()
+                const isThisDeansSchool =
+                  canEditOwnSchool &&
+                  ((Boolean(user?.schoolId) && sc.school_id === user?.schoolId) ||
+                    String(sc.dean_email || '').toLowerCase() === String(user?.email || '').toLowerCase())
                 const allowSchoolEdit = canEditAnySchool || isThisDeansSchool
                 return (
                   <div
@@ -9100,6 +9932,13 @@ function DepartmentsDirectoryView({
                   >
                     <FlaskConical size={11} /> Labs
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setInspectingTimetableDept(deptId)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2.5 py-1 text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] cursor-pointer"
+                  >
+                    <CalendarDays size={11} /> Timetable
+                  </button>
                   {canEditDept(deptId, schoolId) && (
                     <button
                       type="button"
@@ -9121,7 +9960,7 @@ function DepartmentsDirectoryView({
                       <Pencil size={11} /> Edit
                     </button>
                   )}
-                  {canDeleteDept && (
+                  {canDeleteDept(deptId, schoolId) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -9247,6 +10086,14 @@ function DepartmentsDirectoryView({
                           <FlaskConical size={12} />
                           Labs
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setInspectingTimetableDept(deptId)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] dark:hover:bg-[#0a353b] btn-interactive cursor-pointer"
+                        >
+                          <CalendarDays size={12} />
+                          Timetable
+                        </button>
                         {canEditDept(deptId, schoolId) && (
                           <button
                             type="button"
@@ -9269,7 +10116,7 @@ function DepartmentsDirectoryView({
                             Edit
                           </button>
                         )}
-                        {canDeleteDept && (
+                        {canDeleteDept(deptId, schoolId) && (
                           <button
                             type="button"
                             onClick={() => {
@@ -9513,6 +10360,14 @@ function DepartmentsDirectoryView({
           onConfirm={handleConfirmDeleteDept}
         />
       )}
+
+      {inspectingTimetableDept && (
+        <SectionTimetableModal
+          initialDept={inspectingTimetableDept}
+          user={user}
+          onClose={() => setInspectingTimetableDept(null)}
+        />
+      )}
     </div>
   )
 }
@@ -9526,13 +10381,31 @@ function LabBookingsTableView({
   user: BackendUser
   onRefresh?: () => void
 }) {
-  const [statusFilter, setStatusFilter] = useState<string>('ALL')
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'COMPLETED' | 'REJECTED'>('ALL')
   const [deptFilter, setDeptFilter] = useState<string>('ALL')
   const [searchTerm, setSearchTerm] = useState('')
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'lab_asc'>('date_desc')
   const [actioningId, setActioningId] = useState<string | null>(null)
+  const [selectedDetail, setSelectedDetail] = useState<{
+    primaryId: string
+    bookingIds: string[]
+    periods: number[]
+    record: AcademicRecord
+  } | null>(null)
 
   const canApprove = ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'].includes(user.role)
+  const isPersonalRole = ['STUDENT', 'TEACHING_STAFF', 'COORDINATOR'].includes(user.role)
+  const isSingleDeptRole = !['SUPER_ADMIN', 'DEAN'].includes(user.role)
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), [])
+
+  const resolveBookingDisplayStatus = (rawStatus: string, bookingDate: string) => {
+    const st = String(rawStatus || 'PENDING').toUpperCase()
+    if ((st === 'APPROVED' || st === 'CONFIRMED') && bookingDate && bookingDate < todayIso) {
+      return 'COMPLETED'
+    }
+    if (st === 'APPROVED') return 'CONFIRMED'
+    return st
+  }
 
   const handleAction = async (bookingIds: string[], action: 'APPROVE' | 'REJECT') => {
     const primaryId = bookingIds[0]
@@ -9599,19 +10472,20 @@ function LabBookingsTableView({
   }
 
   const filtered = useMemo(() => {
-    let list = records.filter((r) => {
+    const list = records.filter((r) => {
       const meta = r.meta || {}
-      const st = String(r.status || meta.status || 'PENDING').toUpperCase()
-      if (statusFilter === 'APPROVED' && !['APPROVED', 'CONFIRMED'].includes(st)) return false
-      if (statusFilter === 'REJECTED' && !['REJECTED', 'CANCELLED'].includes(st)) return false
-      if (statusFilter === 'PENDING' && !['PENDING', 'PENDING_HOD'].includes(st)) return false
+      const displaySt = resolveBookingDisplayStatus(String(r.status || meta.status || 'PENDING'), String(meta.booking_date || ''))
+      if (statusFilter === 'APPROVED' && displaySt !== 'CONFIRMED') return false
+      if (statusFilter === 'COMPLETED' && displaySt !== 'COMPLETED') return false
+      if (statusFilter === 'REJECTED' && !['REJECTED', 'CANCELLED'].includes(displaySt)) return false
+      if (statusFilter === 'PENDING' && !['PENDING', 'PENDING_HOD'].includes(displaySt)) return false
       const dept = String(meta.department_id || 'CSE').toUpperCase()
-      if (deptFilter !== 'ALL' && dept !== deptFilter) return false
+      if (!isSingleDeptRole && deptFilter !== 'ALL' && dept !== deptFilter) return false
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase()
         const titleMatch = r.title.toLowerCase().includes(q)
         const labMatch = String(meta.lab_name || meta.room_number || '').toLowerCase().includes(q)
-        const coordMatch = String(meta.coordinator_name || meta.booked_by_name || '').toLowerCase().includes(q)
+        const coordMatch = String(meta.coordinator_name || meta.booked_by_name || meta.incharge_name || '').toLowerCase().includes(q)
         if (!titleMatch && !labMatch && !coordMatch) return false
       }
       return true
@@ -9627,7 +10501,7 @@ function LabBookingsTableView({
     })
 
     return list
-  }, [records, statusFilter, deptFilter, searchTerm, sortBy])
+  }, [records, statusFilter, deptFilter, isSingleDeptRole, searchTerm, sortBy, todayIso])
 
   const groupedBookings = useMemo(() => {
     const groups: Array<{
@@ -9666,13 +10540,31 @@ function LabBookingsTableView({
   const pendingCount = records.filter((r) => String(r.meta?.status || r.status || '').toUpperCase() === 'PENDING').length
   const confirmedCount = records.filter((r) => ['APPROVED', 'CONFIRMED'].includes(String(r.meta?.status || r.status || '').toUpperCase())).length
 
+  const renderStatusPill = (displaySt: string, compact = false) => {
+    const cls =
+      displaySt === 'CONFIRMED'
+        ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+        : displaySt === 'COMPLETED'
+          ? 'bg-sky-100 dark:bg-sky-900/40 text-sky-800 dark:text-sky-300'
+          : displaySt === 'PENDING'
+            ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300'
+            : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+    return (
+      <span className={`inline-flex items-center gap-1 font-mono font-bold px-2 py-0.5 rounded ${compact ? 'text-[9px]' : 'text-[10px]'} ${cls}`}>
+        {displaySt}
+      </span>
+    )
+  }
+
   return (
     <div className="space-y-4">
       {/* KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex items-center justify-between">
           <div>
-            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Total Reservations</span>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">
+              {isPersonalRole ? 'My Total Requests' : 'Total Reservations'}
+            </span>
             <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc]">{records.length}</span>
           </div>
           <FlaskConical size={24} className="text-[#08747c]/40" />
@@ -9680,7 +10572,9 @@ function LabBookingsTableView({
 
         <Panel className="p-3.5 border border-amber-200 dark:border-amber-900/40 bg-amber-50 dark:bg-[#38260a] rounded-xl flex items-center justify-between">
           <div>
-            <span className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300">Pending Authorization</span>
+            <span className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+              {isPersonalRole ? 'Pending HOD Review' : 'Pending Approval'}
+            </span>
             <span className="mt-0.5 text-xl font-bold text-amber-700 dark:text-amber-400">{pendingCount}</span>
           </div>
           <Clock size={24} className="text-amber-500/40" />
@@ -9688,7 +10582,9 @@ function LabBookingsTableView({
 
         <Panel className="p-3.5 border border-emerald-200 dark:border-emerald-900/40 bg-[#f0fdf4] dark:bg-[#062c1e] rounded-xl flex items-center justify-between">
           <div>
-            <span className="block text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Confirmed & Allotted</span>
+            <span className="block text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+              {isPersonalRole ? 'Approved / Completed' : 'Confirmed & Allotted'}
+            </span>
             <span className="mt-0.5 text-xl font-bold text-emerald-700 dark:text-emerald-400">{confirmedCount}</span>
           </div>
           <CheckCircle2 size={24} className="text-emerald-500/50" />
@@ -9702,34 +10598,38 @@ function LabBookingsTableView({
           <input
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search bookings by lab, title, coordinator..."
+            placeholder={isPersonalRole ? 'Search requests by lab, purpose, or date...' : 'Search bookings by lab, title, requester...'}
             className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-9 pr-3 text-xs outline-none focus:border-[#08747c]"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-1">
-            {(['ALL', 'PENDING', 'APPROVED', 'REJECTED'] as const).map((st) => (
+            {(['ALL', 'PENDING', 'APPROVED', 'COMPLETED', 'REJECTED'] as const).map((st) => (
               <button
                 key={st}
+                type="button"
                 onClick={() => setStatusFilter(st)}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${statusFilter === st
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                  statusFilter === st
                     ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs'
                     : 'text-[#647376] dark:text-[#8ea5a3]'
-                  }`}
+                }`}
               >
-                {st === 'ALL' ? 'All' : st === 'APPROVED' ? 'Confirmed' : st}
+                {st === 'ALL' ? 'All' : st === 'APPROVED' ? 'Confirmed' : st === 'COMPLETED' ? 'Completed' : st === 'PENDING' ? 'Pending' : 'Closed'}
               </button>
             ))}
           </div>
 
-          <select
-            value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
-            className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
-          >
-            <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} />
-          </select>
+          {!isSingleDeptRole && (
+            <select
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+            >
+              <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} />
+            </select>
+          )}
 
           <select
             value={sortBy}
@@ -9747,7 +10647,7 @@ function LabBookingsTableView({
       <div className="md:hidden space-y-2.5 stagger-grid">
         {groupedBookings.length === 0 ? (
           <Panel className="p-6 text-center text-xs text-[#7a898c]">
-            No laboratory bookings found matching current filters.
+            No laboratory requests found matching current filters.
           </Panel>
         ) : (
           groupedBookings.map((grp) => {
@@ -9762,13 +10662,14 @@ function LabBookingsTableView({
               grp.periods.length > 1
                 ? `Periods P${grp.periods[0]}–P${grp.periods[grp.periods.length - 1]}`
                 : `Period ${grp.periods[0] || 1}`
-            const bookedBy = String(meta.coordinator_name || meta.booked_by_name || 'Staff / Student')
+            const scopeCol = isPersonalRole
+              ? String(meta.incharge_name || `${String(meta.department_id || user.departmentId || 'Dept')} Lab`)
+              : String(meta.booked_by_name || meta.coordinator_name || 'Staff / Student')
             const purpose = String(meta.purpose || meta.title || r.title)
-            const status = String(meta.status || r.status || 'PENDING').toUpperCase()
-            const isPending = status === 'PENDING'
-            const isApproved = status === 'APPROVED' || status === 'CONFIRMED'
+            const displayStatus = resolveBookingDisplayStatus(String(meta.status || r.status || 'PENDING'), date)
+            const isPending = displayStatus === 'PENDING'
             const isOwner = String(meta.booked_by_user_id || '') === user.userId
-            const isTerminal = ['CANCELLED', 'REJECTED', 'COMPLETED'].includes(status)
+            const isTerminal = ['CANCELLED', 'REJECTED', 'COMPLETED'].includes(displayStatus)
             const canCancel = (isOwner || canApprove) && !isTerminal
 
             return (
@@ -9783,18 +10684,18 @@ function LabBookingsTableView({
                       {labName}{roomNum ? ` · ${roomNum}` : ''}
                     </p>
                   </div>
-                  <span className={`shrink-0 font-mono text-[9px] font-bold px-2 py-0.5 rounded ${isApproved
-                      ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
-                      : isPending
-                        ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                    }`}>
-                    {isApproved ? 'CONFIRMED' : isPending ? 'PENDING' : 'REJECTED'}
-                  </span>
+                  {renderStatusPill(displayStatus, true)}
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-[#647376] dark:text-[#8ea5a3] pt-2 border-t border-[#edf2f1] dark:border-[#124349]">
-                  <span>{date}{day ? ` (${day.slice(0, 3)})` : ''} · {bookedBy}</span>
+                  <span>{date}{day ? ` (${day.slice(0, 3)})` : ''} · {scopeCol}</span>
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDetail(grp)}
+                      className="rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2 py-1 text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] cursor-pointer"
+                    >
+                      Details
+                    </button>
                     {canApprove && isPending && (
                       <>
                         <button
@@ -9837,9 +10738,11 @@ function LabBookingsTableView({
             <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
               <th className="p-3 font-semibold text-[#003135] dark:text-[#55d6dc]">Booking Ref & Date</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Laboratory Venue</th>
-              <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Purpose / Event Title</th>
+              <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Purpose / Academic Context</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Period Slot</th>
-              <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Coordinator</th>
+              <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">
+                {isPersonalRole ? 'Lab In-Charge / Venue Scope' : 'Requested By'}
+              </th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Status</th>
               <th className="p-3 text-right font-semibold text-[#526164] dark:text-[#8ea5a3]">Actions</th>
             </tr>
@@ -9848,7 +10751,7 @@ function LabBookingsTableView({
             {groupedBookings.length === 0 ? (
               <tr>
                 <td colSpan={7} className="p-8 text-center text-[#7a898c]">
-                  No laboratory bookings found matching current filters.
+                  No laboratory requests found matching current filters.
                 </td>
               </tr>
             ) : (
@@ -9864,13 +10767,14 @@ function LabBookingsTableView({
                   grp.periods.length > 1
                     ? `Periods P${grp.periods[0]}–P${grp.periods[grp.periods.length - 1]}`
                     : `Period ${grp.periods[0] || 1}`
-                const bookedBy = String(meta.coordinator_name || meta.booked_by_name || 'Staff / Student')
+                const scopeCol = isPersonalRole
+                  ? String(meta.incharge_name || `${String(meta.department_id || user.departmentId || 'Dept')} Lab`)
+                  : String(meta.booked_by_name || meta.coordinator_name || 'Staff / Student')
                 const purpose = String(meta.purpose || meta.title || r.title)
-                const status = String(meta.status || r.status || 'PENDING').toUpperCase()
-                const isPending = status === 'PENDING'
-                const isApproved = status === 'APPROVED' || status === 'CONFIRMED'
+                const displayStatus = resolveBookingDisplayStatus(String(meta.status || r.status || 'PENDING'), date)
+                const isPending = displayStatus === 'PENDING'
                 const isOwner = String(meta.booked_by_user_id || '') === user.userId
-                const isTerminal = ['CANCELLED', 'REJECTED', 'COMPLETED'].includes(status)
+                const isTerminal = ['CANCELLED', 'REJECTED', 'COMPLETED'].includes(displayStatus)
                 const canCancel = (isOwner || canApprove) && !isTerminal
 
                 return (
@@ -9905,21 +10809,21 @@ function LabBookingsTableView({
                     </td>
                     <td className="p-3">
                       <span className="text-slate-800 dark:text-slate-200 font-medium block">
-                        {bookedBy}
+                        {scopeCol}
                       </span>
                     </td>
                     <td className="p-3">
-                      <span className={`inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded ${isApproved
-                          ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
-                          : isPending
-                            ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 animate-pulse'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                        }`}>
-                        {isApproved ? '\u25CF CONFIRMED' : isPending ? '\u25B2 PENDING' : '\u25A0 REJECTED'}
-                      </span>
+                      {renderStatusPill(displayStatus)}
                     </td>
                     <td className="p-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDetail(grp)}
+                          className="rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] transition cursor-pointer"
+                        >
+                          View Details
+                        </button>
                         {canApprove && isPending && (
                           <>
                             <button
@@ -9947,9 +10851,6 @@ function LabBookingsTableView({
                             Cancel
                           </button>
                         )}
-                        {!canCancel && !(canApprove && isPending) && (
-                          <span className="text-[11px] text-[#a0afac]">{isTerminal ? 'Resolved' : '—'}</span>
-                        )}
                       </div>
                     </td>
                   </tr>
@@ -9959,6 +10860,131 @@ function LabBookingsTableView({
           </tbody>
         </table>
       </div>
+
+      {/* Request Details Modal */}
+      {selectedDetail && (() => {
+        const meta = selectedDetail.record.meta || {}
+        const date = String(meta.booking_date || '')
+        const day = String(meta.day_of_week || meta.day || '')
+        const displayStatus = resolveBookingDisplayStatus(String(meta.status || selectedDetail.record.status || 'PENDING'), date)
+        const periodLabel =
+          selectedDetail.periods.length > 1
+            ? `Periods P${selectedDetail.periods[0]} – P${selectedDetail.periods[selectedDetail.periods.length - 1]}`
+            : `Period P${selectedDetail.periods[0] || 1}`
+        const isPending = displayStatus === 'PENDING'
+        const isOwner = String(meta.booked_by_user_id || '') === user.userId
+        const isTerminal = ['CANCELLED', 'REJECTED', 'COMPLETED'].includes(displayStatus)
+        const canCancel = (isOwner || canApprove) && !isTerminal
+
+        return (
+          <div className={FORM_MODAL_BACKDROP_CLASS} role="dialog" aria-modal="true">
+            <div className={FORM_MODAL_SCRIM_CLASS} onClick={() => setSelectedDetail(null)} />
+            <div className={`${FORM_MODAL_PANEL_CLASS} max-w-md`}>
+              <header className={FORM_MODAL_HEADER_CLASS}>
+                <div>
+                  <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#38e0d2] uppercase">
+                    Laboratory Request Details
+                  </span>
+                  <h2 className="text-sm font-bold text-[#003135] dark:text-[#f4f9fb]">
+                    {selectedDetail.primaryId.replace(/-P\d+$/i, '')}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDetail(null)}
+                  aria-label="Close request details"
+                  className={FORM_MODAL_CLOSE_CLASS}
+                >
+                  <X size={16} />
+                </button>
+              </header>
+              <div className="p-5 space-y-3.5 text-xs overflow-y-auto flex-1">
+                <div className="flex items-center justify-between rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-[#f7fbfb] dark:bg-[#042024] p-3">
+                  <div>
+                    <span className="block text-[10px] font-semibold uppercase text-[#647376] dark:text-[#8ea5a3]">Current Status</span>
+                    <span className="mt-1 inline-block">{renderStatusPill(displayStatus)}</span>
+                  </div>
+                  <span className="font-mono text-[11px] font-bold text-[#08747c] dark:text-[#55d6dc]">
+                    {periodLabel}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-lg border border-[#edf2f1] dark:border-[#124349] p-2.5">
+                    <span className="block text-[10px] text-[#647376] dark:text-[#8ea5a3]">Laboratory</span>
+                    <span className="font-bold text-[#003135] dark:text-[#e0f2fe]">{String(meta.lab_name || selectedDetail.record.title)}</span>
+                  </div>
+                  <div className="rounded-lg border border-[#edf2f1] dark:border-[#124349] p-2.5">
+                    <span className="block text-[10px] text-[#647376] dark:text-[#8ea5a3]">Date & Day</span>
+                    <span className="font-bold text-[#003135] dark:text-[#e0f2fe]">{date || 'Scheduled'} {day ? `(${day.slice(0, 3)})` : ''}</span>
+                  </div>
+                  <div className="rounded-lg border border-[#edf2f1] dark:border-[#124349] p-2.5">
+                    <span className="block text-[10px] text-[#647376] dark:text-[#8ea5a3]">Requested By</span>
+                    <span className="font-bold text-[#003135] dark:text-[#e0f2fe]">{String(meta.booked_by_name || user.fullName || 'Portal User')}</span>
+                  </div>
+                  <div className="rounded-lg border border-[#edf2f1] dark:border-[#124349] p-2.5">
+                    <span className="block text-[10px] text-[#647376] dark:text-[#8ea5a3]">Assigned Lab In-Charge</span>
+                    <span className="font-bold text-[#003135] dark:text-[#e0f2fe]">{String(meta.incharge_name || `${String(meta.department_id || 'Dept')} Custodian`)}</span>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#edf2f1] dark:border-[#124349] p-3">
+                  <span className="block text-[10px] font-bold uppercase text-[#647376] dark:text-[#8ea5a3]">Purpose & Academic Remarks</span>
+                  <p className="mt-1 text-[#17282b] dark:text-[#d5e7e6]">{String(meta.purpose || meta.title || selectedDetail.record.title)}</p>
+                  {meta.created_at && (
+                    <span className="mt-2 block text-[10px] text-[#7a898c]">
+                      Submitted: {String(meta.created_at).slice(0, 19).replace('T', ' ')}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  {canApprove && isPending && (
+                    <>
+                      <button
+                        disabled={actioningId === selectedDetail.primaryId}
+                        onClick={() => {
+                          setSelectedDetail(null)
+                          handleAction(selectedDetail.bookingIds, 'APPROVE')
+                        }}
+                        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        Approve Request
+                      </button>
+                      <button
+                        disabled={actioningId === selectedDetail.primaryId}
+                        onClick={() => {
+                          setSelectedDetail(null)
+                          handleAction(selectedDetail.bookingIds, 'REJECT')
+                        }}
+                        className="rounded-lg border border-red-200 dark:border-red-900/40 px-3 py-1.5 text-xs font-semibold text-red-600 cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </>
+                  )}
+                  {canCancel && (
+                    <button
+                      disabled={actioningId === selectedDetail.primaryId}
+                      onClick={() => {
+                        setSelectedDetail(null)
+                        handleCancel(selectedDetail.bookingIds)
+                      }}
+                      className="rounded-lg border border-red-200 dark:border-red-900/40 px-3 py-1.5 text-xs font-semibold text-red-600 cursor-pointer"
+                    >
+                      Withdraw / Cancel Request
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDetail(null)}
+                    className="rounded-lg bg-[#024950] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
     </div>
   )
 }
@@ -9991,6 +11017,7 @@ function AcademicCalendarTableView({
   } | null>(null)
   const [editSaving, setEditSaving] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
+  const { allowedDepts, canGovernDept } = useRoleScopeDepts(user)
   const canManageEvents = ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR'].includes(user.role)
 
   const handleSaveEditEvent = async (e: FormEvent) => {
@@ -10185,7 +11212,7 @@ function AcademicCalendarTableView({
                   <span className={affectsTimetable ? 'font-semibold text-amber-600 dark:text-amber-400' : 'font-semibold text-emerald-600 dark:text-emerald-400'}>
                     {affectsTimetable ? 'Suspends Classes' : 'Regular Schedule'} · {dept}
                   </span>
-                  {canManageEvents && (
+                  {canManageEvents && canGovernDept(meta.department_id ? String(meta.department_id) : null) && (
                     <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
@@ -10319,43 +11346,47 @@ function AcademicCalendarTableView({
                       </td>
                       {canManageEvents && (
                         <td className="p-3 text-right">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditError(null)
-                                setEditingEvent({
-                                  id: String(meta.event_id || r.id),
-                                  title: r.title,
-                                  event_type: eventType,
-                                  event_date: eventDate,
-                                  end_date: endDate || '',
-                                  venue: String(meta.venue || ''),
-                                  department_id: meta.department_id ? String(meta.department_id) : 'ALL',
-                                  description,
-                                  affects_schedule: affectsTimetable,
-                                  status: String(meta.status || 'UPCOMING'),
-                                })
-                              }}
-                              title="Edit academic event"
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] dark:hover:bg-[#0a353b] btn-interactive cursor-pointer"
-                            >
-                              <Pencil size={12} />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDeletingError(null)
-                                setDeletingEvent({ id: String(meta.event_id || r.id), title: r.title })
-                              }}
-                              title="Delete academic event"
-                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 dark:bg-[#331114]/70 px-2.5 py-1 text-[11px] font-semibold text-red-600 dark:text-red-300 hover:bg-red-100 dark:hover:bg-[#41171b] btn-interactive cursor-pointer"
-                            >
-                              <Trash2 size={12} />
-                              Delete
-                            </button>
-                          </div>
+                          {canGovernDept(meta.department_id ? String(meta.department_id) : null) ? (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditError(null)
+                                  setEditingEvent({
+                                    id: String(meta.event_id || r.id),
+                                    title: r.title,
+                                    event_type: eventType,
+                                    event_date: eventDate,
+                                    end_date: endDate || '',
+                                    venue: String(meta.venue || ''),
+                                    department_id: meta.department_id ? String(meta.department_id) : 'ALL',
+                                    description,
+                                    affects_schedule: affectsTimetable,
+                                    status: String(meta.status || 'UPCOMING'),
+                                  })
+                                }}
+                                title="Edit academic event"
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1 text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] dark:hover:bg-[#0a353b] btn-interactive cursor-pointer"
+                              >
+                                <Pencil size={12} />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeletingError(null)
+                                  setDeletingEvent({ id: String(meta.event_id || r.id), title: r.title })
+                                }}
+                                title="Delete academic event"
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 dark:bg-[#331114]/70 px-2.5 py-1 text-[11px] font-semibold text-red-600 dark:text-red-300 hover:bg-red-100 dark:hover:bg-[#41171b] btn-interactive cursor-pointer"
+                              >
+                                <Trash2 size={12} />
+                                Delete
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[10px] text-[#7a898c]">View only</span>
+                          )}
                         </td>
                       )}
                     </tr>
@@ -10425,7 +11456,12 @@ function AcademicCalendarTableView({
                     onChange={(e) => setEditingEvent((ev) => ev ? { ...ev, department_id: e.target.value } : ev)}
                     className={`${FORM_INPUT_CLASS} font-semibold`}
                   >
-                    <DepartmentOptions showAllOption allLabel="University-Wide" includeValue={editingEvent.department_id} />
+                    <DepartmentOptions
+                      showAllOption={user.role === 'SUPER_ADMIN'}
+                      allLabel="University-Wide"
+                      includeValue={editingEvent.department_id}
+                      allowedDepts={allowedDepts}
+                    />
                   </select>
                 </div>
                 <div>
@@ -10543,6 +11579,7 @@ function UserAccountFormModal({
   onChange,
   allowedRoles,
   lockedDepartment,
+  allowedDepts = null,
   actionLoading,
   actionError,
   onClose,
@@ -10554,6 +11591,7 @@ function UserAccountFormModal({
   onChange: React.Dispatch<React.SetStateAction<UserFormState>>
   allowedRoles: string[]
   lockedDepartment?: string | null
+  allowedDepts?: Set<string> | null
   actionLoading: boolean
   actionError: string
   onClose: () => void
@@ -10670,7 +11708,7 @@ function UserAccountFormModal({
                 onChange={(e) => onChange((f) => ({ ...f, department_id: e.target.value }))}
                 className={`${FORM_INPUT_CLASS} font-semibold`}
               >
-                <DepartmentOptions includeValue={lockedDepartment || form.department_id} />
+                <DepartmentOptions includeValue={lockedDepartment || form.department_id} allowedDepts={allowedDepts} />
               </select>
             </div>
             <div>
@@ -10689,6 +11727,7 @@ function UserAccountFormModal({
                 ))}
               </select>
             </div>
+            <div>
               <label className={FORM_LABEL_CLASS}>
                 {isEdit ? 'New Password (blank = keep)' : 'Password *'}
               </label>
@@ -10833,28 +11872,35 @@ function UsersDirectoryTableView({
     return []
   }, [user.role])
 
+  const { allowedDepts, defaultDept, canGovernDept } = useRoleScopeDepts(user)
   const canManageUsers = creatableRoles.length > 0
   const lockedDept = ['DEPT_ADMIN', 'COORDINATOR'].includes(user.role)
     ? String(user.departmentId || 'CSE').toUpperCase()
     : null
+  const visibleFilterRoles = useMemo(
+    () =>
+      user.role === 'SUPER_ADMIN'
+        ? USER_DIR_ROLES
+        : USER_DIR_ROLES.filter((r) => r === user.role || creatableRoles.includes(r)),
+    [user.role, creatableRoles]
+  )
 
   const canManageRow = (rowRole: string, rowDept: string) => {
     if (!canManageUsers) return false
     if (!creatableRoles.includes(rowRole)) return false
-    if (lockedDept && rowDept.toUpperCase() !== lockedDept) return false
-    return true
+    return canGovernDept(rowDept)
   }
 
   const [form, setForm] = useState<UserFormState>(() => ({
     ...EMPTY_USER_FORM,
-    department_id: lockedDept || 'CSE',
+    department_id: lockedDept || defaultDept,
     role: creatableRoles.includes('TEACHING_STAFF') ? 'TEACHING_STAFF' : (creatableRoles[0] || 'STUDENT'),
   }))
 
   const openAddModal = () => {
     setForm({
       ...EMPTY_USER_FORM,
-      department_id: lockedDept || 'CSE',
+      department_id: lockedDept || defaultDept,
       role: creatableRoles.includes('TEACHING_STAFF') ? 'TEACHING_STAFF' : (creatableRoles[0] || 'STUDENT'),
     })
     setActionError('')
@@ -11033,14 +12079,12 @@ function UsersDirectoryTableView({
             onChange={(e) => setRoleFilter(e.target.value)}
             className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#2e4656] bg-white dark:bg-[#111c24] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#38e0d2] outline-none"
           >
-            <option value="ALL">All Roles ({records.length})</option>
-            <option value="SUPER_ADMIN">Campus Super Admin</option>
-            <option value="DEAN">Executive School Dean</option>
-            <option value="DEPT_ADMIN">Head of Department (HOD)</option>
-            <option value="COORDINATOR">Academic Coordinator</option>
-            <option value="TEACHING_STAFF">Faculty Instructor</option>
-            <option value="NON_TEACHING_STAFF">Lab Custodian / Technical</option>
-            <option value="STUDENT">Enrolled Student</option>
+            <option value="ALL">All Scoped Roles ({records.length})</option>
+            {visibleFilterRoles.map((r) => (
+              <option key={r} value={r}>
+                {roleNames[r]}
+              </option>
+            ))}
           </select>
           {!lockedDept && (
             <select
@@ -11048,7 +12092,7 @@ function UsersDirectoryTableView({
               onChange={(e) => setDeptFilter(e.target.value)}
               className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#2e4656] bg-white dark:bg-[#111c24] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#38e0d2] outline-none"
             >
-              <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} />
+              <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} allowedDepts={allowedDepts} />
             </select>
           )}
           <select
@@ -11261,6 +12305,7 @@ function UsersDirectoryTableView({
           onChange={setForm}
           allowedRoles={creatableRoles}
           lockedDepartment={lockedDept}
+          allowedDepts={allowedDepts}
           actionLoading={actionLoading}
           actionError={actionError}
           onClose={() => setShowAddModal(false)}
@@ -11276,6 +12321,7 @@ function UsersDirectoryTableView({
           onChange={setForm}
           allowedRoles={creatableRoles}
           lockedDepartment={lockedDept}
+          allowedDepts={allowedDepts}
           actionLoading={actionLoading}
           actionError={actionError}
           onClose={() => setEditingUser(null)}
@@ -11307,6 +12353,9 @@ function SubmitOnlyFeedbackView({
   const [comments, setComments] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [submittedTicket, setSubmittedTicket] = useState<string | null>(null)
+  const [withdrawingTicket, setWithdrawingTicket] = useState<{ id: string; title: string } | null>(null)
+  const [withdrawingLoading, setWithdrawingLoading] = useState(false)
+  const [withdrawingError, setWithdrawingError] = useState<string | null>(null)
   const myTicketsRes = useLiveResource<{
     success?: boolean
     data?: Array<{
@@ -11321,6 +12370,31 @@ function SubmitOnlyFeedbackView({
     }>
   }>('/api/v1/feedback')
   const myTickets = myTicketsRes.data?.data || []
+
+  const handleConfirmWithdrawTicket = async () => {
+    if (!withdrawingTicket) return
+    setWithdrawingLoading(true)
+    setWithdrawingError(null)
+    try {
+      const raw = await backendFetch(`/api/v1/feedback/${encodeURIComponent(withdrawingTicket.id)}`, {
+        method: 'DELETE',
+      })
+      const res = (await raw.json().catch(() => ({}))) as any
+      if (!raw.ok || res?.success === false) {
+        throw new Error(res?.message || 'Failed to withdraw feedback ticket')
+      }
+      window.dispatchEvent(new CustomEvent('gmritdu:toast', {
+        detail: { message: res?.message || `Ticket ${withdrawingTicket.id} withdrawn.`, type: 'success' },
+      }))
+      setWithdrawingTicket(null)
+      myTicketsRes.retry()
+      window.dispatchEvent(new Event('gmritdu:data-change'))
+    } catch (err: any) {
+      setWithdrawingError(err?.message || 'Failed to withdraw feedback ticket.')
+    } finally {
+      setWithdrawingLoading(false)
+    }
+  }
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -11552,6 +12626,20 @@ function SubmitOnlyFeedbackView({
                     >
                       {st}
                     </span>
+                    {st === 'PENDING' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWithdrawingError(null)
+                          setWithdrawingTicket({ id: tid, title: `${tid} — ${t.title || 'Feedback'}` })
+                        }}
+                        title="Withdraw pending feedback ticket"
+                        className="inline-flex items-center gap-1 rounded-md border border-red-200 dark:border-red-900/40 bg-red-50/70 dark:bg-[#331114]/70 px-2 py-0.5 text-[10px] font-semibold text-red-600 dark:text-red-300 hover:bg-red-100 cursor-pointer"
+                      >
+                        <Trash2 size={11} />
+                        Withdraw
+                      </button>
+                    )}
                   </div>
                 </div>
               )
@@ -11559,6 +12647,19 @@ function SubmitOnlyFeedbackView({
           </div>
         )}
       </Panel>
+
+      {withdrawingTicket && (
+        <ConfirmActionModal
+          title="Withdraw Feedback Ticket?"
+          subject={withdrawingTicket.title}
+          description="Removes your pending feedback submission permanently before administrative triage."
+          confirmLabel="Withdraw Ticket"
+          loading={withdrawingLoading}
+          error={withdrawingError}
+          onClose={() => setWithdrawingTicket(null)}
+          onConfirm={handleConfirmWithdrawTicket}
+        />
+      )}
     </div>
   )
 }
@@ -11570,8 +12671,10 @@ function FeedbackLogsTableView({
   records: AcademicRecord[]
   user: BackendUser
 }) {
+  const { isGlobal, allowedDepts } = useRoleScopeDepts(user)
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL')
   const [statusFilter, setStatusFilter] = useState<string>('ALL')
+  const [deptFilter, setDeptFilter] = useState<string>('ALL')
   const [searchTerm, setSearchTerm] = useState('')
   const [actioningId, setActioningId] = useState<string | null>(null)
   const [deletingFeedback, setDeletingFeedback] = useState<{ id: string; title: string } | null>(null)
@@ -11628,8 +12731,10 @@ function FeedbackLogsTableView({
       const meta = r.meta || {}
       const cat = String(meta.category || '').toUpperCase()
       const st = String(meta.status || r.status || 'PENDING').toUpperCase()
+      const deptId = String(meta.department_id || 'CSE').toUpperCase()
       if (categoryFilter !== 'ALL' && !cat.includes(categoryFilter)) return false
       if (statusFilter !== 'ALL' && st !== statusFilter) return false
+      if (deptFilter !== 'ALL' && deptId !== deptFilter) return false
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase()
         const titleMatch = r.title.toLowerCase().includes(q)
@@ -11639,21 +12744,33 @@ function FeedbackLogsTableView({
       }
       return true
     })
-  }, [records, categoryFilter, statusFilter, searchTerm])
+  }, [records, categoryFilter, statusFilter, deptFilter, searchTerm])
 
   return (
     <div className="space-y-4">
       {/* Control Suite */}
       <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex flex-col gap-3 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="relative w-full sm:w-80">
-            <Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-[#758386]" />
-            <input
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search feedback tickets by subject or feedback comment..."
-              className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-9 pr-3 text-xs outline-none focus:border-[#08747c]"
-            />
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <div className="relative w-full sm:w-72">
+              <Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-[#758386]" />
+              <input
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search feedback tickets by subject or feedback comment..."
+                className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-9 pr-3 text-xs outline-none focus:border-[#08747c]"
+              />
+            </div>
+            {(isGlobal || user.role === 'DEAN') && (
+              <select
+                value={deptFilter}
+                onChange={(e) => setDeptFilter(e.target.value)}
+                aria-label="Filter feedback by department"
+                className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+              >
+                <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} allowedDepts={allowedDepts} />
+              </select>
+            )}
           </div>
 
           <div className="flex flex-wrap rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-1">
@@ -11933,25 +13050,33 @@ function RecommendationsTableView({
   onBookVacantSlot?: (roomId: string, day: string, period: number, labId?: string | null) => void
   onAssignSubstitute?: (staffId: string, day: string, period: number) => void
 }) {
+  const { isGlobal, deanSchool, allowedDepts, defaultDept } = useRoleScopeDepts(user)
+  const singleDeptMode = !isGlobal && user.role !== 'DEAN'
   const [day, setDay] = useState<string>(
     clockState.day && clockState.day !== 'SUNDAY' ? clockState.day : 'MONDAY'
   )
   const [period, setPeriod] = useState<number>(clockState.period || 1)
-  const [dept, setDept] = useState<string>(
-    ['SUPER_ADMIN', 'DEAN'].includes(user.role)
-      ? 'ALL'
-      : user.departmentId && user.departmentId !== 'ALL'
-        ? user.departmentId
-        : 'ALL'
-  )
+  const [dept, setDept] = useState<string>(() => (singleDeptMode ? defaultDept : 'ALL'))
   const [activeTab, setActiveTab] = useState<'FACULTY' | 'LABS' | 'ROOMS'>('FACULTY')
   const [searchTerm, setSearchTerm] = useState('')
   const [scheduleFacility, setScheduleFacility] = useState<{ id: string; name: string } | null>(null)
 
   useEffect(() => {
+    if (singleDeptMode && defaultDept && dept !== defaultDept) {
+      setDept(defaultDept)
+    }
+  }, [singleDeptMode, defaultDept, dept])
+
+  useEffect(() => {
     if (clockState.day && clockState.day !== 'SUNDAY') setDay(clockState.day)
     if (clockState.period) setPeriod(clockState.period)
   }, [clockState.day, clockState.period])
+
+  const effectiveRecDept = singleDeptMode ? defaultDept : dept
+  const recSchoolQuery =
+    user.role === 'DEAN' && effectiveRecDept === 'ALL' && (user.schoolId || deanSchool?.school_id)
+      ? `&school=${encodeURIComponent(user.schoolId || deanSchool?.school_id || '')}`
+      : ''
 
   const recResource = useLiveResource<{
     success: boolean
@@ -11988,7 +13113,7 @@ function RecommendationsTableView({
         equipment_details?: string
       }>
     }
-  }>(`/api/v1/availability/recommendations?day=${encodeURIComponent(day)}&period=${period}&department=${encodeURIComponent(dept)}`)
+  }>(`/api/v1/availability/recommendations?day=${encodeURIComponent(day)}&period=${period}&department=${encodeURIComponent(effectiveRecDept)}${recSchoolQuery}`)
 
   const recData = recResource.data?.data
   const q = searchTerm.trim().toLowerCase()
@@ -12058,10 +13183,11 @@ function RecommendationsTableView({
             </select>
             <select
               value={dept}
+              disabled={singleDeptMode}
               onChange={(e) => setDept(e.target.value)}
-              className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+              className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none disabled:opacity-75"
             >
-              <DepartmentOptions showAllOption allLabel="All Departments (Faculty)" suffix=" Faculty" includeValue={dept} />
+              <DepartmentOptions showAllOption={!singleDeptMode} allLabel="All Departments (Faculty)" suffix=" Faculty" includeValue={dept} allowedDepts={allowedDepts} />
             </select>
           </div>
 
@@ -13594,11 +14720,16 @@ function IngestionAuditStagingTableView({
   user: BackendUser
   onRefresh?: () => void
 }) {
+  const { isGlobal, allowedDepts, defaultDept } = useRoleScopeDepts(user)
+  const singleDeptMode = !isGlobal
   const [searchTerm, setSearchTerm] = useState('')
-  const [deptFilter, setDeptFilter] = useState('ALL')
+  const [deptFilter, setDeptFilter] = useState(() => (singleDeptMode ? defaultDept : 'ALL'))
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [committingDocId, setCommittingDocId] = useState<string | null>(null)
   const [reviewDocId, setReviewDocId] = useState<string | null>(null)
+  const [deletingDoc, setDeletingDoc] = useState<{ id: string; filename: string } | null>(null)
+  const [deletingDocLoading, setDeletingDocLoading] = useState(false)
+  const [deletingDocError, setDeletingDocError] = useState<string | null>(null)
   const [publishProgress, setPublishProgress] = useState<{
     active: boolean
     percent: number
@@ -13615,6 +14746,35 @@ function IngestionAuditStagingTableView({
     isDone: false,
     error: null,
   })
+
+  useEffect(() => {
+    if (singleDeptMode && defaultDept && deptFilter !== defaultDept) {
+      setDeptFilter(defaultDept)
+    }
+  }, [singleDeptMode, defaultDept, deptFilter])
+
+  const handleConfirmDeleteDoc = async () => {
+    if (!deletingDoc) return
+    setDeletingDocLoading(true)
+    setDeletingDocError(null)
+    try {
+      const raw = await backendFetch(`/api/v1/timetables/ingest/staged/${encodeURIComponent(deletingDoc.id)}`, {
+        method: 'DELETE',
+      })
+      const res = (await raw.json().catch(() => ({}))) as any
+      if (!raw.ok || res?.success === false) throw new Error(res?.message || 'Failed to delete uploaded schedule')
+      window.dispatchEvent(new CustomEvent('gmritdu:toast', {
+        detail: { message: res?.message || `Deleted upload record "${deletingDoc.filename}".`, type: 'success' },
+      }))
+      setDeletingDoc(null)
+      window.dispatchEvent(new Event('gmritdu:data-change'))
+      if (onRefresh) onRefresh()
+    } catch (err: any) {
+      setDeletingDocError(err?.message || 'Failed to delete uploaded schedule.')
+    } finally {
+      setDeletingDocLoading(false)
+    }
+  }
 
   useEffect(() => {
     const handleReviewEvent = (e: any) => {
@@ -13763,11 +14923,12 @@ function IngestionAuditStagingTableView({
 
           <select
             value={deptFilter}
+            disabled={singleDeptMode}
             onChange={(e) => setDeptFilter(e.target.value)}
             aria-label="Filter uploaded schedules by department"
-            className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+            className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none disabled:opacity-75"
           >
-            <DepartmentOptions showAllOption allLabel="All Departments" includeValue={deptFilter} />
+            <DepartmentOptions showAllOption={!singleDeptMode} allLabel="All Departments" includeValue={deptFilter} allowedDepts={allowedDepts} />
           </select>
         </div>
       </Panel>
@@ -13826,6 +14987,17 @@ function IngestionAuditStagingTableView({
                       <CheckCircle2 size={12} /> {committingDocId === docId ? 'Publishing…' : 'Publish'}
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeletingDocError(null)
+                      setDeletingDoc({ id: docId, filename })
+                    }}
+                    title="Delete uploaded schedule record"
+                    className="inline-flex items-center justify-center rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 dark:bg-[#331114]/70 p-1.5 text-red-600 dark:text-red-300 hover:bg-red-100 cursor-pointer"
+                  >
+                    <Trash2 size={12} />
+                  </button>
                 </div>
               </Panel>
             )
@@ -13945,6 +15117,17 @@ function IngestionAuditStagingTableView({
                             Published Active
                           </span>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeletingDocError(null)
+                            setDeletingDoc({ id: docId, filename })
+                          }}
+                          title="Delete uploaded schedule record"
+                          className="inline-flex items-center justify-center rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 dark:bg-[#331114]/70 p-1.5 text-red-600 dark:text-red-300 hover:bg-red-100 dark:hover:bg-[#41171b] btn-interactive cursor-pointer"
+                        >
+                          <Trash2 size={13} />
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -13961,6 +15144,19 @@ function IngestionAuditStagingTableView({
           docId={reviewDocId}
           onClose={() => setReviewDocId(null)}
           onPublish={(id, fn) => handleCommit(id, fn)}
+        />
+      )}
+
+      {deletingDoc && (
+        <ConfirmActionModal
+          title="Delete Uploaded Timetable Record?"
+          subject={`${deletingDoc.id} — ${deletingDoc.filename}`}
+          description="Removes this staged or historical timetable upload file from the ingestion audit queue."
+          confirmLabel="Delete Record"
+          loading={deletingDocLoading}
+          error={deletingDocError}
+          onClose={() => setDeletingDoc(null)}
+          onConfirm={handleConfirmDeleteDoc}
         />
       )}
 
@@ -14669,10 +15865,19 @@ function TimetableIngestionHeader({
   onRefresh: () => void
   onOpenSlotModal?: () => void
 }) {
-  const [selectedDept, setSelectedDept] = useState(user.departmentId || 'CSE')
+  const { isGlobal, allowedDepts, defaultDept } = useRoleScopeDepts(user)
+  const [selectedDept, setSelectedDept] = useState(user.departmentId || defaultDept || 'CSE')
   const [isUploading, setIsUploading] = useState(false)
   const [showAddSubject, setShowAddSubject] = useState(false)
+  const [showSubjectCatalog, setShowSubjectCatalog] = useState(false)
+  const [showSectionTimetable, setShowSectionTimetable] = useState(false)
   const [statusMessage, setStatusMessage] = useState<{ text: string; tone: 'positive' | 'critical' } | null>(null)
+
+  useEffect(() => {
+    if (!isGlobal && defaultDept && selectedDept !== defaultDept) {
+      setSelectedDept(defaultDept)
+    }
+  }, [isGlobal, defaultDept, selectedDept])
   const [uploadProgress, setUploadProgress] = useState<{
     active: boolean
     percent: number
@@ -14809,10 +16014,10 @@ function TimetableIngestionHeader({
             aria-label="Target Academic Department"
             value={selectedDept}
             onChange={(e) => setSelectedDept(e.target.value)}
-            disabled={!['SUPER_ADMIN', 'DEAN'].includes(user.role)}
-            className="w-full text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-[#dce4e3] dark:border-[#0a4a50] bg-[#fafcfb] dark:bg-[#002528] text-[#003135] dark:text-[#e0f2fe]"
+            disabled={!isGlobal}
+            className="w-full text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-[#dce4e3] dark:border-[#0a4a50] bg-[#fafcfb] dark:bg-[#002528] text-[#003135] dark:text-[#e0f2fe] disabled:opacity-75"
           >
-            <DepartmentOptions includeValue={selectedDept} />
+            <DepartmentOptions includeValue={selectedDept} allowedDepts={allowedDepts} />
           </select>
         </div>
 
@@ -14878,18 +16083,54 @@ function TimetableIngestionHeader({
               Assign Slot
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setShowSubjectCatalog(true)}
+            className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg text-[11px] font-bold border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] text-[#08747c] dark:text-[#55d6dc] hover:bg-[#eaf3f2] transition cursor-pointer"
+          >
+            <BookOpen size={12} />
+            Subject Catalog
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSectionTimetable(true)}
+            className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg text-[11px] font-bold border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] text-[#003135] dark:text-[#55d6dc] hover:bg-[#eaf3f2] transition cursor-pointer"
+          >
+            <CalendarDays size={12} />
+            Section Grid
+          </button>
         </div>
       </div>
 
       {showAddSubject && (
         <AddSubjectModal
           defaultDept={selectedDept}
-          restrictDept={user.role !== 'SUPER_ADMIN'}
+          restrictDept={!isGlobal}
+          allowedDepts={allowedDepts}
           onClose={() => setShowAddSubject(false)}
           onSuccess={() => {
             onRefresh()
             window.dispatchEvent(new Event('gmritdu:data-change'))
           }}
+        />
+      )}
+
+      {showSubjectCatalog && (
+        <SubjectCatalogModal
+          departmentId={selectedDept}
+          onClose={() => setShowSubjectCatalog(false)}
+          onOpenAdd={() => {
+            setShowSubjectCatalog(false)
+            setShowAddSubject(true)
+          }}
+        />
+      )}
+
+      {showSectionTimetable && (
+        <SectionTimetableModal
+          initialDept={selectedDept}
+          user={user}
+          onClose={() => setShowSectionTimetable(false)}
         />
       )}
 
@@ -14933,11 +16174,13 @@ function TimetableIngestionHeader({
 function AddSubjectModal({
   defaultDept,
   restrictDept,
+  allowedDepts = null,
   onClose,
   onSuccess,
 }: {
   defaultDept: string
   restrictDept: boolean
+  allowedDepts?: Set<string> | null
   onClose: () => void
   onSuccess: () => void
 }) {
@@ -15024,7 +16267,7 @@ function AddSubjectModal({
                 onChange={(e) => setDepartmentId(e.target.value)}
                 className={`${FORM_INPUT_CLASS} font-semibold`}
               >
-                <DepartmentOptions includeValue={departmentId} />
+                <DepartmentOptions includeValue={departmentId} allowedDepts={allowedDepts} />
               </select>
             </div>
             <div>
@@ -15116,6 +16359,194 @@ function AddSubjectModal({
           </div>
         </form>
       </div>
+    </div>
+  )
+}
+
+function SubjectCatalogModal({
+  departmentId,
+  onClose,
+  onOpenAdd,
+}: {
+  departmentId: string
+  onClose: () => void
+  onOpenAdd: () => void
+}) {
+  const [semFilter, setSemFilter] = useState<string>('ALL')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [deletingSubject, setDeletingSubject] = useState<{ id: string; label: string } | null>(null)
+  const [deletingLoading, setDeletingLoading] = useState(false)
+  const [deletingError, setDeletingError] = useState<string | null>(null)
+
+  const hierarchyRes = useLiveResource<{
+    success?: boolean
+    data?: {
+      subjects?: Array<{
+        subject_id: string
+        department_id: string
+        semester_id: string
+        subject_code: string
+        subject_name: string
+        course_type: string
+      }>
+    }
+  }>(`/api/v1/timetables/hierarchy?department=${encodeURIComponent(departmentId)}`)
+
+  const filteredSubjects = useMemo(() => {
+    const raw = hierarchyRes.data?.data?.subjects || []
+    const q = searchQuery.trim().toLowerCase()
+    return raw.filter((sub) => {
+      if (semFilter !== 'ALL' && String(sub.semester_id || '').toUpperCase() !== semFilter) return false
+      if (q) {
+        return (
+          String(sub.subject_code || '').toLowerCase().includes(q) ||
+          String(sub.subject_name || '').toLowerCase().includes(q)
+        )
+      }
+      return true
+    })
+  }, [hierarchyRes.data, semFilter, searchQuery])
+
+  const handleConfirmDeleteSubject = async () => {
+    if (!deletingSubject) return
+    setDeletingLoading(true)
+    setDeletingError(null)
+    try {
+      const raw = await backendFetch(`/api/v1/timetables/subjects/${encodeURIComponent(deletingSubject.id)}`, {
+        method: 'DELETE',
+      })
+      const res = (await raw.json().catch(() => ({}))) as any
+      if (!raw.ok || res?.success === false) throw new Error(res?.message || 'Failed to delete subject')
+      window.dispatchEvent(new CustomEvent('gmritdu:toast', {
+        detail: { message: res?.message || `Subject ${deletingSubject.label} removed.`, type: 'success' },
+      }))
+      setDeletingSubject(null)
+      hierarchyRes.retry()
+      window.dispatchEvent(new Event('gmritdu:data-change'))
+    } catch (err: any) {
+      setDeletingError(err?.message || 'Cannot delete subject linked to active timetable slots.')
+    } finally {
+      setDeletingLoading(false)
+    }
+  }
+
+  return (
+    <div className={FORM_MODAL_BACKDROP_CLASS} role="dialog" aria-modal="true">
+      <div className={FORM_MODAL_SCRIM_CLASS} onClick={onClose} />
+      <div className={`${FORM_MODAL_PANEL_CLASS} max-w-2xl`}>
+        <header className={FORM_MODAL_HEADER_CLASS}>
+          <div>
+            <span className="font-mono text-[10px] font-bold uppercase text-[#08747c] dark:text-[#38e0d2]">
+              Department Curriculum Catalog
+            </span>
+            <h3 className="font-bold text-sm text-[#003135] dark:text-[#f4f9fb]">
+              {departmentId} Registered Subjects ({filteredSubjects.length})
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close subject catalog modal"
+            className={FORM_MODAL_CLOSE_CLASS}
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <div className="relative flex-1 min-w-[180px]">
+                <Search size={13} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-[#758386]" />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search subject code or name..."
+                  className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-8 pr-2.5 text-xs outline-none focus:border-[#08747c]"
+                />
+              </div>
+              <select
+                value={semFilter}
+                onChange={(e) => setSemFilter(e.target.value)}
+                aria-label="Filter subjects by semester"
+                className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+              >
+                <option value="ALL">All Semesters</option>
+                {['SEM_1', 'SEM_2', 'SEM_3', 'SEM_4', 'SEM_5', 'SEM_6', 'SEM_7', 'SEM_8'].map((sem) => (
+                  <option key={sem} value={sem}>
+                    {sem.replace('SEM_', 'Semester ')}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenAdd}
+              className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#08747c] px-3 text-xs font-semibold text-white hover:bg-[#003135] cursor-pointer"
+            >
+              <Plus size={13} /> Add Subject
+            </button>
+          </div>
+
+          {hierarchyRes.loading && !hierarchyRes.data ? (
+            <LoadingSkeleton />
+          ) : filteredSubjects.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#d6dfde] dark:border-[#124349] p-6 text-center text-xs text-[#7a898c]">
+              No subjects matched the active department or semester filter.
+            </div>
+          ) : (
+            <div className="divide-y divide-[#edf2f1] dark:divide-[#124349] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327]">
+              {filteredSubjects.map((sub) => (
+                <div
+                  key={sub.subject_id}
+                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-[#fafcfc] dark:hover:bg-[#082e34]"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[11px] font-bold text-[#08747c] dark:text-[#55d6dc]">
+                        {sub.subject_code}
+                      </span>
+                      <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#003135] dark:text-[#55d6dc]">
+                        {String(sub.semester_id || '').replace('SEM_', 'Sem ')}
+                      </span>
+                      <span className="font-mono text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                        {sub.course_type}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs font-semibold text-[#003135] dark:text-[#e0f2fe] truncate">
+                      {sub.subject_name}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeletingError(null)
+                      setDeletingSubject({ id: sub.subject_id, label: `${sub.subject_code} — ${sub.subject_name}` })
+                    }}
+                    title="Delete subject from catalog"
+                    className="shrink-0 inline-flex items-center justify-center rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 dark:bg-[#331114]/70 p-1.5 text-red-600 dark:text-red-300 hover:bg-red-100 cursor-pointer"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {deletingSubject && (
+        <ConfirmActionModal
+          title="Delete Subject from Catalog?"
+          subject={deletingSubject.label}
+          description="Only subjects not currently referenced by scheduled timetable slots can be removed."
+          confirmLabel="Delete Subject"
+          loading={deletingLoading}
+          error={deletingError}
+          onClose={() => setDeletingSubject(null)}
+          onConfirm={handleConfirmDeleteSubject}
+        />
+      )}
     </div>
   )
 }
@@ -15381,6 +16812,7 @@ function StudentOverviewDeck({
   clockState: ScheduleState
   onNavigate: (s: AcademicScreen) => void
 }) {
+  const dept = user.departmentId || 'CSE'
   const timetableRes = useLiveResource<{
     success: boolean
     data: {
@@ -15403,18 +16835,6 @@ function StudentOverviewDeck({
     }
   }>('/api/v1/timetables/my-section')
 
-  const eventsRes = useLiveResource<{
-    success: boolean
-    data: Array<{
-      event_id: string
-      title: string
-      event_type: string
-      event_date: string
-      end_date: string
-      venue: string
-    }>
-  }>('/api/v1/events?limit=4')
-
   const labsRes = useLiveResource<{
     success: boolean
     data: Array<{
@@ -15426,11 +16846,41 @@ function StudentOverviewDeck({
       incharge_name?: string
       incharge_designation?: string
     }>
-  }>(`/api/v1/laboratories?department=${encodeURIComponent(user.departmentId || 'CSE')}&scope=ALL`)
+  }>(`/api/v1/laboratories?department=${encodeURIComponent(dept)}&scope=ALL`)
 
-  const departmentLabs = useMemo(() => {
-    return labsRes.data?.data || []
-  }, [labsRes.data])
+  const myRequestsRes = useLiveResource<{
+    success: boolean
+    data: Array<{
+      booking_id: string
+      title: string
+      lab_name: string
+      booking_date: string
+      period_index: number
+      status: string
+    }>
+  }>('/api/v1/laboratories/my-requests')
+
+  const noticesRes = useLiveResource<{
+    success: boolean
+    data: Array<{ notification_id: string; title: string; message: string; created_at: string }>
+  }>('/api/v1/notifications?unread=true&limit=10')
+
+  const departmentLabs = useMemo(() => labsRes.data?.data || [], [labsRes.data])
+  const myRequests = useMemo(() => myRequestsRes.data?.data || [], [myRequestsRes.data])
+  const unreadNotices = useMemo(() => noticesRes.data?.data || [], [noticesRes.data])
+
+  const pendingRequestsCount = useMemo(
+    () => myRequests.filter((b) => String(b.status || '').toUpperCase() === 'PENDING').length,
+    [myRequests]
+  )
+  const approvedBookingsCount = useMemo(
+    () => myRequests.filter((b) => ['CONFIRMED', 'APPROVED'].includes(String(b.status || '').toUpperCase())).length,
+    [myRequests]
+  )
+
+  const parsedSem = timetableRes.data?.data?.semester || (user.sectionId?.split('-')[1] || 'SEM_3')
+  const yearNum = getYearNumberForSem(parsedSem)
+  const yearLabel = ACADEMIC_YEAR_META[yearNum]?.label || `Year ${yearNum}`
 
   const todaySlots = useMemo(() => {
     const day = clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day
@@ -15444,63 +16894,117 @@ function StudentOverviewDeck({
 
   return (
     <div className="space-y-4">
-      {/* Student Welcome Cockpit Banner */}
-      <Panel tone="inverse" className="p-3 sm:p-3.5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/10 text-base font-bold border border-white/20">
+      {/* Student Profile & Cohort Banner */}
+      <Panel tone="inverse" className="p-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
+          <div className="flex items-start sm:items-center gap-3.5">
+            <div className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-white/10 text-base font-bold border border-white/20">
               {getAvatarInitials(user.fullName)}
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-[#55d6dc] text-[#003135] uppercase">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-[#55d6dc] text-[#003135] uppercase">
                   Student Portal
                 </span>
-                <span className="text-xs text-white/80">Section {user.sectionId || user.departmentId || 'Assigned'}</span>
+                <span className="font-mono text-[11px] font-semibold text-[#55d6dc]">
+                  Reg No: {user.pnr || user.userId}
+                </span>
+                <span className="text-xs text-white/80">· {dept} Department</span>
               </div>
-              <h2 className="mt-0.5 text-base font-bold text-white tracking-tight">{user.fullName}</h2>
+              <h2 className="mt-1 text-base sm:text-lg font-bold text-white tracking-tight">{user.fullName}</h2>
+              <p className="text-[11px] text-white/80 mt-0.5">
+                {yearLabel} · {String(parsedSem).replace('SEM_', 'Semester ')} · Cohort {user.sectionId || `${dept}-SEC-A`}
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigate('calendar')}
-              className="px-3 py-1.5 rounded-lg bg-white text-[#003135] text-xs font-bold hover:bg-[#eaf5f4] transition shadow-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <CalendarDays size={13} />
-              Academic Calendar
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => onNavigate('labs')}
-              className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-white text-[#003135] text-xs font-bold hover:bg-[#eaf5f4] transition shadow-xs flex items-center gap-1.5 cursor-pointer"
             >
               <FlaskConical size={13} />
-              Department Labs
+              Find &amp; Book Lab
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('faculty_navigator')}
+              className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <UserCheck size={13} />
+              Faculty Navigator
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('my_timetable')}
+              className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <CalendarDays size={13} />
+              My Timetable
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('bookings')}
+              className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileClock size={13} />
+              My Requests
             </button>
           </div>
         </div>
       </Panel>
 
-      {/* 2-Column Split Cockpit Layout */}
+      {/* Compact Real Student Metrics Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Department Labs</span>
+            <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc]">{departmentLabs.length}</span>
+          </div>
+          <FlaskConical size={22} className="text-[#08747c]/50" />
+        </Panel>
+        <Panel className="p-3.5 border border-amber-200 dark:border-amber-900/40 bg-amber-50/70 dark:bg-[#38260a]/70 flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300">My Pending Requests</span>
+            <span className="mt-0.5 text-xl font-bold text-amber-700 dark:text-amber-400">{pendingRequestsCount}</span>
+          </div>
+          <Clock size={22} className="text-amber-500/60" />
+        </Panel>
+        <Panel className="p-3.5 border border-emerald-200 dark:border-emerald-900/40 bg-emerald-50/70 dark:bg-[#062c1e]/70 flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Approved Bookings</span>
+            <span className="mt-0.5 text-xl font-bold text-emerald-700 dark:text-emerald-400">{approvedBookingsCount}</span>
+          </div>
+          <CheckCircle2 size={22} className="text-emerald-500/60" />
+        </Panel>
+        <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Unread Alerts</span>
+            <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc]">{unreadNotices.length}</span>
+          </div>
+          <Bell size={22} className="text-[#08747c]/50" />
+        </Panel>
+      </div>
+
+      {/* 2-Column Split Student Workspace */}
       <div className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
-        {/* Left Column: Today's Academic Schedule (Periods 1 to 7) */}
+        {/* Left Column: Period-Wise Schedule Today */}
         <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#e8efee] dark:border-[#124349]">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
                 <Clock size={13} />
-                Today's Classes ({clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day})
+                Today&apos;s Period Schedule ({clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day})
               </h3>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#edf2f1] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
-                Period {currentPeriod} Active
+                Period {currentPeriod}
               </span>
             </div>
 
             {todaySlots.length === 0 ? (
               <div className="p-8 text-center text-xs text-[#7a898c]">
-                No classes scheduled for today.
+                No classes scheduled for this day. View your weekly timetable or explore free laboratories.
               </div>
             ) : (
               <div className="max-h-[340px] overflow-y-auto space-y-2 pr-1">
@@ -15514,7 +17018,7 @@ function StudentOverviewDeck({
                         isLive
                           ? 'border-[#08747c] dark:border-[#55d6dc] bg-[#eef7f6] dark:bg-[#063b41] ring-1 ring-[#08747c]/30 shadow-xs'
                           : isPast
-                          ? 'border-[#e8efee] dark:border-[#124349] bg-white/60 dark:bg-[#042024]/60 opacity-70'
+                          ? 'border-[#e8efee] dark:border-[#124349] bg-white/60 dark:bg-[#042024]/60 opacity-75'
                           : 'border-[#e8efee] dark:border-[#124349] bg-white dark:bg-[#062327]'
                       }`}
                     >
@@ -15529,21 +17033,18 @@ function StudentOverviewDeck({
                             {slot.subject_name}
                           </h4>
                           <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3] truncate block">
-                            {slot.faculty_name} · Room: {slot.room_number?.replace(/\s*\(.*\)/, '') || 'Hall'}
+                            {slot.faculty_name} · Room {slot.room_number?.replace(/\s*\(.*\)/, '') || 'Hall'}
                           </span>
                         </div>
                       </div>
-
                       <div className="text-right shrink-0">
                         {isLive ? (
                           <span className="inline-flex items-center gap-1 text-[9px] font-bold text-[#1b6d53] dark:text-[#45c39c] uppercase">
                             <span className="h-1.5 w-1.5 rounded-full bg-[#1b6d53] animate-pulse" />
-                            Live
+                            Active
                           </span>
                         ) : (
-                          <span className="text-[10px] font-mono text-[#7a898c]">
-                            {slot.start_time}
-                          </span>
+                          <span className="text-[10px] font-mono text-[#7a898c]">{slot.start_time}</span>
                         )}
                       </div>
                     </div>
@@ -15554,80 +17055,642 @@ function StudentOverviewDeck({
           </div>
 
           <div className="pt-2 mt-2 border-t border-[#e8efee] dark:border-[#124349] flex items-center justify-between text-[11px]">
-            <span className="text-[#7a898c]">Section: {user.sectionId || user.departmentId || 'Assigned'}</span>
+            <span className="text-[#7a898c]">Need faculty period details?</span>
             <button
               type="button"
-              onClick={() => onNavigate('calendar')}
+              onClick={() => onNavigate('faculty_navigator')}
               className="text-[#08747c] dark:text-[#55d6dc] font-semibold hover:underline cursor-pointer"
             >
-              Academic Calendar →
+              Open Faculty Navigator →
             </button>
           </div>
         </Panel>
 
-        {/* Right Column: Practicals & Lab Availability */}
-        <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex flex-col justify-between">
-          <div>
+        {/* Right Column: Personal Lab Requests & Notifications */}
+        <div className="space-y-4">
+          <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl">
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#e8efee] dark:border-[#124349]">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
                 <FlaskConical size={13} />
-                Department Practicals & Vacancy
+                My Recent Lab Requests
               </h3>
               <button
                 type="button"
-                onClick={() => onNavigate('labs')}
+                onClick={() => onNavigate('bookings')}
                 className="text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
               >
-                Labs →
+                View All →
               </button>
             </div>
-
-            <div className="max-h-[300px] overflow-y-auto space-y-2 pr-1">
-              {departmentLabs.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[#7a898c]">
-                  {labsRes.loading
-                    ? 'Loading department laboratory facilities...'
-                    : 'No laboratories registered yet for your department.'}
-                </div>
-              ) : (
-                departmentLabs.slice(0, 3).map((lab) => (
-                  <div
-                    key={lab.lab_id}
-                    className="p-2.5 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#fbfdfc] dark:bg-[#042024] flex items-center justify-between"
-                  >
-                    <div className="min-w-0 pr-2">
-                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.2 rounded bg-[#e2f1f0] dark:bg-[#07363d] text-[#076970] dark:text-[#55d6dc]">
-                        {lab.room_number ? `${lab.name.split(' ')[0]} Lab · ${lab.room_number}` : lab.name}
-                      </span>
-                      <h4 className="mt-1 text-xs font-semibold text-[#003135] dark:text-[#e0f2fe] truncate">
-                        {lab.name}
-                      </h4>
-                      <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3] truncate block">
-                        {lab.incharge_name ? `In-Charge: ${lab.incharge_name}` : 'Autonomous Lab'} · Cap: {lab.capacity || 70}
+            {myRequests.length === 0 ? (
+              <div className="p-4 text-center text-xs text-[#7a898c] space-y-2">
+                <p>No laboratory reservations yet.</p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('labs')}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#08747c] px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                >
+                  Find Free Laboratory
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {myRequests.slice(0, 3).map((req) => {
+                  const st = String(req.status || 'PENDING').toUpperCase()
+                  return (
+                    <div
+                      key={req.booking_id}
+                      className="p-2.5 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#fbfdfc] dark:bg-[#042024] flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <h4 className="text-xs font-semibold text-[#003135] dark:text-[#e0f2fe] truncate">{req.title}</h4>
+                        <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3] block truncate">
+                          {req.lab_name} · {req.booking_date} (P{req.period_index || 1})
+                        </span>
+                      </div>
+                      <span className={`shrink-0 font-mono text-[9px] font-bold px-2 py-0.5 rounded ${
+                        st === 'CONFIRMED' || st === 'APPROVED'
+                          ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                          : st === 'PENDING'
+                            ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      }`}>
+                        {st === 'CONFIRMED' ? 'APPROVED' : st}
                       </span>
                     </div>
-                    <span className="inline-flex items-center gap-1 text-[9px] font-bold text-[#1b6d53] dark:text-[#45c39c] uppercase shrink-0">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#1b6d53] animate-pulse" />
-                      Active
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+                  )
+                })}
+              </div>
+            )}
+          </Panel>
 
-          <div className="pt-2 mt-2 border-t border-[#e8efee] dark:border-[#124349] flex items-center justify-between text-[11px]">
-            <span className="text-[#7a898c]">Need special lab booking?</span>
-            <button
-              type="button"
-              onClick={() => onNavigate('bookings')}
-              className="text-[#08747c] dark:text-[#55d6dc] font-bold hover:underline cursor-pointer"
-            >
-              Request to HOD →
-            </button>
+          <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl">
+            <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#e8efee] dark:border-[#124349]">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
+                <Bell size={13} />
+                Important Notifications ({unreadNotices.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => onNavigate('notifications')}
+                className="text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
+              >
+                Center →
+              </button>
+            </div>
+            {unreadNotices.length === 0 ? (
+              <p className="p-3 text-center text-xs text-[#7a898c]">You&apos;re all caught up — no unread alerts.</p>
+            ) : (
+              <div className="space-y-1.5">
+                {unreadNotices.slice(0, 3).map((n) => (
+                  <div key={n.notification_id} className="p-2 rounded-lg bg-[#f6fafa] dark:bg-[#042024] border border-[#e3eeee] dark:border-[#124349]">
+                    <strong className="block text-[11px] text-[#003135] dark:text-[#e0f2fe]">{n.title}</strong>
+                    <span className="block text-[10px] text-[#647376] dark:text-[#8ea5a3] line-clamp-1">{n.message}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function StudentAcademicView({
+  user,
+  clockState,
+}: {
+  user: BackendUser
+  clockState: ScheduleState
+}) {
+  const timetableRes = useLiveResource<{
+    success: boolean
+    data: {
+      department?: string
+      semester?: string
+      section?: string
+      slots?: Array<any>
+      sectionDetails?: { student_count?: number }
+    }
+  }>('/api/v1/timetables/my-section')
+
+  const data = timetableRes.data?.data
+  const rawSlots = data?.slots || []
+  const dept = data?.department || user.departmentId || 'CSE'
+  const semester = data?.semester || (user.sectionId?.split('-')[1] || 'SEM_3')
+  const section = data?.section || (user.sectionId?.split('-')[2] || 'A')
+  const yearNum = getYearNumberForSem(semester)
+
+  const subjectsMap = useMemo(() => {
+    const map = new Map<string, { code: string; name: string; type: string; faculty: string }>()
+    rawSlots.forEach((s: any) => {
+      if (!s.subject_code) return
+      if (!map.has(s.subject_code)) {
+        map.set(s.subject_code, {
+          code: s.subject_code,
+          name: s.subject_name || s.subject_code,
+          type: s.is_laboratory ? 'PRACTICAL' : String(s.course_type || 'THEORY'),
+          faculty: s.faculty_name || 'Assigned Faculty',
+        })
+      }
+    })
+    return Array.from(map.values())
+  }, [rawSlots])
+
+  const slotRecords: AcademicRecord[] = useMemo(
+    () =>
+      rawSlots.map((s: any, idx: number) => ({
+        id: String(s.slot_id || idx),
+        title: String(s.subject_name || s.subject_code || 'Class Session'),
+        subtitle: `${s.faculty_name || 'Faculty'} · Room ${s.room_number || s.room_id || '-'}`,
+        status: s.is_laboratory ? 'LAB' : 'THEORY',
+        meta: { ...s, department_id: dept, semester_id: semester, section_name: section },
+      })),
+    [rawSlots, dept, semester, section]
+  )
+
+  return (
+    <div className="space-y-4">
+      <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div>
+            <span className="block text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Registration ID</span>
+            <strong className="font-mono text-[#003135] dark:text-[#55d6dc]">{user.pnr || user.userId}</strong>
+          </div>
+          <div>
+            <span className="block text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Department</span>
+            <strong className="text-[#003135] dark:text-[#e0f2fe]">{dept}</strong>
+          </div>
+          <div>
+            <span className="block text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Academic Year &amp; Sem</span>
+            <strong className="text-[#003135] dark:text-[#e0f2fe]">
+              {ACADEMIC_YEAR_META[yearNum]?.label || `Year ${yearNum}`} · {String(semester).replace('SEM_', 'Sem ')}
+            </strong>
+          </div>
+          <div>
+            <span className="block text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Enrolled Section</span>
+            <strong className="font-mono text-[#08747c] dark:text-[#55d6dc]">{user.sectionId || `${dept}-${semester}-${section}`}</strong>
+          </div>
+        </div>
+      </Panel>
+
+      {subjectsMap.length > 0 && (
+        <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-2.5">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+            Registered Subjects &amp; Faculty ({subjectsMap.length})
+          </h3>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {subjectsMap.map((sub) => (
+              <div key={sub.code} className="p-2.5 rounded-lg border border-[#e3e9e8] dark:border-[#124349] bg-[#f9fbfb] dark:bg-[#042024]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc]">{sub.code}</span>
+                  <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#003135] dark:text-[#55d6dc]">
+                    {sub.type}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{sub.name}</p>
+                <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3] block truncate">Faculty: {sub.faculty}</span>
+              </div>
+            ))}
           </div>
         </Panel>
-      </div>
+      )}
+
+      <TimetableMasterView
+        records={slotRecords}
+        canDelete={false}
+        activePeriod={clockState.period}
+        department={dept}
+        semester={semester}
+        section={section}
+      />
+    </div>
+  )
+}
+
+function FacultyScheduleView({
+  user,
+  clockState,
+}: {
+  user: BackendUser
+  clockState: ScheduleState
+}) {
+  const dept = user.departmentId || 'CSE'
+  const workloadRes = useLiveResource<{ success?: boolean; data?: Array<any> }>(
+    `/api/v1/timetables/faculty-workload?department=${encodeURIComponent(dept)}`
+  )
+  const matchedProfile = useMemo(() => {
+    const list = workloadRes.data?.data || []
+    return list.find(
+      (w: any) =>
+        (user.pnr && String(w.staff_id) === String(user.pnr)) ||
+        (user.fullName && String(w.full_name || '').toLowerCase() === user.fullName.toLowerCase())
+    )
+  }, [workloadRes.data, user])
+
+  const resolvedStaffId = matchedProfile?.staff_id || user.pnr || user.userId
+  const staffTimetableRes = useLiveResource<{ success?: boolean; data?: { slots?: Array<any> } }>(
+    resolvedStaffId ? `/api/v1/staff/faculty/${encodeURIComponent(resolvedStaffId)}/timetable` : null
+  )
+  const rawSlots = staffTimetableRes.data?.data?.slots || []
+
+  const slotRecords: AcademicRecord[] = useMemo(
+    () =>
+      rawSlots.map((s: any, idx: number) => ({
+        id: String(s.slot_id || idx),
+        title: String(s.subject_name || s.subject_code || 'Assigned Class'),
+        subtitle: `${s.department_id || dept} · Sem ${s.semester_number || ''} Sec ${s.section_name || ''} · Room ${s.room_number || s.room_id || '-'}`,
+        status: s.is_laboratory ? 'LAB' : 'THEORY',
+        meta: { ...s, department_id: s.department_id || dept },
+      })),
+    [rawSlots, dept]
+  )
+
+  return (
+    <div className="space-y-4">
+      <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span className="text-[10px] font-bold uppercase text-[#08747c] dark:text-[#55d6dc]">Assigned Faculty Schedule</span>
+          <h3 className="text-sm font-bold text-[#003135] dark:text-[#e0f2fe]">{user.fullName} ({resolvedStaffId})</h3>
+          <p className="text-xs text-[#647376] dark:text-[#8ea5a3]">
+            {dept} Department · {matchedProfile?.total_periods_per_week ?? rawSlots.length} Assigned Periods / Week
+          </p>
+        </div>
+        <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
+          {rawSlots.length} Weekly Sessions
+        </span>
+      </Panel>
+
+      <TimetableMasterView
+        records={slotRecords}
+        canDelete={false}
+        activePeriod={clockState.period}
+        department={dept}
+      />
+    </div>
+  )
+}
+
+function FacultyNavigatorView({
+  user,
+  clockState,
+}: {
+  user: BackendUser
+  clockState: ScheduleState
+}) {
+  const { isGlobal, allowedDepts, defaultDept } = useRoleScopeDepts(user)
+  const singleDeptMode = !isGlobal && user.role !== 'DEAN'
+  const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toLocaleDateString('en-CA'))
+  const [day, setDay] = useState<string>(clockState.day && clockState.day !== 'SUNDAY' ? clockState.day : 'MONDAY')
+  const [period, setPeriod] = useState<string>(clockState.period ? String(clockState.period) : 'ALL')
+  const [department, setDepartment] = useState<string>(() => (singleDeptMode ? defaultDept : 'ALL'))
+  const [searchQuery, setSearchQuery] = useState('')
+
+  useEffect(() => {
+    if (singleDeptMode && defaultDept && department !== defaultDept) {
+      setDepartment(defaultDept)
+    }
+  }, [singleDeptMode, defaultDept, department])
+
+  const handleDateChange = (nextDate: string) => {
+    setSelectedDate(nextDate)
+    if (nextDate) {
+      const dt = new Date(`${nextDate}T12:00:00`)
+      if (!Number.isNaN(dt.getTime())) {
+        const days = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY']
+        const d = days[dt.getDay()]
+        setDay(!d || d === 'SUNDAY' ? 'MONDAY' : d)
+      }
+    }
+  }
+
+  const endpoint = `/api/v1/timetables/faculty-navigator?day=${encodeURIComponent(day)}&period=${encodeURIComponent(period)}&department=${encodeURIComponent(singleDeptMode ? defaultDept : department)}`
+  const navRes = useLiveResource<{
+    success: boolean
+    data: {
+      dayOfWeek: string
+      periodIndex: number | null
+      scheduleEntries: Array<{
+        slot_id: string
+        day_of_week: string
+        period_index: number
+        time_slot: string
+        department_id: string
+        semester_number: number
+        section_name: string
+        cohort_label: string
+        subject_code: string
+        subject_name: string
+        course_type: string
+        faculty_id: string | null
+        faculty_name: string
+        faculty_designation: string
+        is_substituted: boolean
+        assigned_laboratory: string | null
+        room_number: string
+      }>
+      availableFaculty: Array<{
+        staff_id: string | null
+        full_name: string
+        designation: string
+        department_id: string
+        availability: string
+      }>
+    }
+  }>(endpoint)
+
+  const entries = navRes.data?.data?.scheduleEntries || []
+  const freeFaculty = navRes.data?.data?.availableFaculty || []
+  const q = searchQuery.trim().toLowerCase()
+  const filteredEntries = useMemo(() => {
+    if (!q) return entries
+    return entries.filter((e) =>
+      `${e.faculty_name} ${e.subject_code} ${e.subject_name} ${e.assigned_laboratory || ''} ${e.room_number} ${e.cohort_label}`
+        .toLowerCase()
+        .includes(q)
+    )
+  }, [entries, q])
+
+  return (
+    <div className="space-y-4">
+      <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-3 shadow-xs">
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+          <div>
+            <label className="block text-[9px] font-bold uppercase text-[#647376] dark:text-[#8ea5a3] mb-1">Academic Date</label>
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => handleDateChange(e.target.value)}
+              className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[9px] font-bold uppercase text-[#647376] dark:text-[#8ea5a3] mb-1">Academic Day</label>
+            <select
+              value={day}
+              onChange={(e) => setDay(e.target.value)}
+              className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+            >
+              {ACADEMIC_DAYS.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[9px] font-bold uppercase text-[#647376] dark:text-[#8ea5a3] mb-1">Period Window</label>
+            <select
+              value={period}
+              onChange={(e) => setPeriod(e.target.value)}
+              className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+            >
+              <option value="ALL">All Periods (P1–P7)</option>
+              {[1, 2, 3, 4, 5, 6, 7].map((p) => {
+                const bell = bellSchedule.find((b) => b.period === p && b.type === 'period')
+                return <option key={p} value={String(p)}>Period {p}{bell ? ` (${bell.startsAt}–${bell.endsAt})` : ''}</option>
+              })}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[9px] font-bold uppercase text-[#647376] dark:text-[#8ea5a3] mb-1">Department</label>
+            <select
+              value={department}
+              disabled={singleDeptMode}
+              onChange={(e) => setDepartment(e.target.value)}
+              className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none disabled:opacity-75"
+            >
+              <DepartmentOptions showAllOption={!singleDeptMode} allLabel="All Departments" includeValue={department} allowedDepts={allowedDepts} />
+            </select>
+          </div>
+          <div>
+            <label className="block text-[9px] font-bold uppercase text-[#647376] dark:text-[#8ea5a3] mb-1">Search Instructor / Subject / Lab</label>
+            <div className="relative">
+              <Search size={13} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-[#758386]" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Name, course, lab..."
+                className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-8 pr-2.5 text-xs outline-none focus:border-[#08747c]"
+              />
+            </div>
+          </div>
+        </div>
+      </Panel>
+
+      {/* Period-Wise Faculty Schedule Table */}
+      <Panel className="overflow-hidden border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl">
+        <div className="px-4 py-3 border-b border-[#edf2f1] dark:border-[#124349] flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+            Period-Wise Faculty Schedule ({filteredEntries.length} Sessions)
+          </h3>
+          <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
+            {day} {period === 'ALL' ? '· Full Day' : `· Period ${period}`}
+          </span>
+        </div>
+
+        <div className="overflow-x-auto max-h-[460px]">
+          <table className="w-full min-w-[780px] border-collapse text-left text-xs">
+            <thead className="sticky top-0 bg-[#f7f9f9] dark:bg-[#031d21] border-b border-[#dce4e3] dark:border-[#124349]">
+              <tr>
+                <th className="p-3 font-semibold text-[#003135] dark:text-[#55d6dc]">Period &amp; Time</th>
+                <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Assigned Faculty</th>
+                <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Subject</th>
+                <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Laboratory / Room</th>
+                <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Cohort</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredEntries.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="p-8 text-center text-[#7a898c]">
+                    No faculty assignments matched the selected date, period, and search criteria.
+                  </td>
+                </tr>
+              ) : (
+                filteredEntries.map((row) => (
+                  <tr key={row.slot_id} className="border-b border-[#e8efee] dark:border-[#124349] last:border-0 hover:bg-[#fafcfc] dark:hover:bg-[#082e34]">
+                    <td className="p-3">
+                      <span className="font-mono text-xs font-bold text-[#08747c] dark:text-[#55d6dc]">P{row.period_index}</span>
+                      <span className="block text-[10px] font-mono text-[#7a898c]">{row.time_slot}</span>
+                    </td>
+                    <td className="p-3">
+                      <span className="font-bold text-[#003135] dark:text-[#e0f2fe] block">
+                        {row.faculty_name}
+                        {row.is_substituted && (
+                          <span className="ml-1.5 font-mono text-[9px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300">
+                            SUBSTITUTE
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
+                        {row.faculty_designation} · {row.department_id}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc] block">{row.subject_code}</span>
+                      <span className="font-medium text-slate-800 dark:text-slate-200">{row.subject_name}</span>
+                    </td>
+                    <td className="p-3">
+                      <span className="font-semibold text-[#003135] dark:text-[#e0f2fe] block">
+                        {row.assigned_laboratory || `Classroom ${row.room_number}`}
+                      </span>
+                      {row.assigned_laboratory && (
+                        <span className="text-[10px] font-mono text-[#7a898c]">Room {row.room_number}</span>
+                      )}
+                    </td>
+                    <td className="p-3">
+                      <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
+                        {row.cohort_label}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+
+      {/* Available Faculty Roster at Selected Period */}
+      {period !== 'ALL' && freeFaculty.length > 0 && (
+        <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+              Faculty Available at Period {period} ({freeFaculty.length})
+            </h3>
+            <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">Free for practical guidance / consultation</span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {freeFaculty.slice(0, 12).map((fac, idx) => (
+              <div key={`${fac.full_name}-${idx}`} className="p-2.5 rounded-lg border border-emerald-200/70 dark:border-emerald-900/40 bg-emerald-50/40 dark:bg-[#062c1e]/50">
+                <p className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{fac.full_name}</p>
+                <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3] block truncate">
+                  {fac.designation} · {fac.department_id}
+                </span>
+                <span className="mt-1 inline-block font-mono text-[9px] font-bold text-emerald-700 dark:text-emerald-400">
+                  ● AVAILABLE P{period}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+    </div>
+  )
+}
+
+function NotificationsScreenView({
+  user,
+  onNavigate,
+}: {
+  user: BackendUser
+  onNavigate: (s: AcademicScreen) => void
+}) {
+  const [filterMode, setFilterMode] = useState<'ALL' | 'UNREAD'>('ALL')
+  const noticesRes = useLiveResource<{
+    success: boolean
+    data: Array<{
+      notification_id: string
+      type?: string
+      title: string
+      message: string
+      is_read: number
+      action_url?: string
+      created_at: string
+    }>
+  }>('/api/v1/notifications?limit=40')
+
+  const list = noticesRes.data?.data || []
+  const visible = useMemo(
+    () => (filterMode === 'UNREAD' ? list.filter((n) => !n.is_read) : list),
+    [list, filterMode]
+  )
+
+  const markRead = async (id?: string) => {
+    await backendFetch(
+      id ? `/api/v1/notifications/${encodeURIComponent(id)}/read` : '/api/v1/notifications/read-all',
+      { method: 'PATCH' }
+    )
+    noticesRes.retry()
+    window.dispatchEvent(new Event('gmritdu:data-change'))
+  }
+
+  const allowedScreens = roleNavigation[user.role] || ['overview']
+
+  return (
+    <div className="space-y-4">
+      <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex flex-wrap items-center justify-between gap-3">
+        <div className="flex rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-1">
+          {(['ALL', 'UNREAD'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setFilterMode(m)}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                filterMode === m ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs' : 'text-[#647376] dark:text-[#8ea5a3]'
+              }`}
+            >
+              {m === 'ALL' ? `All Notifications (${list.length})` : `Unread (${list.filter((n) => !n.is_read).length})`}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => markRead()}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#d6dfde] dark:border-[#124349] px-3 py-1.5 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] dark:hover:bg-[#0a353b] cursor-pointer"
+        >
+          <CheckCircle2 size={13} />
+          Mark All as Read
+        </button>
+      </Panel>
+
+      {visible.length === 0 ? (
+        <Panel className="p-8 text-center text-xs text-[#7a898c]">
+          No notifications found in this view.
+        </Panel>
+      ) : (
+        <div className="space-y-2.5">
+          {visible.map((n) => (
+            <Panel
+              key={n.notification_id}
+              className={`p-3.5 border rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
+                n.is_read
+                  ? 'border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] opacity-80'
+                  : 'border-[#08747c]/50 bg-[#f4fbfb] dark:bg-[#062e34]'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  {!n.is_read && <span className="h-2 w-2 rounded-full bg-[#08747c]" />}
+                  <strong className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe]">{n.title}</strong>
+                  <span className="font-mono text-[9px] text-[#7a898c]">{String(n.created_at || '').slice(0, 16).replace('T', ' ')}</span>
+                </div>
+                <p className="mt-1 text-xs text-[#526164] dark:text-[#a6bcc9]">{n.message}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {allowedScreens.includes('bookings') && (String(n.type || '').includes('LAB') || String(n.message || '').toLowerCase().includes('booking')) && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('bookings')}
+                    className="rounded-lg bg-[#08747c] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                  >
+                    Open Requests
+                  </button>
+                )}
+                {!n.is_read && (
+                  <button
+                    type="button"
+                    onClick={() => markRead(n.notification_id)}
+                    className="rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2.5 py-1 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc] cursor-pointer"
+                  >
+                    Mark Read
+                  </button>
+                )}
+              </div>
+            </Panel>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -15706,11 +17769,19 @@ function FacultyOverviewDeck({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => onNavigate('substitutions')}
+              onClick={() => onNavigate('my_timetable')}
               className="px-3 py-1.5 rounded-lg bg-white text-[#003135] text-xs font-bold hover:bg-[#eaf5f4] transition shadow-xs flex items-center gap-1.5 cursor-pointer"
             >
+              <CalendarDays size={13} />
+              My Timetable
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('substitutions')}
+              className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs flex items-center gap-1.5 cursor-pointer"
+            >
               <UserCheck size={13} />
-              Request Leave & Substitute
+              Request Leave &amp; Substitute
             </button>
             <button
               type="button"
@@ -16757,7 +18828,7 @@ function CoordinatorOverviewDeck({
   const vacantRes = useLiveResource<{
     success: boolean
     data: Array<any>
-  }>(`/api/v1/availability?day=${clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day}&period=${clockState.period || 1}`)
+  }>(`/api/v1/availability?department=${encodeURIComponent(user.departmentId || 'CSE')}&day=${clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day}&period=${clockState.period || 1}`)
 
   const freeFacilities = useMemo(() => {
     return extractFacilities(vacantRes.data).filter((f) => f.status === 'AVAILABLE' || f.status === 'FREE').slice(0, 8)
@@ -16794,6 +18865,14 @@ function CoordinatorOverviewDeck({
             >
               <FileUp size={14} />
               Upload Timetable Document
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('faculty_navigator')}
+              className="px-3.5 py-2 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Users size={14} />
+              Faculty Navigator
             </button>
             <button
               type="button"
@@ -16900,19 +18979,27 @@ function LabTechOverviewDeck({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => onNavigate('availability')}
+              onClick={() => onNavigate('labs')}
               className="px-3.5 py-2 rounded-lg bg-white text-[#003135] text-xs font-bold hover:bg-[#eaf5f4] transition shadow-xs flex items-center gap-1.5 cursor-pointer"
             >
-              <Building2 size={14} />
-              Inspect Free Labs
+              <FlaskConical size={14} />
+              Custody Labs &amp; Maintenance
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('feedback')}
+              onClick={() => onNavigate('bookings')}
               className="px-3.5 py-2 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs flex items-center gap-1.5 cursor-pointer"
             >
-              <MessageSquareText size={14} />
-              Report Equipment Maintenance
+              <Clock size={14} />
+              Scheduled Lab Bookings
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('availability')}
+              className="px-3.5 py-2 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Building2 size={14} />
+              Facility Availability
             </button>
           </div>
         </div>
@@ -16950,32 +19037,16 @@ function LabTechOverviewDeck({
                     Coordinator: {b.coordinator_name}
                   </p>
                 </div>
-                <div className="mt-3 pt-2.5 border-t border-[#edf2f1] dark:border-[#124349] flex items-center gap-2">
+                <div className="mt-3 pt-2.5 border-t border-[#edf2f1] dark:border-[#124349] flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300">
+                    Awaiting HOD / Dean Approval
+                  </span>
                   <button
                     type="button"
-                    onClick={async () => {
-                      await backendFetch(`/api/v1/laboratories/bookings/${b.booking_id}/approval`, {
-                        method: 'PUT',
-                        body: JSON.stringify({ action: 'APPROVE' }),
-                      })
-                      bookingsRes.retry()
-                    }}
-                    className="flex-1 py-1.5 rounded-lg bg-[#eaf5f0] text-[#1b6d53] text-xs font-bold hover:bg-[#d9ece4] transition cursor-pointer"
+                    onClick={() => onNavigate('bookings')}
+                    className="py-1 px-2.5 rounded-lg border border-[#d6dfde] dark:border-[#124349] text-[#08747c] dark:text-[#55d6dc] text-[11px] font-semibold hover:bg-[#ebf7f6] dark:hover:bg-[#0a353b] transition cursor-pointer"
                   >
-                    Confirm Booking
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await backendFetch(`/api/v1/laboratories/bookings/${b.booking_id}/approval`, {
-                        method: 'PUT',
-                        body: JSON.stringify({ action: 'REJECT' }),
-                      })
-                      bookingsRes.retry()
-                    }}
-                    className="py-1.5 px-3 rounded-lg bg-[#faefec] text-[#913b2c] text-xs font-bold hover:bg-[#f5e0da] transition cursor-pointer"
-                  >
-                    Reject
+                    Inspect in Bookings
                   </button>
                 </div>
               </div>
@@ -17033,10 +19104,11 @@ function DeanOverviewDeck({
     if (mySchool) setSelectedSchool(mySchool.school_id)
   }, [mySchool?.school_id])
 
+  const activeDeanSchool = mySchool?.school_id || user.schoolId || (selectedSchool !== 'ALL' ? selectedSchool : '')
   const liveClassesRes = useLiveResource<{
     success: boolean
     data: Array<any>
-  }>(`/api/v1/availability/live-classes?day=${clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day}&period=${clockState.period || 1}`)
+  }>(`/api/v1/availability/live-classes?day=${clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day}&period=${clockState.period || 1}${activeDeanSchool ? `&school=${encodeURIComponent(activeDeanSchool)}` : ''}`)
 
   const pendingLabsRes = useLiveResource<{
     success: boolean
@@ -17678,12 +19750,13 @@ function ResourceScreen({
     period?: number,
     duration: number = 1,
     labId?: string | null,
-    screenOverride?: AcademicScreen
+    screenOverride?: AcademicScreen,
+    bookingDateOverride?: string
   ) => {
     const targetScreen = screenOverride || (screen === 'labs' ? 'labs' : 'availability')
     const activeDay = day || (clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day)
     const activePeriod = period || clockState.period || 1
-    const bookingDate = nextDateForDay(activeDay)
+    const bookingDate = bookingDateOverride || nextDateForDay(activeDay)
     if (targetScreen === 'labs') {
       setBookingPrefill({
         screenOverride: 'labs',
@@ -17712,17 +19785,54 @@ function ResourceScreen({
     setModalOpen(true)
   }
 
+  const isStudentView = user.role === 'STUDENT'
+  const headerInfo =
+    screen === 'bookings' && isStudentView
+      ? {
+          kicker: 'Student Portal · Personal Requests',
+          title: 'My Laboratory Requests & History',
+          subtitle: 'Track your personal laboratory booking requests, HOD approval status, and completed sessions',
+          action: 'Book a Laboratory',
+        }
+      : screen === 'bookings' && ['TEACHING_STAFF', 'COORDINATOR', 'NON_TEACHING_STAFF'].includes(user.role)
+        ? {
+            kicker: 'Laboratory Reservations',
+            title: user.role === 'NON_TEACHING_STAFF' ? 'Upcoming Lab Reservations & History' : 'My Laboratory Booking Requests',
+            subtitle: 'View and manage your laboratory reservations and status updates',
+            action: 'Book a Laboratory',
+          }
+        : screen === 'labs' && isStudentView
+          ? {
+              kicker: 'Student Portal · Laboratory Hub',
+              title: 'Laboratory & Practicals Hub',
+              subtitle: 'Real-time laboratory dashboard, availability finder, booking calendar, and period-wise reservations',
+              action: 'Book a Laboratory',
+            }
+          : screen === 'overview' && isStudentView
+            ? {
+                kicker: 'Student Portal',
+                title: 'Student Academic Dashboard',
+                subtitle: 'Your enrolled cohort schedule, period-wise classes, accessible laboratories, and personal requests',
+                action: screenCopy[screen].action,
+              }
+            : {
+                kicker: 'Institutional Operations',
+                title: screenCopy[screen].title,
+                subtitle: screenCopy[screen].subtitle,
+                action: screenCopy[screen].action,
+              }
+
   return (
     <div key={screen} className="space-y-3.5 sm:space-y-4 view-enter">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <span className="text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] tracking-wide uppercase">
-            Institutional Operations
+            {headerInfo.kicker}
           </span>
           <h1 className="mt-0.5 text-xl sm:text-2xl font-bold tracking-tight text-[#003135] dark:text-[#55d6dc]">
-            {screenCopy[screen].title}
+            {headerInfo.title}
           </h1>
-          <p className="mt-0.5 text-xs text-[#647376] dark:text-[#8ea5a3] max-w-2xl">{screenCopy[screen].subtitle}</p>
+          <p className="mt-0.5 text-xs text-[#647376] dark:text-[#8ea5a3] max-w-2xl">{headerInfo.subtitle}</p>
         </div>
 
         {canMutate && (
@@ -17738,7 +19848,7 @@ function ResourceScreen({
             className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#024950] px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-[#003135] active:scale-98 transition shrink-0 cursor-pointer"
           >
             <Plus size={15} />
-            {screenCopy[screen].action}
+            {headerInfo.action}
           </button>
         )}
       </div>
@@ -17766,7 +19876,7 @@ function ResourceScreen({
         retry={resource.retry}
       />
 
-      {['availability', 'labs', 'people', 'recommendations'].includes(screen) && (
+      {['availability', 'people', 'recommendations'].includes(screen) && (
         <OperatingBellSimulatorRail
           currentPeriod={baseClockState.period}
           simulatedPeriod={simulatedPeriod}
@@ -17786,6 +19896,16 @@ function ResourceScreen({
         />
       ) : resource.loading && !resource.data ? (
         <LoadingSkeleton />
+      ) : screen === 'my_timetable' ? (
+        user.role === 'STUDENT' ? (
+          <StudentAcademicView user={user} clockState={clockState} />
+        ) : (
+          <FacultyScheduleView user={user} clockState={clockState} />
+        )
+      ) : screen === 'faculty_navigator' ? (
+        <FacultyNavigatorView user={user} clockState={clockState} />
+      ) : screen === 'notifications' ? (
+        <NotificationsScreenView user={user} onNavigate={onNavigate} />
       ) : screen === 'availability' ? (
         <FacilityAvailabilityHub
           user={user}
@@ -17799,7 +19919,7 @@ function ResourceScreen({
           clockState={clockState}
           records={normalized?.data ?? []}
           onNavigate={onNavigate}
-          onOpenBooking={(labId, day, p, dur) => openPrefilledBooking(labId, day, p, dur ?? 1, labId, 'labs')}
+          onOpenBooking={(labId, day, p, dur, bDate) => openPrefilledBooking(labId, day, p, dur ?? 1, labId, 'labs', bDate)}
         />
       ) : screen === 'people' ? (
         <FacultyDirectoryTableView
@@ -18007,7 +20127,7 @@ function ContinuousLabBookingDialog({
     }
   }>(needs('rooms') ? `/api/v1/timetables/hierarchy${school ? `?school=${encodeURIComponent(school)}` : ''}` : null)
   const labsRes = useLiveResource<{
-    data: Array<{ lab_id: string; name: string; department_id: string; capacity: number; room_id: string }>
+    data: Array<{ lab_id: string; name: string; department_id: string; capacity: number; room_id: string; incharge_name?: string }>
   }>(
     needs('laboratories')
       ? `/api/v1/laboratories?scope=ALL${school ? `&school=${encodeURIComponent(school)}` : ''}`
@@ -18060,6 +20180,38 @@ function ContinuousLabBookingDialog({
       : null,
   )
 
+  const isLabBookingFlow = screen === 'labs' || screen === 'bookings'
+  const selectedLabId = values.laboratoryId || values.lab_id || ''
+  const selectedBookingDate = values.booking_date || new Date().toLocaleDateString('en-CA')
+  const selectedBookingDay = values.day_of_week || 'MONDAY'
+  const selectedBookingPeriod = values.period_index || '1'
+
+  const selectedLabMeta = useMemo(
+    () => (labsRes.data?.data ?? []).find((l) => l.lab_id === selectedLabId) ?? null,
+    [labsRes.data, selectedLabId]
+  )
+
+  const bookingSlotAvailRes = useLiveResource<{
+    data: { facilities?: any[] }
+  }>(
+    isLabBookingFlow && selectedLabId
+      ? `/api/v1/availability?type=LABORATORY&date=${encodeURIComponent(selectedBookingDate)}&day=${encodeURIComponent(selectedBookingDay)}&period=${encodeURIComponent(selectedBookingPeriod)}`
+      : null,
+  )
+
+  const bookingFacNavRes = useLiveResource<{
+    data: {
+      dayOfWeek?: string
+      periodIndex?: number | null
+      scheduleEntries?: Array<{ faculty_name: string; subject_code: string; subject_name: string; section_name?: string; is_substituted?: boolean; assigned_laboratory?: string | null }>
+      availableFaculty?: Array<{ full_name: string; designation?: string; department_id?: string }>
+    }
+  }>(
+    isLabBookingFlow && selectedLabId
+      ? `/api/v1/timetables/faculty-navigator?day=${encodeURIComponent(selectedBookingDay)}&period=${encodeURIComponent(selectedBookingPeriod)}&department=${encodeURIComponent(selectedLabMeta?.department_id || user.departmentId || 'CSE')}`
+      : null,
+  )
+
   const allowedDepts = useMemo(() => {
     if (scopedDept) return new Set([scopedDept])
     if (user.role === 'DEAN') {
@@ -18071,6 +20223,17 @@ function ContinuousLabBookingDialog({
 
   const inScope = (dept?: string | null) => !allowedDepts || (dept ? allowedDepts.has(dept) : true)
 
+  const selectedLabLiveStatus = useMemo(() => {
+    if (!selectedLabId) return null
+    const list = bookingSlotAvailRes.data?.data?.facilities || []
+    return list.find((f) => String(f.lab_id || f.facility_id || '') === selectedLabId) || null
+  }, [bookingSlotAvailRes.data, selectedLabId])
+
+  const isSlotBlocked =
+    isLabBookingFlow &&
+    Boolean(selectedLabLiveStatus) &&
+    ['OCCUPIED', 'UNAVAILABLE', 'UNDER_MAINTENANCE', 'EVENT'].includes(String(selectedLabLiveStatus?.status || '').toUpperCase())
+
   // Date fields need a concrete value on mount so the payload is never empty;
   // prefilled values (e.g. from Master Weekly Schedule click) always take precedence.
   useEffect(() => {
@@ -18078,9 +20241,22 @@ function ContinuousLabBookingDialog({
     for (const f of fields) {
       if (f.type === 'date') seeded[f.name] = new Date().toLocaleDateString('en-CA')
     }
+    if (screen === 'calendar' && scopedDept) {
+      seeded.department_id = scopedDept
+    }
+    if (screen === 'labs' || screen === 'bookings') {
+      const todayIso = new Date().toLocaleDateString('en-CA')
+      const dayIdx = new Date(`${todayIso}T12:00:00`).getDay()
+      const days = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY']
+      seeded.booking_date = todayIso
+      seeded.day_of_week = dayIdx === 0 ? 'MONDAY' : (days[dayIdx] || 'MONDAY')
+      seeded.period_index = '1'
+      seeded.duration_periods = '1'
+      seeded.booking_type = 'WORKSHOP'
+    }
     setValues((prev) => ({ ...seeded, ...prev, ...(initialValues || {}) }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen, initialValues])
+  }, [screen, initialValues, scopedDept])
 
   if (!contract) return null
 
@@ -18112,10 +20288,12 @@ function ContinuousLabBookingDialog({
   const buildOptions = (source: MutationFieldSource): SourceOption[] => {
     switch (source) {
       case 'departments':
-        return (departmentsRes.data?.data ?? []).map((d) => ({
-          value: d.department_id,
-          label: `${d.department_id} — ${d.name}`,
-        }))
+        return (departmentsRes.data?.data ?? [])
+          .filter((d) => inScope(d.department_id))
+          .map((d) => ({
+            value: d.department_id,
+            label: `${d.department_id} — ${d.name}`,
+          }))
       case 'sections':
         return sections
           .filter((s) => inScope(s.department_id))
@@ -18304,11 +20482,86 @@ function ContinuousLabBookingDialog({
         </header>
 
         <form onSubmit={handleFormSubmit} className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+          {isLabBookingFlow && (
+            <div className="space-y-3">
+              {/* Guided Step Indicator */}
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-[#f7fbfb] dark:bg-[#042024] px-3 py-2 text-[10px] font-bold">
+                {[
+                  { label: '1. Select Lab', done: Boolean(selectedLabId) },
+                  { label: '2. Date & Period', done: Boolean(values.booking_date && values.period_index) },
+                  { label: '3. Faculty Check', done: Boolean(selectedLabId && bookingFacNavRes.data?.data) },
+                  { label: '4. Purpose', done: Boolean((values.title || '').trim()) },
+                  { label: '5. Submit', done: false },
+                ].map((step, idx) => (
+                  <span
+                    key={step.label}
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 ${
+                      step.done
+                        ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                        : 'bg-white dark:bg-[#062327] text-[#526164] dark:text-[#8ea5a3] border border-[#dce4e3] dark:border-[#124349]'
+                    }`}
+                  >
+                    {idx > 0 && <span className="sr-only">Step</span>}
+                    {step.label}
+                  </span>
+                ))}
+              </div>
+
+              {/* Live Availability & Faculty Navigator Panel */}
+              {selectedLabId && (
+                <div className="rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] p-3 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold text-[#003135] dark:text-[#e0f2fe]">
+                        {selectedLabMeta ? `${selectedLabMeta.name} (${selectedLabMeta.capacity} seats)` : selectedLabId}
+                      </span>
+                      <span className="block text-[11px] text-[#647376] dark:text-[#8ea5a3]">
+                        {selectedBookingDate} · {selectedBookingDay} · Period P{selectedBookingPeriod}
+                      </span>
+                    </div>
+                    {selectedLabLiveStatus && (
+                      <span
+                        className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded ${
+                          String(selectedLabLiveStatus.status).toUpperCase() === 'AVAILABLE'
+                            ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                            : String(selectedLabLiveStatus.status).toUpperCase() === 'PENDING_APPROVAL'
+                              ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300'
+                              : 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300'
+                        }`}
+                      >
+                        {String(selectedLabLiveStatus.status || 'AVAILABLE').replaceAll('_', ' ')}
+                      </span>
+                    )}
+                  </div>
+
+                  {isSlotBlocked && (
+                    <div className="rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 px-2.5 py-1.5 text-[11px] font-medium text-red-700 dark:text-red-300">
+                      This laboratory is unavailable at {selectedBookingDay} Period P{selectedBookingPeriod} on {selectedBookingDate} ({String(selectedLabLiveStatus?.status || '').replaceAll('_', ' ')}). Choose another period, date, or lab.
+                    </div>
+                  )}
+
+                  {bookingFacNavRes.data?.data && (
+                    <div className="pt-1.5 border-t border-[#edf2f1] dark:border-[#124349] text-[11px] text-[#526164] dark:text-[#9cb8b5] flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        <strong>In-Charge:</strong> {selectedLabMeta?.incharge_name || `${selectedLabMeta?.department_id || 'Department'} Lab Custodian`}
+                      </span>
+                      <span>
+                        <strong>Faculty Available P{selectedBookingPeriod}:</strong>{' '}
+                        {bookingFacNavRes.data.data.availableFaculty?.length ?? 0} free ·{' '}
+                        {bookingFacNavRes.data.data.scheduleEntries?.length ?? 0} teaching
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {initialValues && Object.keys(initialValues).length > 0 && (
             <div className="rounded-xl border border-[#c3e2df] dark:border-[#2e4656] bg-[#eef8f7] dark:bg-[#1f3240] px-3.5 py-2.5 text-xs text-[#003135] dark:text-[#38e0d2] flex items-center gap-2">
               <CheckCircle2 size={15} className="shrink-0 text-[#08747c] dark:text-[#38e0d2]" />
               <span>
-                <strong>Slot Prefilled:</strong> Facility, Day, Period &amp; Date have been automatically populated from your selected slot. Add an event title and submit.
+                <strong>Slot Prefilled:</strong> Facility, Day, Period &amp; Date have been automatically populated from your selected slot. Add a purpose/title and submit.
               </span>
             </div>
           )}
@@ -18337,11 +20590,19 @@ function ContinuousLabBookingDialog({
                   })
               const loading = isLiveSelect ? sourceLoading(field.source as MutationFieldSource) : false
               const wide = field.type === 'textarea' || isLiveSelect
+              const isCalendarDeptField = screen === 'calendar' && field.name === 'department_id'
+              const isRequired = Boolean(field.required || (isCalendarDeptField && user.role === 'DEAN'))
+              const isDeptLocked = isCalendarDeptField && Boolean(scopedDept)
+              const resolvedLabel = isCalendarDeptField
+                ? (user.role === 'SUPER_ADMIN'
+                    ? 'Department Scope (optional — leave blank for Campus Wide)'
+                    : 'Target Department Scope')
+                : field.label
 
               return (
                 <div key={field.name} className={wide ? 'sm:col-span-2' : ''}>
                   <label className={FORM_LABEL_CLASS}>
-                    {field.label} {field.required && '*'}
+                    {resolvedLabel} {isRequired && '*'}
                   </label>
 
                   {isSectionCascade ? (
@@ -18353,12 +20614,12 @@ function ContinuousLabBookingDialog({
                       allowedDepts={allowedDepts}
                       loading={loading}
                       fieldName={field.name}
-                      required={field.required}
+                      required={isRequired}
                     />
                   ) : field.type === 'textarea' ? (
                     <textarea
                       name={field.name}
-                      required={field.required}
+                      required={isRequired}
                       rows={3}
                       value={values[field.name] ?? ''}
                       onChange={(e) => setFieldValue(field.name, e.target.value)}
@@ -18368,7 +20629,7 @@ function ContinuousLabBookingDialog({
                     <input
                       name={field.name}
                       type="date"
-                      required={field.required}
+                      required={isRequired}
                       value={values[field.name] ?? new Date().toLocaleDateString('en-CA')}
                       onChange={(e) => setFieldValue(field.name, e.target.value)}
                       className={FORM_INPUT_CLASS}
@@ -18376,8 +20637,8 @@ function ContinuousLabBookingDialog({
                   ) : isSelect ? (
                     <select
                       name={field.name}
-                      required={field.required}
-                      disabled={loading || (isLiveSelect && options.length === 0)}
+                      required={isRequired}
+                      disabled={loading || isDeptLocked || (isLiveSelect && options.length === 0)}
                       value={values[field.name] ?? ''}
                       onChange={(e) => setFieldValue(field.name, e.target.value)}
                       className={FORM_INPUT_CLASS}
@@ -18385,9 +20646,11 @@ function ContinuousLabBookingDialog({
                       <option value="">
                         {loading
                           ? 'Loading options…'
-                          : isLiveSelect && options.length === 0
-                            ? 'No records available for your scope'
-                            : 'Select an option'}
+                          : isCalendarDeptField && user.role === 'SUPER_ADMIN'
+                            ? 'Campus Wide (All Autonomous Departments)'
+                            : isLiveSelect && options.length === 0
+                              ? 'No records available for your scope'
+                              : 'Select an option'}
                       </option>
                       {options.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -18443,7 +20706,7 @@ function ContinuousLabBookingDialog({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || isSlotBlocked}
               className={FORM_SUBMIT_BTN_CLASS}
             >
               {submitting && <LoaderCircle size={14} className="animate-spin" />}
@@ -18655,6 +20918,8 @@ function ProfileScreen({ user }: { user: BackendUser }) {
 const pathToScreen: Record<string, AcademicScreen | 'profile'> = {
   '/': 'overview',
   '/overview': 'overview',
+  '/my-timetable': 'my_timetable',
+  '/faculty-navigator': 'faculty_navigator',
   '/timetable': 'overview',
   '/availability': 'availability',
   '/labs': 'labs',
@@ -18668,6 +20933,7 @@ const pathToScreen: Record<string, AcademicScreen | 'profile'> = {
   '/recommendations': 'recommendations',
   '/users': 'users',
   '/feedback': 'feedback',
+  '/notifications': 'notifications',
   '/ingestion': 'ingestion',
   '/telemetry': 'telemetry',
   '/profile': 'profile',
@@ -18675,6 +20941,8 @@ const pathToScreen: Record<string, AcademicScreen | 'profile'> = {
 
 const screenToPath: Record<string, string> = {
   overview: '/overview',
+  my_timetable: '/my-timetable',
+  faculty_navigator: '/faculty-navigator',
   timetable: '/overview',
   availability: '/availability',
   labs: '/labs',
@@ -18687,6 +20955,7 @@ const screenToPath: Record<string, string> = {
   recommendations: '/recommendations',
   users: '/users',
   feedback: '/feedback',
+  notifications: '/notifications',
   ingestion: '/ingestion',
   telemetry: '/telemetry',
   profile: '/profile',
@@ -18695,7 +20964,15 @@ const screenToPath: Record<string, string> = {
 const screenMeta: Record<string, { title: string; desc: string }> = {
   overview: {
     title: 'Live Campus Overview | GMRITDU Academic Platform',
-    desc: 'Real-time active class sessions and facility utilization across 9 autonomous engineering departments.',
+    desc: 'Real-time active class sessions and facility utilization across academic cohorts.',
+  },
+  my_timetable: {
+    title: 'My Academic Timetable | GMRITDU Academic Platform',
+    desc: 'Cohort-scoped weekly schedule, practical subjects, and assigned instructors.',
+  },
+  faculty_navigator: {
+    title: 'Period-Wise Faculty Navigator | GMRITDU Academic Platform',
+    desc: 'Period-wise faculty schedule lookup integrated with classrooms, practical labs, and availability.',
   },
   availability: {
     title: 'Facility & Lab Vacancy Hub | GMRITDU Academic Platform',
@@ -18749,6 +21026,10 @@ const screenMeta: Record<string, { title: string; desc: string }> = {
     title: 'Campus Feedback & Issue Reports | GMRITDU',
     desc: 'Institutional feedback tracking, classroom issue resolution, and system feature upgrades.',
   },
+  notifications: {
+    title: 'My Notifications & Alerts | GMRITDU',
+    desc: 'Personal laboratory booking approvals, schedule updates, and system notifications.',
+  },
   ingestion: {
     title: 'Timetable Upload & Publishing | GMRITDU',
     desc: 'Departmental timetable document review, conflict checking, and live schedule publishing.',
@@ -18792,9 +21073,12 @@ function Breadcrumbs({
 
 function InstitutionalFooter({
   onNavigate,
+  allowedScreens,
 }: {
   onNavigate: (s: AcademicScreen | 'profile') => void
+  allowedScreens?: AcademicScreen[]
 }) {
+  const canSee = (s: AcademicScreen) => !allowedScreens || allowedScreens.includes(s)
   return (
     <footer className="mt-16 border-t border-[#dce4e3] dark:border-[#124349] pt-8 pb-12 text-[#647376] dark:text-[#8ea5a3] no-print">
       <div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
@@ -18818,20 +21102,20 @@ function InstitutionalFooter({
         <div>
           <h4 className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe] uppercase tracking-wider mb-3">Academic Navigation</h4>
           <ul className="space-y-2 text-xs">
-            <li><button type="button" onClick={() => onNavigate('overview')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Campus Overview</button></li>
-            <li><button type="button" onClick={() => onNavigate('availability')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Facility Vacancy Hub</button></li>
-            <li><button type="button" onClick={() => onNavigate('labs')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Laboratories Registry</button></li>
-            <li><button type="button" onClick={() => onNavigate('departments')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Autonomous Departments</button></li>
+            <li><button type="button" onClick={() => onNavigate('overview')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Overview</button></li>
+            {canSee('availability') && <li><button type="button" onClick={() => onNavigate('availability')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Facility Vacancy Hub</button></li>}
+            {canSee('labs') && <li><button type="button" onClick={() => onNavigate('labs')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Laboratories Registry</button></li>}
+            {canSee('departments') && <li><button type="button" onClick={() => onNavigate('departments')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Autonomous Departments</button></li>}
           </ul>
         </div>
 
         <div>
           <h4 className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe] uppercase tracking-wider mb-3">Operations & Governance</h4>
           <ul className="space-y-2 text-xs">
-            <li><button type="button" onClick={() => onNavigate('calendar')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Academic Calendar & Exams</button></li>
-            <li><button type="button" onClick={() => onNavigate('bookings')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Laboratory Reservations</button></li>
-            <li><button type="button" onClick={() => onNavigate('telemetry')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">System Health &amp; Integrity</button></li>
-            <li><button type="button" onClick={() => onNavigate('feedback')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Campus Issue Reports</button></li>
+            {canSee('calendar') && <li><button type="button" onClick={() => onNavigate('calendar')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Academic Calendar & Exams</button></li>}
+            {canSee('bookings') && <li><button type="button" onClick={() => onNavigate('bookings')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Laboratory Reservations</button></li>}
+            {canSee('telemetry') && <li><button type="button" onClick={() => onNavigate('telemetry')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">System Health &amp; Integrity</button></li>}
+            {canSee('feedback') && <li><button type="button" onClick={() => onNavigate('feedback')} className="hover:text-[#08747c] dark:hover:text-[#55d6dc] transition cursor-pointer">Campus Issue Reports</button></li>}
           </ul>
         </div>
 
@@ -18869,7 +21153,7 @@ function InstitutionalFooter({
 
 export function OperationsApp({ user }: { user: BackendUser }) {
   return (
-    <InstitutionalDirectoryProvider>
+    <InstitutionalDirectoryProvider user={user}>
       <OperationsAppShell user={user} />
     </InstitutionalDirectoryProvider>
   )
@@ -19055,7 +21339,15 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
     showToast(`Switched to ${nextDark ? 'Dark' : 'Light'} institutional theme`)
   }
 
-  const navItems = roleNavigation[user.role].map((id) => navCatalog[id])
+  const navItems = roleNavigation[user.role].map((id) => ({
+    ...navCatalog[id],
+    label: getRoleNavItemLabel(id, user.role, navCatalog[id].label),
+  }))
+  const navGroups = useMemo(() => getRoleNavGroups(user.role, navItems), [user.role, navItems])
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  const toggleNavGroup = (key: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
 
   const noticesResource = useLiveResource<{
     success: boolean
@@ -19076,6 +21368,7 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
   })
 
   useEffect(() => {
+    if (user.role === 'STUDENT') return
     let mounted = true
     const checkTelemetry = async () => {
       try {
@@ -19209,9 +21502,12 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
     if (!globalSearch.trim()) return []
     const q = globalSearch.trim().toLowerCase()
     const aliases: Record<string, string> = {
-      labs: 'labs practicals laboratory',
+      my_timetable: 'timetable classes subjects schedule section',
+      faculty_navigator: 'faculty navigator teachers instructor period',
+      labs: 'labs practicals laboratory free finder',
       availability: 'rooms halls seminar spaces free faculty',
-      bookings: 'approvals reservations lab bookings',
+      bookings: 'approvals reservations lab bookings my requests',
+      notifications: 'alerts notices notifications',
       telemetry: 'health system telemetry audit',
       people: 'faculty staff workload',
       substitutions: 'subs leave substitution',
@@ -19314,7 +21610,8 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
             </div>
           </div>
 
-          {/* Continuous Live Telemetry Heartbeat Pill */}
+          {/* Continuous Live Telemetry Heartbeat Pill (governors & institutional staff only) */}
+          {user.role !== 'STUDENT' && (
           <button
             type="button"
             onClick={() => allowedScreens.includes('telemetry') && handleNavigate('telemetry')}
@@ -19334,6 +21631,7 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
               Live Telemetry
             </span>
           </button>
+          )}
 
           <button
             type="button"
@@ -19498,34 +21796,55 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
           </strong>
         </div>
 
-        <nav aria-label="Workspace modules" className="flex-1 space-y-1 overflow-y-auto">
-          {navItems.map(({ id, label, icon: NavIcon }) => (
-            <button
-              key={id}
-              onClick={() => handleNavigate(id)}
-              aria-current={activeScreen === id ? 'page' : undefined}
-              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#55d6dc] ${
-                activeScreen === id
-                  ? 'bg-[#0b5055] dark:bg-[#155059] dark:border dark:border-[#38e0d2]/40 text-white shadow-xs font-semibold'
-                  : 'text-[#b7ced0] hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <NavIcon size={16} aria-hidden="true" />
-              <span className="truncate">{label}</span>
-            </button>
-          ))}
+        <nav aria-label="Workspace modules" className="flex-1 space-y-2.5 overflow-y-auto pr-0.5">
+          {navGroups.map((group) => {
+            const isCollapsed = Boolean(collapsedGroups[group.key]) && !group.items.some((i) => i.id === activeScreen)
+            return (
+              <div key={group.key} className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => toggleNavGroup(group.key)}
+                  className="flex w-full items-center justify-between px-2.5 py-1 text-[10px] font-bold tracking-wider uppercase text-[#8ab4b7] hover:text-white transition cursor-pointer"
+                >
+                  <span>{group.title}</span>
+                  <ChevronDown size={12} className={`transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
+                </button>
+                {!isCollapsed && (
+                  <div className="space-y-0.5">
+                    {group.items.map(({ id, label, icon: NavIcon }) => (
+                      <button
+                        key={id}
+                        onClick={() => handleNavigate(id)}
+                        aria-current={activeScreen === id ? 'page' : undefined}
+                        className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#55d6dc] cursor-pointer ${
+                          activeScreen === id
+                            ? 'bg-[#0b5055] dark:bg-[#155059] dark:border dark:border-[#38e0d2]/40 text-white shadow-xs font-semibold'
+                            : 'text-[#b7ced0] hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        <NavIcon size={16} aria-hidden="true" />
+                        <span className="truncate">{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
         </nav>
 
-        {/* Live Telemetry Streaming Status Badge */}
-        <div className="my-2.5 px-3 py-2 rounded-xl bg-black/25 border border-white/10 flex items-center justify-between text-[11px]">
-          <span className="flex items-center gap-2 text-[#9bbec0]">
-            <span className={`h-2 w-2 rounded-full ${telemetryHeartbeat.healthy ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-            Live Telemetry
-          </span>
-          <span className="font-mono text-[10px] font-bold text-[#55d6dc]">
-            {telemetryHeartbeat.healthy ? 'STREAMING' : 'CONNECTING'}
-          </span>
-        </div>
+        {/* Live Telemetry Streaming Status Badge (governors & staff only) */}
+        {user.role !== 'STUDENT' && (
+          <div className="my-2.5 px-3 py-2 rounded-xl bg-black/25 border border-white/10 flex items-center justify-between text-[11px]">
+            <span className="flex items-center gap-2 text-[#9bbec0]">
+              <span className={`h-2 w-2 rounded-full ${telemetryHeartbeat.healthy ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+              Live Telemetry
+            </span>
+            <span className="font-mono text-[10px] font-bold text-[#55d6dc]">
+              {telemetryHeartbeat.healthy ? 'STREAMING' : 'CONNECTING'}
+            </span>
+          </div>
+        )}
 
         <div className="border-t border-white/10 pt-3 space-y-1">
           <button
@@ -19636,17 +21955,19 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-[#edf2f1] dark:border-[#2e4656]">
-              <button
-                type="button"
-                onClick={() => {
-                  setSupportModalOpen(false)
-                  if (allowedScreens.includes('feedback')) handleNavigate('feedback')
-                }}
-                className={FORM_SUBMIT_BTN_CLASS}
-              >
-                <MessageSquareText size={13} />
-                Log Ticket in Portal
-              </button>
+              {allowedScreens.includes('feedback') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSupportModalOpen(false)
+                    handleNavigate('feedback')
+                  }}
+                  className={FORM_SUBMIT_BTN_CLASS}
+                >
+                  <MessageSquareText size={13} />
+                  Log Ticket in Portal
+                </button>
+              )}
               <a
                 href="mailto:timetable.support@gmrit.edu.in"
                 className={FORM_CANCEL_BTN_CLASS}

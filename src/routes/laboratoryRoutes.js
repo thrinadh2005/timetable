@@ -10,7 +10,7 @@ const {
   deleteLaboratory
 } = require('../services/laboratoryService');
 const { requireAuth, requireRole } = require('../middleware/auth');
-const { getDeanSchoolScope } = require('../services/departmentService');
+const { getDeanSchoolScope, assertDepartmentScope } = require('../services/departmentService');
 
 router.get('/', async (req, res) => {
   try {
@@ -49,44 +49,32 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Admin Facility Management: Create Laboratory
-router.post('/', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), async (req, res) => {
+// Admin / Dean / HOD Facility Management: Create Laboratory
+router.post('/', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
   try {
     const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
-    const targetDept = String(req.body.department_id || req.user.departmentId || 'CSE').trim().toUpperCase();
-    if (req.user.role === 'DEPT_ADMIN' && req.user.departmentId && targetDept !== String(req.user.departmentId).trim().toUpperCase()) {
-      return res.status(403).json({
-        success: false,
-        error: 'OUT_OF_DEPARTMENT',
-        message: 'Forbidden: Department Heads may only create laboratories within their own department.'
-      });
-    }
-    const lab = await createLaboratory({ ...req.body, department_id: targetDept }, req.user, ip);
+    const rawDept = req.body.department_id || req.body.departmentId || (req.user.role === 'DEPT_ADMIN' ? req.user.departmentId : null);
+    const targetDept = rawDept ? String(rawDept).trim().toUpperCase() : null;
+    await assertDepartmentScope(req.user, targetDept, 'Forbidden: Cannot create a laboratory outside your authorized department or school scope.');
+    const lab = await createLaboratory({ ...req.body, department_id: targetDept || 'CSE' }, req.user, ip);
     res.status(201).json({
       success: true,
       message: `Laboratory '${lab.name}' created successfully.`,
       data: lab
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(err.status || 400).json({
       success: false,
-      error: 'CREATE_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : 'CREATE_FAILED',
       message: err.message
     });
   }
 });
 
-// Admin Facility Management: Update Laboratory & Capacity
-router.put('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), async (req, res) => {
+// Admin / Dean / HOD Facility Management: Update Laboratory & Capacity
+router.put('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
   try {
     const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
-    const existing = await getLaboratoryDetails(req.params.id);
-    if (!existing) {
-      return res.status(404).json({ success: false, error: 'NOT_FOUND', message: `Laboratory '${req.params.id}' was not found.` });
-    }
-    if (req.user.role === 'DEPT_ADMIN' && req.user.departmentId && String(existing.department_id).toUpperCase() !== String(req.user.departmentId).toUpperCase()) {
-      return res.status(403).json({ success: false, error: 'OUT_OF_DEPARTMENT', message: 'Forbidden: Cannot modify laboratories outside your department.' });
-    }
     const lab = await updateLaboratory(req.params.id, req.body, req.user, ip);
     res.json({
       success: true,
@@ -94,26 +82,19 @@ router.put('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), asyn
       data: lab
     });
   } catch (err) {
-    const isNotFound = err.message && err.message.includes('not found');
-    res.status(isNotFound ? 404 : 400).json({
+    const isNotFound = err.status === 404 || (err.message && err.message.includes('not found'));
+    res.status(err.status || (isNotFound ? 404 : 400)).json({
       success: false,
-      error: isNotFound ? 'NOT_FOUND' : 'UPDATE_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : isNotFound ? 'NOT_FOUND' : 'UPDATE_FAILED',
       message: err.message
     });
   }
 });
 
-// Admin Facility Management: Delete Laboratory
-router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), async (req, res) => {
+// Admin / Dean / HOD Facility Management: Delete Laboratory
+router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
   try {
     const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
-    const existing = await getLaboratoryDetails(req.params.id);
-    if (!existing) {
-      return res.status(404).json({ success: false, error: 'NOT_FOUND', message: `Laboratory '${req.params.id}' was not found.` });
-    }
-    if (req.user.role === 'DEPT_ADMIN' && req.user.departmentId && String(existing.department_id).toUpperCase() !== String(req.user.departmentId).toUpperCase()) {
-      return res.status(403).json({ success: false, error: 'OUT_OF_DEPARTMENT', message: 'Forbidden: Cannot delete laboratories outside your department.' });
-    }
     const result = await deleteLaboratory(req.params.id, req.user, ip);
     res.json({
       success: true,
@@ -121,17 +102,80 @@ router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN']), a
       data: result
     });
   } catch (err) {
-    const isNotFound = err.message && err.message.includes('not found');
-    res.status(isNotFound ? 404 : 400).json({
+    const isNotFound = err.status === 404 || (err.message && err.message.includes('not found'));
+    res.status(err.status || (isNotFound ? 404 : 400)).json({
       success: false,
-      error: isNotFound ? 'NOT_FOUND' : 'DELETE_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : isNotFound ? 'NOT_FOUND' : 'DELETE_FAILED',
       message: err.message
     });
   }
 });
 
 // Lab Assistant & Admin Bookings / Events
-const { createLabBooking, getLabBookings, deleteLabBooking, approveLabBooking, getPendingLabRequests } = require('../services/labBookingService');
+const {
+  createLabBooking,
+  getLabBookings,
+  getLabBookingById,
+  deleteLabBooking,
+  approveLabBooking,
+  getPendingLabRequests,
+  resolveBookingDepartmentId
+} = require('../services/labBookingService');
+
+// Logged-in User's Own Laboratory Requests (derives ownership strictly from JWT userId)
+router.get('/my-requests', requireAuth, async (req, res) => {
+  try {
+    const bookings = await getLabBookings(null, true, null, req.user.userId, null);
+    res.json({
+      success: true,
+      count: bookings.length,
+      data: bookings
+    });
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      error: 'SERVER_ERROR',
+      message: err.message
+    });
+  }
+});
+
+// IDOR-protected Single Booking Detail Lookup
+router.get('/bookings/:bookingId', requireAuth, async (req, res) => {
+  try {
+    const booking = await getLabBookingById(req.params.bookingId);
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        error: 'NOT_FOUND',
+        message: `Booking '${req.params.bookingId}' was not found.`
+      });
+    }
+    const isOwner = booking.booked_by_user_id === req.user.userId;
+    if (req.user.role === 'SUPER_ADMIN') {
+      return res.json({ success: true, data: booking });
+    }
+    if (['DEAN', 'DEPT_ADMIN'].includes(req.user.role)) {
+      const dept = booking.department_id || (await resolveBookingDepartmentId(booking));
+      await assertDepartmentScope(req.user, dept, 'Forbidden: Booking belongs to another department or school.');
+      return res.json({ success: true, data: booking });
+    }
+    if (!isOwner) {
+      return res.status(403).json({
+        success: false,
+        error: 'FORBIDDEN',
+        message: 'Access denied: You can only inspect your own laboratory booking requests.'
+      });
+    }
+    res.json({ success: true, data: booking });
+  } catch (err) {
+    res.status(err.status || 400).json({
+      success: false,
+      error: err.status === 403 ? 'FORBIDDEN' : 'SERVER_ERROR',
+      message: err.message
+    });
+  }
+});
 
 // Get pending lab requests for HOD/Dean approval workflow
 router.get('/pending-requests', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
@@ -214,9 +258,9 @@ router.put('/bookings/:bookingId/approval', requireAuth, requireRole(['SUPER_ADM
       message: result.message
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(err.status || 400).json({
       success: false,
-      error: 'APPROVAL_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : 'APPROVAL_FAILED',
       message: err.message
     });
   }
@@ -235,11 +279,30 @@ router.get('/incidents', requireAuth, async (req, res) => {
     `;
     const params = [];
 
-    // Role-based scoping: Non-teaching staff and HOD scoped to their department unless global admin/dean
-    const isGlobal = req.user.role === 'SUPER_ADMIN' || req.user.role === 'DEAN';
-    const effectiveDept = isGlobal ? (department || 'ALL') : (req.user.departmentId || 'CSE');
-
-    if (effectiveDept && effectiveDept !== 'ALL') {
+    // Role-based scoping: Super Admin global; Dean school-scoped; others department-scoped
+    if (req.user.role === 'SUPER_ADMIN') {
+      if (department && department !== 'ALL') {
+        params.push(department);
+        query += ` AND li.department_id = $${params.length}`;
+      }
+    } else if (req.user.role === 'DEAN') {
+      const deanScope = await getDeanSchoolScope(req.user.userId);
+      const allowedDepts = (deanScope && deanScope.departmentIds) || [];
+      const requested = department && department !== 'ALL' ? String(department).trim().toUpperCase() : null;
+      const filteredDepts = requested
+        ? allowedDepts.filter((d) => d === requested)
+        : allowedDepts;
+      if (filteredDepts.length === 0) {
+        query += ' AND 1 = 0';
+      } else {
+        const placeholders = filteredDepts.map((d) => {
+          params.push(d);
+          return `$${params.length}`;
+        });
+        query += ` AND li.department_id IN (${placeholders.join(', ')})`;
+      }
+    } else {
+      const effectiveDept = req.user.departmentId || 'CSE';
       params.push(effectiveDept);
       query += ` AND li.department_id = $${params.length}`;
     }
@@ -270,7 +333,7 @@ router.get('/incidents', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/incidents', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'NON_TEACHING_STAFF', 'TEACHING_STAFF']), async (req, res) => {
+router.post('/incidents', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR', 'NON_TEACHING_STAFF', 'TEACHING_STAFF']), async (req, res) => {
   try {
     const { lab_id, labId, incident_date, incident_time, severity, equipment_affected, description, photo_url } = req.body;
     const targetLabId = lab_id || labId;
@@ -337,7 +400,7 @@ router.post('/incidents', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN',
   }
 });
 
-router.patch('/incidents/:id/status', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'NON_TEACHING_STAFF']), async (req, res) => {
+router.patch('/incidents/:id/status', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'NON_TEACHING_STAFF']), async (req, res) => {
   try {
     const { status, resolution_notes } = req.body;
     const validStatuses = ['REPORTED', 'UNDER_INVESTIGATION', 'RESOLVED', 'CLOSED'];
@@ -350,9 +413,7 @@ router.patch('/incidents/:id/status', requireAuth, requireRole(['SUPER_ADMIN', '
     if (!existing) {
       return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Incident not found.' });
     }
-    if (req.user.role !== 'SUPER_ADMIN' && req.user.departmentId && String(existing.department_id).toUpperCase() !== String(req.user.departmentId).toUpperCase()) {
-      return res.status(403).json({ success: false, error: 'OUT_OF_DEPARTMENT', message: 'Forbidden: Incident belongs to another department.' });
-    }
+    await assertDepartmentScope(req.user, existing.department_id, 'Forbidden: Incident belongs to another department or school.');
 
     await db.run('UPDATE lab_incidents SET status = $1, resolution_notes = $2 WHERE incident_id = $3', [
       nextStatus,
@@ -365,9 +426,42 @@ router.patch('/incidents/:id/status', requireAuth, requireRole(['SUPER_ADMIN', '
       message: `Incident ${req.params.id} updated to ${nextStatus}.`
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(err.status || 400).json({
       success: false,
-      error: 'UPDATE_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : 'UPDATE_FAILED',
+      message: err.message
+    });
+  }
+});
+
+router.delete('/incidents/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'NON_TEACHING_STAFF']), async (req, res) => {
+  try {
+    const { db } = require('../config/database');
+    const existing = await db.get('SELECT * FROM lab_incidents WHERE incident_id = $1', [req.params.id]);
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        error: 'NOT_FOUND',
+        message: 'Incident not found.'
+      });
+    }
+    await assertDepartmentScope(
+      req.user,
+      existing.department_id,
+      'Forbidden: Incident belongs to another department or school.'
+    );
+
+    await db.run('DELETE FROM lab_incidents WHERE incident_id = $1', [req.params.id]);
+
+    res.json({
+      success: true,
+      message: `Incident ${req.params.id} deleted successfully.`,
+      data: { incidentId: req.params.id }
+    });
+  } catch (err) {
+    res.status(err.status || 400).json({
+      success: false,
+      error: err.status === 403 ? 'FORBIDDEN' : 'DELETE_FAILED',
       message: err.message
     });
   }
@@ -468,9 +562,9 @@ router.delete('/bookings/:bookingId', requireAuth, requireRole(['SUPER_ADMIN', '
       message: result.message
     });
   } catch (err) {
-    res.status(400).json({
+    res.status(err.status || 400).json({
       success: false,
-      error: 'CANCELLATION_FAILED',
+      error: err.status === 403 ? 'FORBIDDEN' : 'CANCELLATION_FAILED',
       message: err.message
     });
   }

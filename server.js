@@ -216,7 +216,7 @@ let server = null;
 if (require.main === module) {
   bootstrap()
     .then(() => {
-      server = app.listen(PORT, '0.0.0.0', () => {
+      server = app.listen(PORT, () => {
         console.log(`================================================================`);
         console.log(`  GMRITDU Timetable Management System Server is ONLINE`);
         console.log(`  Access URL:  http://localhost:${PORT}`);

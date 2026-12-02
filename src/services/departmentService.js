@@ -16,7 +16,7 @@ async function getSchools() {
   return db.all(query);
 }
 
-async function getAllDepartments(schoolId = null) {
+async function getAllDepartments(schoolId = null, departmentId = null) {
   let query = `
     SELECT 
       d.department_id,
@@ -42,10 +42,17 @@ async function getAllDepartments(schoolId = null) {
   `;
 
   const params = [];
-  if (schoolId) {
+  const clauses = [];
+  if (departmentId && String(departmentId).toUpperCase() !== 'ALL') {
+    params.push(String(departmentId).trim().toUpperCase());
+    clauses.push(`d.department_id = $${params.length}`);
+  } else if (schoolId && String(schoolId).toUpperCase() !== 'ALL') {
     // Executive Dean scope: only the departments governed by their school.
-    query += ' WHERE d.school_id = $1';
-    params.push(schoolId.toUpperCase());
+    params.push(String(schoolId).trim().toUpperCase());
+    clauses.push(`d.school_id = $${params.length}`);
+  }
+  if (clauses.length > 0) {
+    query += ` WHERE ${clauses.join(' AND ')}`;
   }
   query += ' ORDER BY d.department_id ASC';
 
@@ -79,6 +86,44 @@ async function getDeanSchoolScope(userId) {
     schoolId: assignment.school_id,
     departmentIds: await getSchoolDepartments(assignment.school_id)
   };
+}
+
+/**
+ * Enforces institutional governance scope for non-Super-Admin roles.
+ * SUPER_ADMIN has global access; DEAN is scoped to departments inside their assigned school;
+ * single-department roles are scoped to `user.departmentId`. Throws a 403 error if denied.
+ */
+async function assertDepartmentScope(
+  user,
+  targetDepartmentId,
+  errorMessage = 'Access denied: Target resource belongs to another department or school.'
+) {
+  if (!user) {
+    const err = new Error('Authentication required.');
+    err.status = 401;
+    throw err;
+  }
+  if (user.role === 'SUPER_ADMIN') return true;
+
+  const deptUpper = targetDepartmentId ? String(targetDepartmentId).trim().toUpperCase() : null;
+
+  if (user.role === 'DEAN') {
+    const scope = await getDeanSchoolScope(user.userId);
+    if (!scope || !deptUpper || !scope.departmentIds.includes(deptUpper)) {
+      const err = new Error(errorMessage);
+      err.status = 403;
+      throw err;
+    }
+    return true;
+  }
+
+  const userDeptUpper = user.departmentId ? String(user.departmentId).trim().toUpperCase() : null;
+  if (!deptUpper || !userDeptUpper || deptUpper !== userDeptUpper) {
+    const err = new Error(errorMessage);
+    err.status = 403;
+    throw err;
+  }
+  return true;
 }
 
 async function getDepartmentById(deptId) {
@@ -382,6 +427,7 @@ module.exports = {
   getSchools,
   getSchoolDepartments,
   getDeanSchoolScope,
+  assertDepartmentScope,
   createSchool,
   updateSchool,
   deleteSchool,

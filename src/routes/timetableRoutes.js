@@ -4,13 +4,14 @@ const router = express.Router();
 const {
   getAcademicHierarchy,
   getSectionTimetable,
+  getFacultyNavigatorData,
   resolveStudentEnrolledSection,
   getFacultyWorkloadMatrix
 } = require('../services/timetableService');
 const { validateSlotConflict } = require('../services/conflictService');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { db } = require('../config/database');
-const { getDeanSchoolScope, getSchoolDepartments } = require('../services/departmentService');
+const { getDeanSchoolScope, getSchoolDepartments, assertDepartmentScope } = require('../services/departmentService');
 
 // Student Personal Section Timetable (auto-scoped to enrolled cohort)
 router.get('/my-section', requireAuth, async (req, res) => {
@@ -173,8 +174,8 @@ router.get('/versions', async (req, res) => {
 
 router.get('/hierarchy', async (req, res) => {
   try {
-    // `school` narrows the hierarchy to one academic school (Dean school-wide scope).
-    const hierarchy = await getAcademicHierarchy(req.query.school || null);
+    // `school` narrows to one academic school (Dean); `department` narrows to one department.
+    const hierarchy = await getAcademicHierarchy(req.query.school || null, req.query.department || null);
     res.json({
       success: true,
       data: hierarchy
@@ -221,6 +222,36 @@ router.get('/section', async (req, res) => {
   }
 });
 
+// Period-Wise Faculty Navigator (integrated with Timetable, Substitutions & Labs; redacts private fields for Students)
+router.get('/faculty-navigator', requireAuth, async (req, res) => {
+  try {
+    const { day, period, department, school, labId, subjectId } = req.query;
+    const targetDept = req.user.role === 'SUPER_ADMIN'
+      ? (department || 'ALL')
+      : req.user.role === 'DEAN'
+        ? (department || 'ALL')
+        : (req.user.departmentId || department || 'CSE');
+    const targetSchool = req.user.role === 'DEAN' ? (school || req.user.schoolId || null) : (school || null);
+
+    const data = await getFacultyNavigatorData({
+      dayOfWeek: day || 'MONDAY',
+      periodIndex: period || null,
+      departmentId: targetDept,
+      schoolId: targetSchool,
+      labId: labId || null,
+      subjectId: subjectId || null,
+      requesterRole: req.user.role
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      error: 'FACULTY_NAVIGATOR_ERROR',
+      message: err.message
+    });
+  }
+});
+
 // Pre-flight collision validation endpoint for interactive UI feedback
 router.post('/validate-slot', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
   try {
@@ -250,14 +281,14 @@ router.post('/subjects', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_
       });
     }
     const cleanDept = String(department_id).trim().toUpperCase();
-    if (req.user.role === 'DEAN') {
-      const deanSchool = await getDeanSchoolScope(req.user.userId);
-      const allowedDepts = await getSchoolDepartments(deanSchool);
-      if (!allowedDepts.includes(cleanDept)) {
-        return res.status(403).json({ success: false, error: 'OUT_OF_SCHOOL', message: 'Deans may only manage subjects within their assigned school.' });
-      }
-    } else if (req.user.role !== 'SUPER_ADMIN' && req.user.departmentId && cleanDept !== req.user.departmentId) {
-      return res.status(403).json({ success: false, error: 'OUT_OF_DEPARTMENT', message: 'You may only manage subjects in your own department.' });
+    try {
+      await assertDepartmentScope(req.user, cleanDept, 'Forbidden: Subject department is outside your authorized department or school scope.');
+    } catch (scopeErr) {
+      return res.status(scopeErr.status || 403).json({
+        success: false,
+        error: req.user.role === 'DEAN' ? 'OUT_OF_SCHOOL' : 'OUT_OF_DEPARTMENT',
+        message: scopeErr.message
+      });
     }
 
     const validTypes = ['THEORY', 'LABORATORY', 'PROJECT', 'SEMINAR'];
@@ -303,14 +334,14 @@ router.delete('/subjects/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 
     if (!existing) {
       return res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Subject not found.' });
     }
-    if (req.user.role === 'DEAN') {
-      const deanSchool = await getDeanSchoolScope(req.user.userId);
-      const allowedDepts = await getSchoolDepartments(deanSchool);
-      if (!allowedDepts.includes(existing.department_id)) {
-        return res.status(403).json({ success: false, error: 'OUT_OF_SCHOOL', message: 'Deans may only remove subjects within their assigned school.' });
-      }
-    } else if (req.user.role !== 'SUPER_ADMIN' && req.user.departmentId && existing.department_id !== req.user.departmentId) {
-      return res.status(403).json({ success: false, error: 'OUT_OF_DEPARTMENT', message: 'You may only remove subjects in your own department.' });
+    try {
+      await assertDepartmentScope(req.user, existing.department_id, 'Forbidden: Subject is outside your authorized department or school scope.');
+    } catch (scopeErr) {
+      return res.status(scopeErr.status || 403).json({
+        success: false,
+        error: req.user.role === 'DEAN' ? 'OUT_OF_SCHOOL' : 'OUT_OF_DEPARTMENT',
+        message: scopeErr.message
+      });
     }
     const slotUse = await db.get('SELECT COUNT(*)::int AS cnt FROM timetable_slots WHERE subject_id = $1', [req.params.id]);
     if (Number(slotUse?.cnt || 0) > 0) {

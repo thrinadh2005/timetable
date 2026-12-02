@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { db } = require('../config/database');
-const { getDeanSchoolScope } = require('./departmentService');
+const { getDeanSchoolScope, assertDepartmentScope } = require('./departmentService');
+const { resolveBookingDepartmentId } = require('./labBookingService');
 const laboratoryService = require('./laboratoryService');
 const { broadcast } = require('./notificationStream');
 
@@ -39,18 +40,22 @@ async function getFacilityAvailability(filters = {}) {
   const {
     semesterId = 'ALL',
     dayOfWeek = 'MONDAY',
+    bookingDate = null,
     periodIndex = 1,
     duration = 1,
     facilityType = 'ALL',
     departmentId = 'ALL',
     schoolId = 'ALL',
     statusFilter = 'ALL',
-    searchQuery = ''
+    searchQuery = '',
+    equipmentQuery = '',
+    minCapacity = 0
   } = filters;
 
   const pIndex = parseInt(periodIndex, 10) || 1;
   const dur = Math.max(1, Math.min(7 - pIndex + 1, parseInt(duration, 10) || 1));
   const targetPeriods = Array.from({ length: dur }, (_, i) => pIndex + i);
+  const cleanDate = bookingDate && String(bookingDate).trim() ? String(bookingDate).trim() : null;
 
   // 1. Fetch all rooms
   let roomsQuery = `
@@ -102,7 +107,20 @@ async function getFacilityAvailability(filters = {}) {
     slotQuery += ` AND sec.semester_id = $${slotParams.length}`;
   }
 
-  const [allRooms, allLabs, activeSlots, activeSubstitutions, labBookings, facBookings] = await Promise.all([
+  const lbParams = [dayOfWeek, ...targetPeriods];
+  let lbDateClause = '';
+  if (cleanDate) {
+    lbParams.push(cleanDate);
+    lbDateClause = ` AND (lb.booking_date = $${lbParams.length} OR lb.booking_date IS NULL OR lb.booking_date = '')`;
+  }
+  const fbParams = [dayOfWeek, ...targetPeriods];
+  let fbDateClause = '';
+  if (cleanDate) {
+    fbParams.push(cleanDate);
+    fbDateClause = ` AND (fb.booking_date = $${fbParams.length} OR fb.booking_date IS NULL OR fb.booking_date = '')`;
+  }
+
+  const [allRooms, allLabs, activeSlots, activeSubstitutions, labBookings, facBookings, maintenanceIncidents] = await Promise.all([
     db.all(roomsQuery, roomParams),
     db.all(`
       SELECT l.lab_id, l.department_id, l.name as lab_name, l.room_id, l.staff_incharge_id,
@@ -137,13 +155,13 @@ async function getFacilityAvailability(filters = {}) {
       `
         SELECT lb.booking_id, lb.lab_id, lb.title, lb.description, lb.booking_date,
                lb.day_of_week, lb.period_index, lb.start_time, lb.end_time,
-               lb.coordinator_name, lb.status
+               lb.coordinator_name, lb.booked_by_user_id, lb.status
         FROM lab_bookings lb
         WHERE lb.day_of_week = $1
           AND (lb.period_index IN (${periodPh}) OR lb.period_index IS NULL)
-          AND lb.status IN ('CONFIRMED', 'PENDING')
+          AND lb.status IN ('CONFIRMED', 'PENDING')${lbDateClause}
       `,
-      [dayOfWeek, ...targetPeriods]
+      lbParams
     ),
     db.all(
       `
@@ -151,9 +169,17 @@ async function getFacilityAvailability(filters = {}) {
         FROM facility_bookings fb
         WHERE fb.day_of_week = $1
           AND (fb.period_index IN (${periodPh}) OR fb.period_index IS NULL)
-          AND fb.status IN ('CONFIRMED', 'PENDING')
+          AND fb.status IN ('CONFIRMED', 'PENDING')${fbDateClause}
       `,
-      [dayOfWeek, ...targetPeriods]
+      fbParams
+    ).catch(() => []),
+    db.all(
+      `
+        SELECT lab_id, severity, equipment_affected, description, status
+        FROM lab_incidents
+        WHERE status IN ('REPORTED', 'UNDER_INVESTIGATION')
+          AND severity IN ('CRITICAL', 'HIGH')
+      `
     ).catch(() => [])
   ]);
 
@@ -224,27 +250,44 @@ async function getFacilityAvailability(filters = {}) {
     substBySlotId[sub.slot_id] = sub;
   });
 
+  const maintenanceByLabId = {};
+  (maintenanceIncidents || []).forEach((inc) => {
+    if (inc.lab_id && !maintenanceByLabId[inc.lab_id]) {
+      maintenanceByLabId[inc.lab_id] = inc;
+    }
+  });
+
+  // Prioritize CONFIRMED bookings over PENDING requests when indexing bookings
   const bookingByLabId = {};
-  labBookings.forEach((b) => {
+  const pendingCountByLab = {};
+  const sortBookings = (arr) => [...arr].sort((a, b) => (a.status === 'CONFIRMED' ? -1 : b.status === 'CONFIRMED' ? 1 : 0));
+  sortBookings(labBookings).forEach((b) => {
     if (b.lab_id) {
-      bookingByLabId[b.lab_id] = b;
-      bookingByLabId[b.lab_id.toUpperCase()] = b;
+      if (b.status === 'PENDING') {
+        pendingCountByLab[b.lab_id] = (pendingCountByLab[b.lab_id] || 0) + 1;
+      }
+      if (!bookingByLabId[b.lab_id] || b.status === 'CONFIRMED') {
+        bookingByLabId[b.lab_id] = b;
+        bookingByLabId[b.lab_id.toUpperCase()] = b;
+      }
     }
   });
 
   const bookingByFacilityId = {};
-  facBookings.forEach((b) => {
+  sortBookings(facBookings).forEach((b) => {
     if (b.facility_id) {
-      bookingByFacilityId[b.facility_id] = b;
-      bookingByFacilityId[b.facility_id.toUpperCase()] = b;
-      if (!b.facility_id.startsWith('RM-')) {
-        bookingByFacilityId[`RM-${b.facility_id}`] = b;
-      }
-      if (b.facility_id.startsWith('RM-')) {
-        bookingByFacilityId[b.facility_id.replace(/^RM-/, '')] = b;
+      if (!bookingByFacilityId[b.facility_id] || b.status === 'CONFIRMED') {
+        bookingByFacilityId[b.facility_id] = b;
+        bookingByFacilityId[b.facility_id.toUpperCase()] = b;
+        if (!b.facility_id.startsWith('RM-')) {
+          bookingByFacilityId[`RM-${b.facility_id}`] = b;
+        }
+        if (b.facility_id.startsWith('RM-')) {
+          bookingByFacilityId[b.facility_id.replace(/^RM-/, '')] = b;
+        }
       }
     }
-    if (b.facility_name) {
+    if (b.facility_name && (!bookingByFacilityId[b.facility_name] || b.status === 'CONFIRMED')) {
       bookingByFacilityId[b.facility_name] = b;
       bookingByFacilityId[b.facility_name.toUpperCase()] = b;
     }
@@ -297,11 +340,14 @@ async function getFacilityAvailability(filters = {}) {
       )) ||
       null;
 
+    const maintIncident = labInfo ? maintenanceByLabId[labInfo.lab_id] : null;
     let status = 'AVAILABLE';
-    if (occupiedSlot) {
+    if (maintIncident) {
+      status = 'UNDER_MAINTENANCE';
+    } else if (occupiedSlot) {
       status = 'OCCUPIED';
     } else if (eventBooking) {
-      status = eventBooking.status === 'PENDING' ? 'RESERVED' : 'EVENT';
+      status = eventBooking.status === 'PENDING' ? 'PENDING_APPROVAL' : 'UNAVAILABLE';
     }
 
     return {
@@ -316,6 +362,9 @@ async function getFacilityAvailability(filters = {}) {
       department_id: room.department_id,
       capacity: labInfo ? labInfo.capacity : room.capacity,
       equipment_details: labInfo ? labInfo.equipment_details : room.facilities_description,
+      operating_hours: '09:00 AM - 05:00 PM (Mon-Sat)',
+      maintenance_reason: maintIncident ? `${maintIncident.severity}: ${maintIncident.equipment_affected || maintIncident.description}` : null,
+      pending_requests_count: labInfo ? (pendingCountByLab[labInfo.lab_id] || 0) : 0,
       incharge: labInfo && labInfo.incharge_name ? {
         staff_id: labInfo.staff_incharge_id,
         name: labInfo.incharge_name,
@@ -390,11 +439,28 @@ async function getFacilityAvailability(filters = {}) {
   });
 
   if (statusFilter && statusFilter !== 'ALL') {
-    if (statusFilter === 'AVAILABLE' || statusFilter === 'VACANT_ONLY') {
+    const sf = statusFilter.toUpperCase();
+    if (sf === 'AVAILABLE' || sf === 'VACANT_ONLY' || sf === 'FREE') {
       results = results.filter((r) => r.status === 'AVAILABLE');
-    } else if (statusFilter === 'OCCUPIED') {
-      results = results.filter((r) => r.status === 'OCCUPIED' || r.status === 'EVENT' || r.status === 'RESERVED');
+    } else if (sf === 'OCCUPIED') {
+      results = results.filter((r) => r.status === 'OCCUPIED');
+    } else if (sf === 'PENDING_APPROVAL' || sf === 'PENDING') {
+      results = results.filter((r) => r.status === 'PENDING_APPROVAL');
+    } else if (sf === 'UNDER_MAINTENANCE' || sf === 'MAINTENANCE') {
+      results = results.filter((r) => r.status === 'UNDER_MAINTENANCE');
+    } else if (sf === 'UNAVAILABLE' || sf === 'BOOKED') {
+      results = results.filter((r) => r.status !== 'AVAILABLE');
     }
+  }
+
+  const parsedMinCap = parseInt(minCapacity, 10) || 0;
+  if (parsedMinCap > 0) {
+    results = results.filter((r) => Number(r.capacity || 0) >= parsedMinCap);
+  }
+
+  if (equipmentQuery && equipmentQuery.trim().length > 0) {
+    const eq = equipmentQuery.trim().toLowerCase();
+    results = results.filter((r) => (r.equipment_details || '').toLowerCase().includes(eq));
   }
 
   if (searchQuery && searchQuery.trim().length > 0) {
@@ -419,10 +485,13 @@ async function getFacilityAvailability(filters = {}) {
   const total = results.length;
   const availableCount = results.filter((r) => r.status === 'AVAILABLE').length;
   const occupiedCount = results.filter((r) => r.status === 'OCCUPIED').length;
-  const eventCount = results.filter((r) => r.status === 'EVENT').length;
+  const pendingApprovalCount = results.filter((r) => r.status === 'PENDING_APPROVAL').length;
+  const maintenanceCount = results.filter((r) => r.status === 'UNDER_MAINTENANCE').length;
+  const unavailableCount = results.filter((r) => r.status === 'UNAVAILABLE').length;
 
   return {
     dayOfWeek,
+    bookingDate: cleanDate,
     periodIndex: pIndex,
     duration: dur,
     targetPeriods,
@@ -432,7 +501,10 @@ async function getFacilityAvailability(filters = {}) {
       total,
       available: availableCount,
       occupied: occupiedCount,
-      events: eventCount
+      pendingApproval: pendingApprovalCount,
+      underMaintenance: maintenanceCount,
+      unavailable: unavailableCount,
+      events: unavailableCount + pendingApprovalCount
     },
     facilities: results
   };
@@ -628,7 +700,7 @@ async function getFacilityWeeklySchedule(facilityId) {
   };
 }
 
-async function getFreeFacultyForPeriod(dayOfWeek, periodIndex, excludeFacultyId = null, departmentId = 'CSE') {
+async function getFreeFacultyForPeriod(dayOfWeek, periodIndex, excludeFacultyId = null, departmentId = 'CSE', schoolId = null) {
   const pIndex = parseInt(periodIndex, 10);
 
   let facQuery = `
@@ -639,8 +711,11 @@ async function getFreeFacultyForPeriod(dayOfWeek, periodIndex, excludeFacultyId 
   const facParams = [];
 
   if (departmentId && departmentId !== 'ALL') {
-    facParams.push(departmentId);
+    facParams.push(String(departmentId).trim().toUpperCase());
     facQuery += ` AND s.department_id = $${facParams.length}`;
+  } else if (schoolId && schoolId !== 'ALL') {
+    facParams.push(String(schoolId).trim().toUpperCase());
+    facQuery += ` AND s.department_id IN (SELECT department_id FROM departments WHERE school_id = $${facParams.length})`;
   }
   facQuery += ' ORDER BY s.full_name ASC';
 
@@ -748,10 +823,14 @@ async function createFacility(data, user = {}, ip = '127.0.0.1') {
     throw new Error('Capacity must be a positive integer.');
   }
 
-  const dept = (department_id || 'CSE').toUpperCase();
+  const rawDept = department_id || (user && user.departmentId) || (user && user.role === 'DEAN' ? null : 'CSE');
+  const dept = rawDept ? String(rawDept).trim().toUpperCase() : null;
+  if (user && user.role) {
+    await assertDepartmentScope(user, dept, 'Forbidden: Cannot create a facility outside your department or school scope.');
+  }
   const roomId = (room_id && room_id.trim())
     ? room_id.trim()
-    : `ROOM-${dept}-${crypto.randomUUID().substring(0, 5).toUpperCase()}`;
+    : `ROOM-${dept || 'GEN'}-${crypto.randomUUID().substring(0, 5).toUpperCase()}`;
 
   await db.transaction(async (tx) => {
     await tx.run(
@@ -798,11 +877,17 @@ async function updateFacility(facilityId, updates, user = {}, ip = '127.0.0.1') 
 
   const room = await db.get('SELECT * FROM rooms WHERE room_id = $1', [facilityId]);
   if (!room) {
-    throw new Error(`Facility '${facilityId}' was not found.`);
+    const err = new Error(`Facility '${facilityId}' was not found.`);
+    err.status = 404;
+    throw err;
   }
 
   const roomNumber = updates.room_number !== undefined ? updates.room_number.trim() : room.room_number;
   const dept = updates.department_id !== undefined ? updates.department_id.toUpperCase() : room.department_id;
+  if (user && user.role) {
+    await assertDepartmentScope(user, room.department_id, 'Forbidden: Cannot modify facilities outside your department or school scope.');
+    await assertDepartmentScope(user, dept, 'Forbidden: Cannot reassign a facility outside your department or school scope.');
+  }
   const desc = updates.facilities_description !== undefined ? updates.facilities_description : (updates.equipment_details || room.facilities_description);
 
   let cap = room.capacity;
@@ -854,7 +939,12 @@ async function deleteFacility(facilityId, user = {}, ip = '127.0.0.1') {
 
   const room = await db.get('SELECT * FROM rooms WHERE room_id = $1', [facilityId]);
   if (!room) {
-    throw new Error(`Facility '${facilityId}' was not found.`);
+    const err = new Error(`Facility '${facilityId}' was not found.`);
+    err.status = 404;
+    throw err;
+  }
+  if (user && user.role) {
+    await assertDepartmentScope(user, room.department_id, 'Forbidden: Cannot delete facilities outside your department or school scope.');
   }
 
   const activeSlots = await db.get('SELECT COUNT(*)::int as count FROM timetable_slots WHERE room_id = $1', [facilityId]);
@@ -1693,7 +1783,7 @@ async function planFacilityEvent(data, currentUser, ipAddress = '127.0.0.1') {
   };
 }
 
-async function getLiveClassesByCohort(dayOfWeek, periodIndex, departmentId) {
+async function getLiveClassesByCohort(dayOfWeek, periodIndex, departmentId, schoolId = null) {
   const day = dayOfWeek || getInstitutionalDayOfWeek();
   const pIndex = periodIndex || getCurrentPeriodIndex();
 
@@ -1718,8 +1808,11 @@ async function getLiveClassesByCohort(dayOfWeek, periodIndex, departmentId) {
   `;
   const params = [day, pIndex];
   if (departmentId && departmentId !== 'ALL') {
-    params.push(departmentId);
+    params.push(String(departmentId).trim().toUpperCase());
     query += ` AND sec.department_id = $${params.length}`;
+  } else if (schoolId && schoolId !== 'ALL') {
+    params.push(String(schoolId).trim().toUpperCase());
+    query += ` AND sec.department_id IN (SELECT department_id FROM departments WHERE school_id = $${params.length})`;
   }
   query += ' ORDER BY sec.department_id, sem.semester_number, sec.section_name';
 
@@ -1784,17 +1877,34 @@ async function getFacilityBookings(facilityId = null) {
 }
 
 async function cancelFacilityBooking(bookingId, currentUser, ipAddress = '127.0.0.1') {
-  if (!currentUser) throw new Error('Authentication required.');
+  if (!currentUser) {
+    const err = new Error('Authentication required.');
+    err.status = 401;
+    throw err;
+  }
 
   const booking = await db.get('SELECT * FROM facility_bookings WHERE booking_id = $1', [bookingId]);
-  if (!booking) throw new Error('Booking not found.');
+  if (!booking) {
+    const err = new Error('Booking not found.');
+    err.status = 404;
+    throw err;
+  }
 
-  const isDean = currentUser.role === 'SUPER_ADMIN';
-  const isHOD = currentUser.role === 'DEPT_ADMIN';
   const isOwner = currentUser.userId === booking.booked_by_user_id;
+  const isAuthority = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'DEAN' || currentUser.role === 'DEPT_ADMIN';
 
-  if (!isDean && !isHOD && !isOwner) {
-    throw new Error('Access denied: You can only cancel events you booked, or must be an administrator.');
+  if (!isOwner && !isAuthority) {
+    const err = new Error('Access denied: You can only cancel events you booked, or must be an administrator.');
+    err.status = 403;
+    throw err;
+  }
+  if (!isOwner && currentUser.role !== 'SUPER_ADMIN') {
+    const targetDept = await resolveBookingDepartmentId(booking);
+    await assertDepartmentScope(
+      currentUser,
+      targetDept,
+      'Access denied: Cannot cancel facility bookings outside your department or school.'
+    );
   }
 
   await db.transaction(async (tx) => {
@@ -1833,14 +1943,17 @@ async function getClassAdjustmentRecommendations(filters = {}) {
     dayOfWeek = 'MONDAY',
     periodIndex = 1,
     departmentId = 'CSE',
+    schoolId = null,
     excludeFacultyId = null
   } = filters;
 
   const day = (dayOfWeek || 'MONDAY').toUpperCase();
   const pIndex = parseInt(periodIndex, 10) || 1;
+  const normDept = departmentId && departmentId !== 'ALL' ? String(departmentId).trim().toUpperCase() : 'ALL';
+  const normSchool = normDept === 'ALL' && schoolId && schoolId !== 'ALL' ? String(schoolId).trim().toUpperCase() : null;
 
   const [freeFacultyResult, occupiedRoomRows, occupiedLabRows, facBookingRows, labBookingRows] = await Promise.all([
-    getFreeFacultyForPeriod(day, pIndex, excludeFacultyId, departmentId),
+    getFreeFacultyForPeriod(day, pIndex, excludeFacultyId, normDept, normSchool),
     db.all(
       `
         SELECT DISTINCT ts.room_id
@@ -1889,8 +2002,16 @@ async function getClassAdjustmentRecommendations(filters = {}) {
   ])];
 
   let roomQuery = "SELECT * FROM rooms WHERE room_type = 'CLASSROOM'";
+  const roomParams = [...occupiedRooms];
   if (occupiedRooms.length > 0) {
     roomQuery += ` AND room_id NOT IN (${buildPlaceholders(occupiedRooms.length)})`;
+  }
+  if (normDept !== 'ALL') {
+    roomParams.push(normDept);
+    roomQuery += ` AND department_id = $${roomParams.length}`;
+  } else if (normSchool) {
+    roomParams.push(normSchool);
+    roomQuery += ` AND department_id IN (SELECT department_id FROM departments WHERE school_id = $${roomParams.length})`;
   }
   roomQuery += ' ORDER BY capacity DESC';
 
@@ -1901,14 +2022,22 @@ async function getClassAdjustmentRecommendations(filters = {}) {
     LEFT JOIN staff s ON l.staff_incharge_id = s.staff_id
     WHERE 1=1
   `;
+  const labParams = [...occupiedLabs];
   if (occupiedLabs.length > 0) {
     labQuery += ` AND l.lab_id NOT IN (${buildPlaceholders(occupiedLabs.length)})`;
+  }
+  if (normDept !== 'ALL') {
+    labParams.push(normDept);
+    labQuery += ` AND l.department_id = $${labParams.length}`;
+  } else if (normSchool) {
+    labParams.push(normSchool);
+    labQuery += ` AND l.department_id IN (SELECT department_id FROM departments WHERE school_id = $${labParams.length})`;
   }
   labQuery += ' ORDER BY l.name ASC';
 
   const [vacantClassrooms, vacantLaboratories] = await Promise.all([
-    db.all(roomQuery, occupiedRooms),
-    db.all(labQuery, occupiedLabs)
+    db.all(roomQuery, roomParams),
+    db.all(labQuery, labParams)
   ]);
 
   return {

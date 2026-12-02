@@ -6,6 +6,23 @@ const {
   notifyUser
 } = require('./notificationService');
 const { broadcast } = require('./notificationStream');
+const { assertDepartmentScope } = require('./departmentService');
+
+async function resolveBookingDepartmentId(existing) {
+  if (!existing) return null;
+  if (existing.lab_id) {
+    const lab = await db.get('SELECT department_id FROM laboratories WHERE lab_id = $1', [existing.lab_id]);
+    if (lab && lab.department_id) return lab.department_id;
+  }
+  const facId = existing.facility_id || existing.room_id;
+  if (facId) {
+    const room = await db.get('SELECT department_id FROM rooms WHERE room_id = $1', [facId]);
+    if (room && room.department_id) return room.department_id;
+    const labByRoom = await db.get('SELECT department_id FROM laboratories WHERE lab_id = $1 OR room_id = $1', [facId]);
+    if (labByRoom && labByRoom.department_id) return labByRoom.department_id;
+  }
+  return null;
+}
 
 async function createLabBooking(data, currentUser, ipAddress = '127.0.0.1') {
   const labId = data.labId || data.lab_id;
@@ -53,70 +70,8 @@ async function createLabBooking(data, currentUser, ipAddress = '127.0.0.1') {
 
   const pIndex = periodIndex ? parseInt(periodIndex, 10) : null;
   const durationPeriods = Math.max(1, parseInt(data.durationPeriods || data.duration_periods || 1, 10));
-
-  if (pIndex) {
-    if (pIndex + durationPeriods - 1 > 7) {
-      throw new Error(`Invalid continuous duration: Period ${pIndex} + ${durationPeriods} periods exceeds maximum academic period (Period 7).`);
-    }
-
-    for (let curP = pIndex; curP < pIndex + durationPeriods; curP++) {
-      const existingSlot = await db.get(
-        `
-          SELECT ts.*, sub.subject_code, sub.subject_name, sec.section_name, sem.semester_number, st.full_name as faculty_name
-          FROM timetable_slots ts
-          JOIN subjects sub ON ts.subject_id = sub.subject_id
-          JOIN sections sec ON ts.section_id = sec.section_id
-          JOIN semesters sem ON sec.semester_id = sem.semester_id
-          JOIN staff st ON ts.faculty_id = st.staff_id
-          JOIN timetable_versions tv ON ts.version_id = tv.version_id
-          WHERE (ts.lab_id = $1 OR ts.room_id = $2)
-            AND ts.day_of_week = $3
-            AND ts.period_index = $4
-            AND tv.status = 'PUBLISHED'
-        `,
-        [lab.lab_id, lab.room_id, dayOfWeek, curP]
-      );
-
-      if (existingSlot) {
-        throw new Error(
-          `Laboratory Conflict: ${lab.name} is scheduled for ${existingSlot.subject_code} (${existingSlot.subject_name}) with ${existingSlot.faculty_name} in Sem ${existingSlot.semester_number} Sec ${existingSlot.section_name} during ${dayOfWeek} Period ${curP}. Cannot reserve continuous block.`
-        );
-      }
-
-      const existingBooking = await db.get(
-        `
-          SELECT * FROM lab_bookings
-          WHERE lab_id = $1
-            AND day_of_week = $2
-            AND period_index = $3
-            AND status IN ('CONFIRMED', 'PENDING')
-        `,
-        [lab.lab_id, dayOfWeek, curP]
-      );
-
-      if (existingBooking) {
-        throw new Error(
-          `Laboratory already booked: Event '${existingBooking.title}' is already scheduled for ${lab.name} on ${dayOfWeek} Period ${curP}.`
-        );
-      }
-
-      const existingFacBooking = await db.get(
-        `
-          SELECT * FROM facility_bookings
-          WHERE (facility_id = $1 OR facility_id = $2)
-            AND day_of_week = $3
-            AND period_index = $4
-            AND status IN ('CONFIRMED', 'PENDING')
-        `,
-        [lab.room_id, lab.lab_id, dayOfWeek, curP]
-      );
-
-      if (existingFacBooking) {
-        throw new Error(
-          `Facility already booked: Event '${existingFacBooking.title}' is already scheduled for ${lab.name} on ${dayOfWeek} Period ${curP}.`
-        );
-      }
-    }
+  if (pIndex && pIndex + durationPeriods - 1 > 7) {
+    throw new Error(`Invalid continuous duration: Period ${pIndex} + ${durationPeriods} periods exceeds maximum academic period (Period 7).`);
   }
 
   const bookingId = `LBK-${crypto.randomUUID().substring(0, 8).toUpperCase()}`;
@@ -125,7 +80,109 @@ async function createLabBooking(data, currentUser, ipAddress = '127.0.0.1') {
   const initialStatus = (isDean || isHOD) ? 'CONFIRMED' : 'PENDING';
   const effectiveRoomId = lab.room_id || lab.lab_id;
 
+  // Perform maintenance, timetable overlap, confirmed reservation, and duplicate checks atomically inside the transaction
+  // to prevent race conditions across concurrent booking requests.
   await db.transaction(async (tx) => {
+    const maintIncident = await tx.get(
+      `
+        SELECT incident_id, severity, equipment_affected, description
+        FROM lab_incidents
+        WHERE lab_id = $1
+          AND status IN ('REPORTED', 'UNDER_INVESTIGATION')
+          AND severity IN ('CRITICAL', 'HIGH')
+        LIMIT 1
+      `,
+      [lab.lab_id]
+    ).catch(() => null);
+
+    if (maintIncident) {
+      throw new Error(
+        `Conflict: ${lab.name} is currently UNDER MAINTENANCE (${maintIncident.severity}: ${maintIncident.equipment_affected || maintIncident.description}).`
+      );
+    }
+
+    if (pIndex) {
+      for (let curP = pIndex; curP < pIndex + durationPeriods; curP++) {
+        const existingSlot = await tx.get(
+          `
+            SELECT ts.*, sub.subject_code, sub.subject_name, sec.section_name, sem.semester_number, st.full_name as faculty_name
+            FROM timetable_slots ts
+            JOIN subjects sub ON ts.subject_id = sub.subject_id
+            JOIN sections sec ON ts.section_id = sec.section_id
+            JOIN semesters sem ON sec.semester_id = sem.semester_id
+            JOIN staff st ON ts.faculty_id = st.staff_id
+            JOIN timetable_versions tv ON ts.version_id = tv.version_id
+            WHERE (ts.lab_id = $1 OR ts.room_id = $2)
+              AND ts.day_of_week = $3
+              AND ts.period_index = $4
+              AND tv.status = 'PUBLISHED'
+          `,
+          [lab.lab_id, lab.room_id, dayOfWeek, curP]
+        );
+
+        if (existingSlot) {
+          throw new Error(
+            `Laboratory Conflict: ${lab.name} is scheduled for ${existingSlot.subject_code} (${existingSlot.subject_name}) with ${existingSlot.faculty_name} in Sem ${existingSlot.semester_number} Sec ${existingSlot.section_name} during ${dayOfWeek} Period ${curP}. Cannot reserve continuous block.`
+          );
+        }
+
+        const existingConfirmedLab = await tx.get(
+          `
+            SELECT booking_id, title FROM lab_bookings
+            WHERE lab_id = $1
+              AND day_of_week = $2
+              AND period_index = $3
+              AND status = 'CONFIRMED'
+              AND (booking_date = $4 OR booking_date IS NULL OR booking_date = '')
+          `,
+          [lab.lab_id, dayOfWeek, curP, effectiveDate]
+        );
+
+        if (existingConfirmedLab) {
+          throw new Error(
+            `Laboratory already booked: Event '${existingConfirmedLab.title}' is confirmed for ${lab.name} on ${effectiveDate} (${dayOfWeek} Period ${curP}).`
+          );
+        }
+
+        const existingConfirmedFac = await tx.get(
+          `
+            SELECT booking_id, title FROM facility_bookings
+            WHERE (facility_id = $1 OR facility_id = $2)
+              AND day_of_week = $3
+              AND period_index = $4
+              AND status = 'CONFIRMED'
+              AND (booking_date = $5 OR booking_date IS NULL OR booking_date = '')
+          `,
+          [lab.room_id, lab.lab_id, dayOfWeek, curP, effectiveDate]
+        );
+
+        if (existingConfirmedFac) {
+          throw new Error(
+            `Facility already booked: Event '${existingConfirmedFac.title}' is confirmed for ${lab.name} on ${effectiveDate} (${dayOfWeek} Period ${curP}).`
+          );
+        }
+
+        const ownDuplicatePending = await tx.get(
+          `
+            SELECT booking_id, title FROM lab_bookings
+            WHERE lab_id = $1
+              AND booked_by_user_id = $2
+              AND day_of_week = $3
+              AND period_index = $4
+              AND status = 'PENDING'
+              AND (booking_date = $5 OR booking_date IS NULL OR booking_date = '')
+          `,
+          [lab.lab_id, currentUser.userId, dayOfWeek, curP, effectiveDate]
+        );
+
+        if (ownDuplicatePending) {
+          throw new Error(
+            `Conflict: You already have a pending booking request ('${ownDuplicatePending.title}') for ${lab.name} on ${effectiveDate} Period ${curP}.`
+          );
+        }
+      }
+    }
+
     await tx.run(
       `
         INSERT INTO lab_bookings (
@@ -316,7 +373,9 @@ async function createLabBooking(data, currentUser, ipAddress = '127.0.0.1') {
 
 async function approveLabBooking(bookingId, currentUser, action = 'APPROVE', ipAddress = '127.0.0.1') {
   if (currentUser.role !== 'SUPER_ADMIN' && currentUser.role !== 'DEAN' && currentUser.role !== 'DEPT_ADMIN') {
-    throw new Error('Access denied: Only HOD or Dean may approve or reject laboratory bookings.');
+    const err = new Error('Access denied: Only HOD or Dean may approve or reject laboratory bookings.');
+    err.status = 403;
+    throw err;
   }
 
   const rawId = String(bookingId || '').trim();
@@ -328,13 +387,44 @@ async function approveLabBooking(bookingId, currentUser, action = 'APPROVE', ipA
     (await db.get('SELECT * FROM facility_bookings WHERE booking_id = $1', [rawId]));
 
   if (!existing) {
-    throw new Error(`Booking '${rawId}' was not found.`);
+    const err = new Error(`Booking '${rawId}' was not found.`);
+    err.status = 404;
+    throw err;
+  }
+  if (currentUser.role !== 'SUPER_ADMIN') {
+    const targetDept = await resolveBookingDepartmentId(existing);
+    await assertDepartmentScope(
+      currentUser,
+      targetDept,
+      'Access denied: Cannot approve or reject bookings outside your department or school.'
+    );
   }
   const targetId = existing.booking_id.replace(/-P\d+$/i, '');
 
   const newStatus = action.toUpperCase() === 'APPROVE' ? 'CONFIRMED' : 'CANCELLED';
 
   await db.transaction(async (tx) => {
+    if (newStatus === 'CONFIRMED' && existing.lab_id && existing.period_index) {
+      const collision = await tx.get(
+        `
+          SELECT booking_id, title FROM lab_bookings
+          WHERE lab_id = $1
+            AND day_of_week = $2
+            AND period_index = $3
+            AND status = 'CONFIRMED'
+            AND booking_id != $4
+            AND booking_id NOT LIKE $5
+            AND (booking_date = $6 OR booking_date IS NULL OR booking_date = '')
+        `,
+        [existing.lab_id, existing.day_of_week, existing.period_index, targetId, `${targetId}-%`, existing.booking_date || '']
+      );
+      if (collision) {
+        const err = new Error(`Conflict: Another booking ('${collision.title}') is already confirmed for this period.`);
+        err.status = 409;
+        throw err;
+      }
+    }
+
     await tx.run(
       'UPDATE lab_bookings SET status = $1 WHERE booking_id = $2 OR booking_id LIKE $3',
       [newStatus, targetId, `${targetId}-%`]
@@ -481,15 +571,26 @@ async function deleteLabBooking(bookingId, currentUser, ipAddress = '127.0.0.1')
     (await db.get('SELECT * FROM facility_bookings WHERE booking_id = $1', [bookingId]));
 
   if (!existing) {
-    throw new Error(`Booking '${bookingId}' was not found.`);
+    const err = new Error(`Booking '${bookingId}' was not found.`);
+    err.status = 404;
+    throw err;
   }
 
-  const isDean = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'DEAN';
-  const isHOD = currentUser.role === 'DEPT_ADMIN';
   const isOwner = existing.booked_by_user_id === currentUser.userId;
+  const isAuthority = currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'DEAN' || currentUser.role === 'DEPT_ADMIN';
 
-  if (!isDean && !isHOD && !isOwner) {
-    throw new Error('Access denied: You can only cancel your own booking requests.');
+  if (!isOwner && !isAuthority) {
+    const err = new Error('Access denied: You can only cancel your own booking requests.');
+    err.status = 403;
+    throw err;
+  }
+  if (!isOwner && currentUser.role !== 'SUPER_ADMIN') {
+    const targetDept = await resolveBookingDepartmentId(existing);
+    await assertDepartmentScope(
+      currentUser,
+      targetDept,
+      'Access denied: Cannot cancel bookings outside your department or school.'
+    );
   }
 
   await db.transaction(async (tx) => {
@@ -599,10 +700,45 @@ async function getPendingLabRequests(departmentId = null, statusFilter = 'PENDIN
   return list;
 }
 
+async function getLabBookingById(bookingId) {
+  const cleanId = String(bookingId || '').trim();
+  const row =
+    (await db.get(
+      `
+        SELECT lb.*, l.name as lab_name, l.department_id, l.room_id, r.room_number,
+               s.full_name as incharge_name, s.designation as incharge_designation
+        FROM lab_bookings lb
+        LEFT JOIN laboratories l ON lb.lab_id = l.lab_id
+        LEFT JOIN rooms r ON l.room_id = r.room_id
+        LEFT JOIN staff s ON l.staff_incharge_id = s.staff_id
+        WHERE lb.booking_id = $1
+      `,
+      [cleanId]
+    )) ||
+    (await db.get(
+      `
+        SELECT fb.*, COALESCE(l.lab_id, fb.facility_id) as lab_id,
+               COALESCE(l.name, fb.facility_name) as lab_name,
+               COALESCE(l.department_id, r.department_id, 'CSE') as department_id,
+               COALESCE(r.room_number, fb.facility_id) as room_number,
+               s.full_name as incharge_name, s.designation as incharge_designation
+        FROM facility_bookings fb
+        LEFT JOIN rooms r ON fb.facility_id = r.room_id
+        LEFT JOIN laboratories l ON (fb.facility_id = l.lab_id OR fb.facility_id = l.room_id)
+        LEFT JOIN staff s ON l.staff_incharge_id = s.staff_id
+        WHERE fb.booking_id = $1
+      `,
+      [cleanId]
+    ));
+  return row || null;
+}
+
 module.exports = {
   createLabBooking,
   getLabBookings,
+  getLabBookingById,
   deleteLabBooking,
   approveLabBooking,
-  getPendingLabRequests
+  getPendingLabRequests,
+  resolveBookingDepartmentId
 };

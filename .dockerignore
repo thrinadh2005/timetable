@@ -17,6 +17,7 @@ test_screenshots/
 .screenshots/
 *.tsbuildinfo
 *.md
+*.docx
 .htaccess
 .DS_Store
 start.bat

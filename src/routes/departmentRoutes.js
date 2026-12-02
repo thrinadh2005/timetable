@@ -34,8 +34,8 @@ router.get('/schools', async (req, res) => {
 
 router.get('/', async (req, res) => {
   try {
-    // `school` narrows the listing to one academic school (Dean school-wide scope).
-    const departments = await getAllDepartments(req.query.school || null);
+    // `school` narrows the listing to one academic school (Dean scope); `department` narrows to a single department.
+    const departments = await getAllDepartments(req.query.school || null, req.query.department || null);
     res.json({
       success: true,
       count: departments.length,

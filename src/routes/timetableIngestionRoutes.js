@@ -9,7 +9,8 @@ const {
   getStagedDocument,
   listStagedDocuments,
   updateStagedDocumentSlots,
-  commitStagedDocument
+  commitStagedDocument,
+  deleteStagedDocument
 } = require('../services/timetableIngestionService');
 
 // Multer memory storage configuration (Max 15MB file size)
@@ -190,6 +191,33 @@ router.post('/commit/:docId', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADM
     res.status(500).json({
       success: false,
       error: 'COMMIT_ERROR',
+      message: err.message
+    });
+  }
+});
+
+router.delete('/staged/:docId', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
+  try {
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const doc = await getStagedDocument(req.params.docId);
+    if (isDocOutOfScope(req.user, doc.department_id)) {
+      return res.status(403).json({
+        success: false,
+        error: 'OUT_OF_DEPARTMENT',
+        message: 'Forbidden: You may only delete staged timetables belonging to your own department.'
+      });
+    }
+    const result = await deleteStagedDocument(req.params.docId, req.user, ip);
+    res.json({
+      success: true,
+      message: result.message,
+      data: result
+    });
+  } catch (err) {
+    const isNotFound = err.status === 404 || (err.message && err.message.includes('not found'));
+    res.status(err.status || (isNotFound ? 404 : 500)).json({
+      success: false,
+      error: isNotFound ? 'NOT_FOUND' : 'DELETE_STAGED_ERROR',
       message: err.message
     });
   }

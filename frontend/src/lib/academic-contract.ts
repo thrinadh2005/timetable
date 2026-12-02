@@ -35,6 +35,8 @@ export type TelemetrySnapshot = {
 
 export type AcademicScreen =
   | 'overview'
+  | 'my_timetable'
+  | 'faculty_navigator'
   | 'departments'
   | 'timetable'
   | 'ingestion'
@@ -48,6 +50,7 @@ export type AcademicScreen =
   | 'recommendations'
   | 'users'
   | 'feedback'
+  | 'notifications'
   | 'telemetry'
 
 export type ScheduleState = {
@@ -140,44 +143,58 @@ export function getAcademicEndpoint(
   }
 
   const dept = user.departmentId || 'CSE'
-  // Executive Deans govern an entire school (multiple departments); every other role
-  // is scoped to their single department. The backend honours `school` accordingly.
+  const isSuperAdmin = user.role === 'SUPER_ADMIN'
+  // Executive Deans govern an entire school (multiple departments); single-department roles
+  // are scoped strictly to their assigned department so other departments never leak in.
   const school = user.role === 'DEAN' ? user.schoolId : null
+  const scopeParams = isSuperAdmin
+    ? {}
+    : school
+      ? { school }
+      : { department: dept }
   const activeDay = clock.day === 'SUNDAY' ? 'MONDAY' : clock.day
   const activePeriod = clock.period || 1
 
   switch (screen) {
     case 'overview':
-      return `/api/v1/availability/live-classes${query({ day: activeDay, period: activePeriod })}`
+      return `/api/v1/availability/live-classes${query({ day: activeDay, period: activePeriod, ...scopeParams })}`
+    case 'my_timetable':
+      if (user.role === 'STUDENT') return '/api/v1/timetables/my-section'
+      if (user.role === 'TEACHING_STAFF') {
+        return `/api/v1/timetables/faculty-workload${query({ department: dept })}`
+      }
+      return `/api/v1/timetables/hierarchy${query(scopeParams)}`
+    case 'faculty_navigator':
+      return `/api/v1/timetables/faculty-navigator${query({ day: activeDay, period: activePeriod, ...scopeParams })}`
     case 'departments':
-      return `/api/v1/departments${query({ school })}`
+      return `/api/v1/departments${query(scopeParams)}`
     case 'timetable':
       if (user.role === 'STUDENT') return '/api/v1/timetables/my-section'
       if (user.role === 'TEACHING_STAFF') {
         return `/api/v1/timetables/faculty-workload${query({ department: dept })}`
       }
-      return `/api/v1/timetables/hierarchy${query({ school })}`
+      return `/api/v1/timetables/hierarchy${query(scopeParams)}`
     case 'ingestion':
-      return user.role === 'SUPER_ADMIN'
+      return isSuperAdmin
         ? '/api/v1/timetables/ingest/staged'
         : `/api/v1/timetables/ingest/staged${query({ department: dept })}`
     case 'calendar':
-      return `/api/v1/events${query(school ? { school } : { department: dept })}`
+      return `/api/v1/events${query(scopeParams)}`
     case 'labs':
-      return `/api/v1/laboratories${query(school ? { scope: 'ALL', school } : { department: dept, scope: 'ALL' })}`
+      return `/api/v1/laboratories${query({ scope: 'ALL', ...scopeParams })}`
     case 'availability':
       return `/api/v1/availability${query({
         day: activeDay,
         period: activePeriod,
-        ...(school ? { school } : { department: dept }),
+        ...scopeParams,
       })}`
     case 'bookings':
     case 'approvals':
-      return '/api/v1/laboratories/all-bookings'
+      return user.role === 'STUDENT' ? '/api/v1/laboratories/my-requests' : '/api/v1/laboratories/all-bookings'
     case 'people':
-      return `/api/v1/staff${query({ school })}`
+      return `/api/v1/staff${query(scopeParams)}`
     case 'substitutions':
-      return `/api/v1/substitutions${query(school ? { school, status: 'ALL' } : { department: dept, status: 'ALL' })}`
+      return `/api/v1/substitutions${query({ status: 'ALL', ...scopeParams })}`
     case 'recommendations':
       return `/api/v1/availability/recommendations${query({
         day: activeDay,
@@ -187,9 +204,11 @@ export function getAcademicEndpoint(
     case 'users':
       return '/api/v1/admin/users'
     case 'feedback':
-      // Reviewers receive their governed scope; every other subscriber receives
+      // Reviewers receive their governed scope; every other authorized subscriber receives
       // only the feedback they personally submitted (self-scoped by the backend).
       return '/api/v1/feedback'
+    case 'notifications':
+      return '/api/v1/notifications?limit=40'
     case 'telemetry':
       return '/api/v1/health'
   }
@@ -266,6 +285,11 @@ export const mutationContracts: Partial<Record<AcademicScreen, MutationContract>
       },
       { name: 'event_date', label: 'Start Date', type: 'date', required: true },
       { name: 'end_date', label: 'End Date', type: 'date' },
+      {
+        name: 'department_id',
+        label: 'Target Department Scope (blank = Campus Wide for Super Admin)',
+        source: 'departments',
+      },
       {
         name: 'affects_schedule',
         label: 'Suspends Regular Classes?',
@@ -516,6 +540,7 @@ function extractRecords(value: unknown): Record<string, unknown>[] {
   const candidates = [
     'departments',
     'slots',
+    'scheduleEntries',
     'laboratories',
     'labs',
     'facilities',

@@ -4,35 +4,35 @@ const router = express.Router();
 const { getStaffByDepartment, getAllStaff, getFacultyTimetable } = require('../services/staffService');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { db } = require('../config/database');
-const { getDeanSchoolScope, getSchoolDepartments } = require('../services/departmentService');
+const { assertDepartmentScope } = require('../services/departmentService');
 
 async function enforceStaffDeptScope(req, res, next) {
   try {
-    let deptId = req.body?.departmentId || req.body?.department_id;
-    if (!deptId && req.params?.id) {
-      const existing = await db.query('SELECT department_id FROM staff WHERE staff_id = $1', [req.params.id]);
-      if (existing.rows.length === 0) {
+    if (req.user.role === 'SUPER_ADMIN') return next();
+
+    const bodyDept = req.body?.departmentId || req.body?.department_id;
+    const requestedStaffId = req.params?.id || req.body?.staff_id;
+
+    if (requestedStaffId) {
+      const existing = await db.get('SELECT department_id FROM staff WHERE staff_id = $1', [String(requestedStaffId).trim()]);
+      if (req.params?.id && !existing) {
         return res.status(404).json({ status: 'error', message: 'Staff member not found' });
       }
-      deptId = existing.rows[0].department_id;
-    }
-    if (req.user.role === 'SUPER_ADMIN') return next();
-    const targetDept = String(deptId || req.user.departmentId || '').trim().toUpperCase();
-    if (req.user.role === 'DEAN') {
-      const deanSchool = await getDeanSchoolScope(req.user.userId);
-      const allowedDepts = deanSchool ? (deanSchool.departmentIds || await getSchoolDepartments(deanSchool.schoolId)) : [];
-      if (!allowedDepts.includes(targetDept)) {
-        return res.status(403).json({ status: 'error', message: 'Forbidden: Deans may only manage staff within their assigned school' });
+      if (existing) {
+        await assertDepartmentScope(req.user, existing.department_id, 'Forbidden: Target staff member belongs to another department or school.');
       }
-      return next();
     }
-    const userDept = String(req.user.departmentId || '').trim().toUpperCase();
-    if (userDept && targetDept && targetDept !== userDept) {
-      return res.status(403).json({ status: 'error', message: 'Forbidden: Cannot manage staff outside your department' });
+
+    if (bodyDept) {
+      await assertDepartmentScope(req.user, bodyDept, 'Forbidden: Cannot assign or manage staff outside your department or school.');
+    } else if (!req.params?.id) {
+      const fallbackDept = req.user.departmentId || null;
+      await assertDepartmentScope(req.user, fallbackDept, 'Forbidden: Target department is required inside your scope.');
     }
+
     return next();
   } catch (err) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    return res.status(err.status || 500).json({ status: 'error', message: err.message });
   }
 }
 
