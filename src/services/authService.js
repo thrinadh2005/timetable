@@ -231,8 +231,253 @@ async function handleOAuthSSO(provider, profile, ipAddress = '127.0.0.1') {
   };
 }
 
+async function getUserProfile(userId, tokenClaims = {}) {
+  const user = await db.get(
+    `SELECT user_id, pnrno, email, full_name, mobile_number, role, department_id, status, created_at, last_login,
+            bio, schedule_alerts, lab_booking_alerts
+     FROM users WHERE user_id = $1`,
+    [userId]
+  );
+  if (!user) {
+    const err = new Error('User profile not found.');
+    err.status = 404;
+    throw err;
+  }
+
+  let departmentName = null;
+  let hodName = null;
+  let schoolId = tokenClaims.schoolId || null;
+  if (user.department_id) {
+    const dept = await db.get(
+      'SELECT name, hod_name, school_id FROM departments WHERE department_id = $1',
+      [user.department_id]
+    );
+    if (dept) {
+      departmentName = dept.name;
+      hodName = dept.hod_name;
+      if (!schoolId) schoolId = dept.school_id;
+    }
+  } else if (user.role === 'DEAN' && !schoolId) {
+    const deanMap = await db.get('SELECT school_id FROM dean_school_assignments WHERE user_id = $1', [user.user_id]);
+    if (deanMap) schoolId = deanMap.school_id;
+  }
+
+  let schoolName = null;
+  let deanName = null;
+  if (schoolId) {
+    const school = await db.get('SELECT name, dean_name FROM schools WHERE school_id = $1', [schoolId]);
+    if (school) {
+      schoolName = school.name;
+      deanName = school.dean_name;
+    }
+  }
+
+  let sectionId = tokenClaims.sectionId || null;
+  let sectionName = null;
+  let studentCount = null;
+  let academicSession = null;
+  let semesterId = null;
+  let semesterNumber = null;
+  let yearLabel = null;
+
+  if (user.role === 'STUDENT') {
+    if (!sectionId) {
+      const assign = await db.get('SELECT section_id FROM user_section_assignments WHERE user_id = $1', [user.user_id]);
+      if (assign) sectionId = assign.section_id;
+    }
+    if (sectionId) {
+      const sec = await db.get(
+        `SELECT s.section_id, s.section_name, s.semester_id, s.student_count, s.academic_session, sem.semester_number
+         FROM sections s
+         LEFT JOIN semesters sem ON s.semester_id = sem.semester_id
+         WHERE s.section_id = $1`,
+        [sectionId]
+      );
+      if (sec) {
+        sectionName = sec.section_name;
+        studentCount = sec.student_count ?? null;
+        academicSession = sec.academic_session || null;
+        semesterId = sec.semester_id;
+        semesterNumber = sec.semester_number ?? null;
+        if (semesterNumber) {
+          const yr = Math.ceil(Number(semesterNumber) / 2);
+          yearLabel = yr === 1 ? '1st Year' : yr === 2 ? '2nd Year' : yr === 3 ? '3rd Year' : `Year ${yr}`;
+        }
+      }
+      if (!academicSession && user.department_id && semesterId) {
+        const ver = await db.get(
+          `SELECT academic_session FROM timetable_versions
+           WHERE department_id = $1 AND semester_id = $2 AND status = 'PUBLISHED'
+           ORDER BY version_id DESC LIMIT 1`,
+          [user.department_id, semesterId]
+        );
+        if (ver?.academic_session) academicSession = ver.academic_session;
+      }
+    }
+  }
+
+  let staffId = null;
+  let designation = null;
+  let staffCategory = null;
+  let labResponsibility = null;
+
+  if (user.role !== 'STUDENT') {
+    const staff = await db.get(
+      `SELECT staff_id, designation, category, lab_responsibility FROM staff
+       WHERE user_id = $1 OR UPPER(staff_id) = UPPER($2) OR LOWER(official_email) = LOWER($3)
+       LIMIT 1`,
+      [user.user_id, user.pnrno || '', user.email || '']
+    );
+    if (staff) {
+      staffId = staff.staff_id;
+      designation = staff.designation;
+      staffCategory = staff.category;
+      labResponsibility = staff.lab_responsibility || null;
+    }
+    if (user.role === 'NON_TEACHING_STAFF' && !labResponsibility && (staffId || user.pnrno)) {
+      const custLabs = await db.all(
+        `SELECT name FROM laboratories WHERE staff_incharge_id = $1 OR assistant_incharge_id = $1`,
+        [staffId || user.pnrno]
+      );
+      if (custLabs.length > 0) {
+        labResponsibility = `${custLabs.length} Assigned Lab(s): ${custLabs.slice(0, 2).map((l) => l.name).join(', ')}`;
+      }
+    }
+  }
+
+  return {
+    userId: user.user_id,
+    pnr: user.pnrno,
+    email: user.email,
+    fullName: user.full_name,
+    mobileNumber: user.mobile_number || '',
+    bio: user.bio || '',
+    role: user.role,
+    status: user.status,
+    createdAt: user.created_at,
+    lastLogin: user.last_login,
+    departmentId: user.department_id,
+    departmentName,
+    hodName,
+    schoolId,
+    schoolName,
+    deanName,
+    sectionId,
+    sectionName,
+    studentCount,
+    academicSession,
+    semesterId,
+    semesterNumber,
+    yearLabel,
+    staffId,
+    designation,
+    staffCategory,
+    labResponsibility,
+    preferences: {
+      scheduleAlerts: user.schedule_alerts !== false && user.schedule_alerts !== 0,
+      labBookingAlerts: user.lab_booking_alerts !== false && user.lab_booking_alerts !== 0
+    }
+  };
+}
+
+async function updateUserProfile(userId, payload = {}, tokenClaims = {}, ipAddress = '127.0.0.1') {
+  const existing = await db.get('SELECT * FROM users WHERE user_id = $1', [userId]);
+  if (!existing) {
+    const err = new Error('User profile not found.');
+    err.status = 404;
+    throw err;
+  }
+
+  let nextFullName = existing.full_name;
+  if (payload.fullName !== undefined) {
+    const cleanedName = String(payload.fullName || '').replace(/\s+/g, ' ').trim();
+    if (cleanedName.length < 2 || cleanedName.length > 100) {
+      const err = new Error('Full name must be between 2 and 100 characters.');
+      err.status = 400;
+      throw err;
+    }
+    nextFullName = cleanedName;
+  }
+
+  let nextMobile = existing.mobile_number;
+  if (payload.mobileNumber !== undefined) {
+    const rawMob = payload.mobileNumber === null ? '' : String(payload.mobileNumber).trim();
+    if (rawMob && !/^[+0-9\s()-]{7,20}$/.test(rawMob)) {
+      const err = new Error('Please enter a valid contact mobile number (7 to 20 digits/characters).');
+      err.status = 400;
+      throw err;
+    }
+    nextMobile = rawMob || null;
+  }
+
+  let nextBio = existing.bio || null;
+  if (payload.bio !== undefined) {
+    const rawBio = payload.bio === null ? '' : String(payload.bio).trim();
+    if (rawBio.length > 300) {
+      const err = new Error('Academic bio / summary must be 300 characters or fewer.');
+      err.status = 400;
+      throw err;
+    }
+    nextBio = rawBio || null;
+  }
+
+  const nextScheduleAlerts =
+    payload.scheduleAlerts !== undefined
+      ? Boolean(payload.scheduleAlerts)
+      : existing.schedule_alerts !== false && existing.schedule_alerts !== 0;
+
+  const nextLabBookingAlerts =
+    payload.labBookingAlerts !== undefined
+      ? Boolean(payload.labBookingAlerts)
+      : existing.lab_booking_alerts !== false && existing.lab_booking_alerts !== 0;
+
+  await db.run(
+    `UPDATE users
+     SET full_name = $1, mobile_number = $2, bio = $3, schedule_alerts = $4, lab_booking_alerts = $5
+     WHERE user_id = $6`,
+    [nextFullName, nextMobile, nextBio, nextScheduleAlerts, nextLabBookingAlerts, userId]
+  );
+
+  // Sync display name in staff directory if this account has a linked staff row
+  if (existing.role !== 'STUDENT' && existing.pnrno) {
+    try {
+      await db.run(
+        `UPDATE staff SET full_name = $1 WHERE user_id = $2 OR UPPER(staff_id) = UPPER($3)`,
+        [nextFullName, userId, existing.pnrno]
+      );
+    } catch {
+      // Ignore if staff row does not exist
+    }
+  }
+
+  logSecurityEvent('PROFILE_UPDATED', 'INFO', `User ${existing.pnrno} updated personal profile settings`, ipAddress, existing.email);
+
+  const scopeClaims = await buildScopeClaims(existing);
+  const refreshedUser = {
+    userId: existing.user_id,
+    pnr: existing.pnrno,
+    pnrno: existing.pnrno,
+    email: existing.email,
+    fullName: nextFullName,
+    role: existing.role,
+    departmentId: existing.department_id,
+    status: existing.status,
+    ...scopeClaims
+  };
+  const refreshedToken = jwt.sign(refreshedUser, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+  const profile = await getUserProfile(userId, { ...tokenClaims, ...scopeClaims });
+
+  return {
+    profile,
+    user: refreshedUser,
+    token: refreshedToken
+  };
+}
+
 module.exports = {
   registerUser,
   loginUser,
-  handleOAuthSSO
+  handleOAuthSSO,
+  getUserProfile,
+  updateUserProfile
 };

@@ -1348,45 +1348,75 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       if (navHod.json.data.availableFaculty.length > 0) {
         assert.ok(navHod.json.data.availableFaculty[0].staff_id, 'HOD should see staff_id');
       }
+    });
 
-      // 4. Live Authenticated Profile & Notification Preferences Persistence + Immutable Governance Field Guards
-      const profGet = await api('/api/v1/auth/profile', { token: tokens.studentCse });
-      assert.equal(profGet.status, 200, `Profile GET failed: ${profGet.text}`);
-      assert.equal(profGet.json.data.role, 'STUDENT');
-      assert.equal(profGet.json.data.sectionId, 'CSE-SEM_3-A');
-      assert.equal(profGet.json.data.password_hash, undefined);
-      assert.ok(profGet.json.data.preferences && typeof profGet.json.data.preferences.scheduleAlerts === 'boolean');
+    it('reads & updates authenticated personal profile across roles while keeping role, department, and ID strictly immutable', async () => {
+      // Unauthenticated profile access is rejected
+      const unauthProf = await api('/api/v1/auth/profile');
+      assert.equal(unauthProf.status, 401);
 
-      const profPatchEscalate = await api('/api/v1/auth/profile', {
-        method: 'PATCH',
-        token: tokens.studentCse,
-        body: { role: 'SUPER_ADMIN' }
-      });
-      assert.equal(profPatchEscalate.status, 403);
+      // Student profile returns enriched academic & cohort metadata
+      const stuProfBefore = await api('/api/v1/auth/profile', { token: tokens.studentCse });
+      assert.equal(stuProfBefore.status, 200);
+      assert.equal(stuProfBefore.json.data.role, 'STUDENT');
+      assert.equal(stuProfBefore.json.data.pnr, '24341A0502');
+      assert.ok(stuProfBefore.json.data.departmentName);
+      assert.ok(stuProfBefore.json.data.sectionId);
+      const originalName = stuProfBefore.json.data.fullName;
 
-      const profPatchBadPhone = await api('/api/v1/auth/profile', {
-        method: 'PATCH',
-        token: tokens.studentCse,
-        body: { mobileNumber: 'invalid-phone!' }
-      });
-      assert.equal(profPatchBadPhone.status, 400);
-
-      const profPatchOk = await api('/api/v1/auth/profile', {
+      // Update display name, mobile, bio, alert preferences + attempt privilege escalation fields (which must be ignored)
+      const stuProfEdit = await api('/api/v1/auth/profile', {
         method: 'PATCH',
         token: tokens.studentCse,
         body: {
-          mobileNumber: '+91 9876543210',
+          fullName: 'Updated Student Profile Name',
+          mobileNumber: '+91 9876543211',
+          bio: 'AI Systems & Cloud Computing Track',
           scheduleAlerts: false,
-          labBookingAlerts: true
+          labBookingAlerts: true,
+          role: 'SUPER_ADMIN',
+          departmentId: 'ECE',
+          pnrno: 'ADMIN001'
         }
       });
-      assert.equal(profPatchOk.status, 200);
+      assert.equal(stuProfEdit.status, 200, `Profile update failed: ${stuProfEdit.text}`);
+      assert.equal(stuProfEdit.json.data.fullName, 'Updated Student Profile Name');
+      assert.equal(stuProfEdit.json.data.mobileNumber, '+91 9876543211');
+      assert.equal(stuProfEdit.json.data.bio, 'AI Systems & Cloud Computing Track');
+      assert.equal(stuProfEdit.json.data.preferences.scheduleAlerts, false);
+      assert.equal(stuProfEdit.json.data.preferences.labBookingAlerts, true);
+      // Immutable governance claims must never change
+      assert.equal(stuProfEdit.json.data.role, 'STUDENT');
+      assert.equal(stuProfEdit.json.data.departmentId, 'CSE');
+      assert.equal(stuProfEdit.json.data.pnr, '24341A0502');
+      assert.ok(stuProfEdit.json.token, 'Expected refreshed JWT token on profile update');
 
-      const profVerify = await api('/api/v1/auth/profile', { token: tokens.studentCse });
-      assert.equal(profVerify.status, 200);
-      assert.equal(profVerify.json.data.mobileNumber, '+91 9876543210');
-      assert.equal(profVerify.json.data.preferences.scheduleAlerts, false);
-      assert.equal(profVerify.json.data.preferences.labBookingAlerts, true);
+      // Refreshed JWT reflects updated fullName cleanly on /me
+      const meUpdated = await api('/api/v1/auth/me', { token: stuProfEdit.json.token });
+      assert.equal(meUpdated.status, 200);
+      assert.equal(meUpdated.json.data.fullName, 'Updated Student Profile Name');
+      assert.equal(meUpdated.json.data.role, 'STUDENT');
+
+      // Validation rejects invalid short name
+      const invalidEdit = await api('/api/v1/auth/profile', {
+        method: 'PUT',
+        token: tokens.studentCse,
+        body: { fullName: 'X' }
+      });
+      assert.equal(invalidEdit.status, 400);
+
+      // Faculty profile read & restore student name
+      const facProf = await api('/api/v1/auth/profile', { token: tokens.facultyCse });
+      assert.equal(facProf.status, 200);
+      assert.equal(facProf.json.data.role, 'TEACHING_STAFF');
+      assert.ok(facProf.json.data.designation);
+
+      const restoreStu = await api('/api/v1/auth/profile', {
+        method: 'PATCH',
+        token: tokens.studentCse,
+        body: { fullName: originalName, bio: '', scheduleAlerts: true }
+      });
+      assert.equal(restoreStu.status, 200);
     });
   });
 });

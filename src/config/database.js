@@ -222,6 +222,7 @@ async function initializeSchema() {
       } catch (patchErr2) {
         console.warn('[DB Schema Patch] status constraint warning:', patchErr2.message);
       }
+      await ensureUserProfileColumns();
       await ensurePerformanceIndexes();
       initialized = true;
       return;
@@ -231,18 +232,28 @@ async function initializeSchema() {
   }
   const sql = fs.readFileSync(MIGRATION_FILE, 'utf8');
   await db.exec(sql);
+  await ensureUserProfileColumns();
   await ensurePerformanceIndexes();
   initialized = true;
 }
 
+async function ensureUserProfileColumns() {
+  const statements = [
+    'ALTER TABLE public.users ADD COLUMN IF NOT EXISTS bio TEXT',
+    'ALTER TABLE public.users ADD COLUMN IF NOT EXISTS schedule_alerts BOOLEAN NOT NULL DEFAULT TRUE',
+    'ALTER TABLE public.users ADD COLUMN IF NOT EXISTS lab_booking_alerts BOOLEAN NOT NULL DEFAULT TRUE'
+  ];
+  for (const stmt of statements) {
+    try {
+      await db.run(stmt);
+    } catch (e) {
+      // Ignore if column already present or handled by migration
+    }
+  }
+}
+
 async function ensurePerformanceIndexes() {
   const statements = [
-    `CREATE TABLE IF NOT EXISTS public.user_preferences (
-      user_id TEXT PRIMARY KEY REFERENCES public.users(user_id) ON DELETE CASCADE,
-      schedule_alerts SMALLINT NOT NULL DEFAULT 1,
-      lab_booking_alerts SMALLINT NOT NULL DEFAULT 1,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )`,
     'CREATE INDEX IF NOT EXISTS idx_ts_day_period ON timetable_slots(day_of_week, period_index)',
     'CREATE INDEX IF NOT EXISTS idx_ts_section_version ON timetable_slots(section_id, version_id)',
     'CREATE INDEX IF NOT EXISTS idx_ts_faculty ON timetable_slots(faculty_id)',
