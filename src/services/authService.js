@@ -21,6 +21,7 @@ async function buildScopeClaims(user) {
   } else if (user.role === 'STUDENT') {
     const row = await db.get('SELECT section_id FROM user_section_assignments WHERE user_id = $1', [user.user_id]);
     if (row) claims.sectionId = row.section_id;
+    if (user.student_roll_no) claims.rollNumber = user.student_roll_no;
   }
   return claims;
 }
@@ -233,7 +234,7 @@ async function handleOAuthSSO(provider, profile, ipAddress = '127.0.0.1') {
 
 async function getUserProfile(userId, tokenClaims = {}) {
   const user = await db.get(
-    `SELECT user_id, pnrno, email, full_name, mobile_number, role, department_id, status, created_at, last_login,
+    `SELECT user_id, pnrno, student_roll_no, email, full_name, mobile_number, role, department_id, status, created_at, last_login,
             bio, schedule_alerts, lab_booking_alerts
      FROM users WHERE user_id = $1`,
     [userId]
@@ -244,13 +245,20 @@ async function getUserProfile(userId, tokenClaims = {}) {
     throw err;
   }
 
+  const effectiveDeptId = user.role === 'STUDENT' && tokenClaims.departmentId ? tokenClaims.departmentId : user.department_id;
+  const effectiveFullName = user.role === 'STUDENT' && tokenClaims.fullName ? tokenClaims.fullName : user.full_name;
+  const effectiveRollNumber =
+    user.role === 'STUDENT'
+      ? tokenClaims.rollNumber || user.student_roll_no || user.pnrno
+      : user.pnrno;
+
   let departmentName = null;
   let hodName = null;
   let schoolId = tokenClaims.schoolId || null;
-  if (user.department_id) {
+  if (effectiveDeptId) {
     const dept = await db.get(
       'SELECT name, hod_name, school_id FROM departments WHERE department_id = $1',
-      [user.department_id]
+      [effectiveDeptId]
     );
     if (dept) {
       departmentName = dept.name;
@@ -299,17 +307,25 @@ async function getUserProfile(userId, tokenClaims = {}) {
         academicSession = sec.academic_session || null;
         semesterId = sec.semester_id;
         semesterNumber = sec.semester_number ?? null;
-        if (semesterNumber) {
-          const yr = Math.ceil(Number(semesterNumber) / 2);
-          yearLabel = yr === 1 ? '1st Year' : yr === 2 ? '2nd Year' : yr === 3 ? '3rd Year' : `Year ${yr}`;
+      } else if (sectionId.includes('-')) {
+        const parts = sectionId.split('-');
+        semesterId = parts[1] || 'SEM_3';
+        sectionName = parts.slice(2).join('-') || 'A';
+        const parsedNum = Number(String(semesterId).replace('SEM_', ''));
+        if (!Number.isNaN(parsedNum) && parsedNum >= 1 && parsedNum <= 8) {
+          semesterNumber = parsedNum;
         }
       }
-      if (!academicSession && user.department_id && semesterId) {
+      if (semesterNumber) {
+        const yr = Math.ceil(Number(semesterNumber) / 2);
+        yearLabel = yr === 1 ? '1st Year' : yr === 2 ? '2nd Year' : yr === 3 ? '3rd Year' : `Year ${yr}`;
+      }
+      if (!academicSession && effectiveDeptId && semesterId) {
         const ver = await db.get(
           `SELECT academic_session FROM timetable_versions
            WHERE department_id = $1 AND semester_id = $2 AND status = 'PUBLISHED'
            ORDER BY version_id DESC LIMIT 1`,
-          [user.department_id, semesterId]
+          [effectiveDeptId, semesterId]
         );
         if (ver?.academic_session) academicSession = ver.academic_session;
       }
@@ -348,15 +364,16 @@ async function getUserProfile(userId, tokenClaims = {}) {
   return {
     userId: user.user_id,
     pnr: user.pnrno,
+    rollNumber: effectiveRollNumber,
     email: user.email,
-    fullName: user.full_name,
+    fullName: effectiveFullName,
     mobileNumber: user.mobile_number || '',
     bio: user.bio || '',
     role: user.role,
     status: user.status,
     createdAt: user.created_at,
     lastLogin: user.last_login,
-    departmentId: user.department_id,
+    departmentId: effectiveDeptId,
     departmentName,
     hodName,
     schoolId,
@@ -431,11 +448,106 @@ async function updateUserProfile(userId, payload = {}, tokenClaims = {}, ipAddre
       ? Boolean(payload.labBookingAlerts)
       : existing.lab_booking_alerts !== false && existing.lab_booking_alerts !== 0;
 
+  let nextRollNo = existing.student_roll_no || null;
+  let nextDepartmentId = existing.department_id;
+  let nextSectionId = tokenClaims.sectionId || null;
+
+  // Students (especially on unified shared department logins like STUDENT-CSE) can update their personal
+  // Registration/Roll No, Department, Year/Semester, and Section/Cohort while role & account login ID remain locked.
+  if (existing.role === 'STUDENT') {
+    if (!nextSectionId) {
+      const curAssign = await db.get('SELECT section_id FROM user_section_assignments WHERE user_id = $1', [userId]);
+      if (curAssign) nextSectionId = curAssign.section_id;
+    }
+
+    if (payload.rollNumber !== undefined || payload.studentRollNo !== undefined) {
+      const rawRoll = String(payload.rollNumber ?? payload.studentRollNo ?? '').trim().toUpperCase();
+      if (rawRoll && !/^[A-Z0-9-]{4,30}$/.test(rawRoll)) {
+        const err = new Error('Student Registration / Roll No must be 4-30 alphanumeric characters or hyphens.');
+        err.status = 400;
+        throw err;
+      }
+      nextRollNo = rawRoll || null;
+    }
+
+    if (payload.departmentId !== undefined && payload.departmentId !== null && String(payload.departmentId).trim() !== '') {
+      const candidateDept = String(payload.departmentId).trim().toUpperCase();
+      const deptRow = await db.get('SELECT department_id FROM departments WHERE department_id = $1', [candidateDept]);
+      if (!deptRow) {
+        const err = new Error(`Unknown academic department: ${candidateDept}`);
+        err.status = 400;
+        throw err;
+      }
+      nextDepartmentId = deptRow.department_id;
+    }
+
+    const curParts = String(nextSectionId || `${nextDepartmentId || 'CSE'}-SEM_3-A`).split('-');
+    let nextSem = curParts[1] || 'SEM_3';
+    let nextSec = curParts.slice(2).join('-') || 'A';
+
+    if (payload.sectionId && String(payload.sectionId).includes('-')) {
+      const sp = String(payload.sectionId).trim().toUpperCase().split('-');
+      if (sp.length >= 3) {
+        if (payload.departmentId === undefined) {
+          const deptCheck = await db.get('SELECT department_id FROM departments WHERE department_id = $1', [sp[0]]);
+          if (deptCheck) nextDepartmentId = deptCheck.department_id;
+        }
+        nextSem = sp[1];
+        nextSec = sp.slice(2).join('-');
+      }
+    }
+    if (payload.semesterId !== undefined && payload.semesterId) {
+      const candSem = String(payload.semesterId).trim().toUpperCase();
+      if (!/^SEM_[1-8]$/.test(candSem)) {
+        const err = new Error('Invalid semester selection. Must be SEM_1 through SEM_8.');
+        err.status = 400;
+        throw err;
+      }
+      nextSem = candSem;
+    }
+    if (payload.sectionName !== undefined && payload.sectionName) {
+      const candSec = String(payload.sectionName).trim().toUpperCase();
+      if (!['A', 'B', 'C', 'D'].includes(candSec)) {
+        const err = new Error('Invalid section selection. Choose Section A, B, C, or D.');
+        err.status = 400;
+        throw err;
+      }
+      nextSec = candSec;
+    }
+
+    if (
+      payload.departmentId !== undefined ||
+      payload.semesterId !== undefined ||
+      payload.sectionName !== undefined ||
+      payload.sectionId !== undefined
+    ) {
+      const effectiveDept = nextDepartmentId || 'CSE';
+      nextSectionId = `${effectiveDept}-${nextSem}-${nextSec}`;
+      try {
+        await db.run(
+          `INSERT INTO sections (section_id, department_id, semester_id, section_name, student_count, academic_session)
+           VALUES ($1, $2, $3, $4, 60, '2026-2027')
+           ON CONFLICT (section_id) DO NOTHING`,
+          [nextSectionId, effectiveDept, nextSem, nextSec]
+        );
+      } catch {
+        // Ignore if section already exists under unique constraint
+      }
+      await db.run(
+        `INSERT INTO user_section_assignments (user_id, section_id)
+         VALUES ($1, $2)
+         ON CONFLICT (user_id) DO UPDATE SET section_id = EXCLUDED.section_id`,
+        [userId, nextSectionId]
+      );
+    }
+  }
+
   await db.run(
     `UPDATE users
-     SET full_name = $1, mobile_number = $2, bio = $3, schedule_alerts = $4, lab_booking_alerts = $5
-     WHERE user_id = $6`,
-    [nextFullName, nextMobile, nextBio, nextScheduleAlerts, nextLabBookingAlerts, userId]
+     SET full_name = $1, mobile_number = $2, bio = $3, schedule_alerts = $4, lab_booking_alerts = $5,
+         student_roll_no = $6, department_id = $7
+     WHERE user_id = $8`,
+    [nextFullName, nextMobile, nextBio, nextScheduleAlerts, nextLabBookingAlerts, nextRollNo, nextDepartmentId, userId]
   );
 
   // Sync display name in staff directory if this account has a linked staff row
@@ -452,20 +564,24 @@ async function updateUserProfile(userId, payload = {}, tokenClaims = {}, ipAddre
 
   logSecurityEvent('PROFILE_UPDATED', 'INFO', `User ${existing.pnrno} updated personal profile settings`, ipAddress, existing.email);
 
-  const scopeClaims = await buildScopeClaims(existing);
+  const scopeClaims = await buildScopeClaims({ ...existing, department_id: nextDepartmentId, student_roll_no: nextRollNo });
+  if (existing.role === 'STUDENT' && nextSectionId) {
+    scopeClaims.sectionId = nextSectionId;
+  }
   const refreshedUser = {
     userId: existing.user_id,
     pnr: existing.pnrno,
     pnrno: existing.pnrno,
+    rollNumber: existing.role === 'STUDENT' ? (nextRollNo || existing.pnrno) : existing.pnrno,
     email: existing.email,
     fullName: nextFullName,
     role: existing.role,
-    departmentId: existing.department_id,
+    departmentId: nextDepartmentId,
     status: existing.status,
     ...scopeClaims
   };
   const refreshedToken = jwt.sign(refreshedUser, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
-  const profile = await getUserProfile(userId, { ...tokenClaims, ...scopeClaims });
+  const profile = await getUserProfile(userId, { ...tokenClaims, ...refreshedUser });
 
   return {
     profile,

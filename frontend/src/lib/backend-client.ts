@@ -12,6 +12,7 @@ export type BackendRole =
 export type BackendUser = {
   userId: string
   pnr: string | null
+  rollNumber?: string | null
   fullName: string
   email: string
   role: BackendRole

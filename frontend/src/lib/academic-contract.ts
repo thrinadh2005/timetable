@@ -191,7 +191,9 @@ export function getAcademicEndpoint(
       })}`
     case 'bookings':
     case 'approvals':
-      return user.role === 'STUDENT' ? '/api/v1/laboratories/my-requests' : '/api/v1/laboratories/all-bookings'
+      return ['STUDENT', 'TEACHING_STAFF'].includes(user.role)
+        ? '/api/v1/laboratories/my-requests'
+        : '/api/v1/laboratories/all-bookings'
     case 'people':
       return `/api/v1/staff${query(scopeParams)}`
     case 'substitutions':

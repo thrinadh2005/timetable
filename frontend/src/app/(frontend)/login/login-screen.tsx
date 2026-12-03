@@ -229,7 +229,7 @@ export function LoginScreen() {
             </h2>
             <p className="mt-2 text-xs sm:text-sm text-[#647376] dark:text-[#a6bcc9]">
               {mode === 'login'
-                ? 'Use your university Staff ID, Student No, or institutional email.'
+                ? 'Sign in with your Department Student ID (e.g. STUDENT-CSE), Staff ID, or official @gmrit.edu.in email.'
                 : 'Self-registration is open to enrolled students. Faculty accounts are registered by an Admin or Department Coordinator.'}
             </p>
           </div>
@@ -292,11 +292,11 @@ export function LoginScreen() {
               </>
             ) : (
               <Field
-                label="Staff ID, Student No, or Email"
+                label="Department Student ID, Staff ID, or Email"
                 icon={<GraduationCap size={16} />}
                 value={identifier}
                 onChange={setIdentifier}
-                placeholder="Staff ID, Student No, or Email"
+                placeholder="e.g. STUDENT-CSE, Staff ID, or email"
               />
             )}
 

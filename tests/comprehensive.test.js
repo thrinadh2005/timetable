@@ -1350,7 +1350,7 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       }
     });
 
-    it('reads & updates authenticated personal profile across roles while keeping role, department, and ID strictly immutable', async () => {
+    it('reads & updates authenticated personal profile, student self-enrollment cohort & faculty personal endpoints cleanly', async () => {
       // Unauthenticated profile access is rejected
       const unauthProf = await api('/api/v1/auth/profile');
       assert.equal(unauthProf.status, 401);
@@ -1364,7 +1364,7 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       assert.ok(stuProfBefore.json.data.sectionId);
       const originalName = stuProfBefore.json.data.fullName;
 
-      // Update display name, mobile, bio, alert preferences + attempt privilege escalation fields (which must be ignored)
+      // Update display name, mobile, bio, alert preferences, student enrollment fields + attempt privilege escalation fields (role/pnr must stay locked)
       const stuProfEdit = await api('/api/v1/auth/profile', {
         method: 'PATCH',
         token: tokens.studentCse,
@@ -1372,10 +1372,13 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
           fullName: 'Updated Student Profile Name',
           mobileNumber: '+91 9876543211',
           bio: 'AI Systems & Cloud Computing Track',
+          rollNumber: '24341A0599',
+          departmentId: 'ECE',
+          semesterId: 'SEM_5',
+          sectionName: 'B',
           scheduleAlerts: false,
           labBookingAlerts: true,
           role: 'SUPER_ADMIN',
-          departmentId: 'ECE',
           pnrno: 'ADMIN001'
         }
       });
@@ -1383,19 +1386,48 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       assert.equal(stuProfEdit.json.data.fullName, 'Updated Student Profile Name');
       assert.equal(stuProfEdit.json.data.mobileNumber, '+91 9876543211');
       assert.equal(stuProfEdit.json.data.bio, 'AI Systems & Cloud Computing Track');
+      assert.equal(stuProfEdit.json.data.rollNumber, '24341A0599');
+      assert.equal(stuProfEdit.json.data.departmentId, 'ECE');
+      assert.equal(stuProfEdit.json.data.sectionId, 'ECE-SEM_5-B');
       assert.equal(stuProfEdit.json.data.preferences.scheduleAlerts, false);
       assert.equal(stuProfEdit.json.data.preferences.labBookingAlerts, true);
       // Immutable governance claims must never change
       assert.equal(stuProfEdit.json.data.role, 'STUDENT');
-      assert.equal(stuProfEdit.json.data.departmentId, 'CSE');
       assert.equal(stuProfEdit.json.data.pnr, '24341A0502');
       assert.ok(stuProfEdit.json.token, 'Expected refreshed JWT token on profile update');
 
-      // Refreshed JWT reflects updated fullName cleanly on /me
+      // Refreshed JWT reflects updated fullName & cohort cleanly on /me
       const meUpdated = await api('/api/v1/auth/me', { token: stuProfEdit.json.token });
       assert.equal(meUpdated.status, 200);
       assert.equal(meUpdated.json.data.fullName, 'Updated Student Profile Name');
       assert.equal(meUpdated.json.data.role, 'STUDENT');
+      assert.equal(meUpdated.json.data.departmentId, 'ECE');
+      assert.equal(meUpdated.json.data.sectionId, 'ECE-SEM_5-B');
+
+      // Unified Department Student Login (STUDENT-CSE) supports personal enrollment editing isolated per session JWT
+      const deptStuLogin = await loginAs('STUDENT-CSE', STUDENT_PASS);
+      const deptStuEdit = await api('/api/v1/auth/profile', {
+        method: 'PATCH',
+        token: deptStuLogin.token,
+        body: {
+          fullName: 'CSE Student Cohort Session',
+          rollNumber: '23341A0599',
+          departmentId: 'CSE',
+          semesterId: 'SEM_5',
+          sectionName: 'B'
+        }
+      });
+      assert.equal(deptStuEdit.status, 200, `Unified STUDENT-CSE update failed: ${deptStuEdit.text}`);
+      assert.equal(deptStuEdit.json.data.pnr, 'STUDENT-CSE');
+      assert.equal(deptStuEdit.json.data.rollNumber, '23341A0599');
+      assert.equal(deptStuEdit.json.data.sectionId, 'CSE-SEM_5-B');
+      assert.ok(deptStuEdit.json.token, 'Expected refreshed JWT for STUDENT-CSE');
+
+      const mySecRes = await api('/api/v1/timetables/my-section', { token: deptStuEdit.json.token });
+      assert.equal(mySecRes.status, 200);
+      assert.equal(mySecRes.json.enrolledCohort.sectionId, 'CSE-SEM_5-B');
+      assert.equal(mySecRes.json.data.section.section_id, 'CSE-SEM_5-B');
+      assert.equal(mySecRes.json.data.section.department_id, 'CSE');
 
       // Validation rejects invalid short name
       const invalidEdit = await api('/api/v1/auth/profile', {
@@ -1405,16 +1437,35 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       });
       assert.equal(invalidEdit.status, 400);
 
-      // Faculty profile read & restore student name
+      // Faculty profile read keeps departmentId strictly immutable and personal lab requests endpoint responds 200
       const facProf = await api('/api/v1/auth/profile', { token: tokens.facultyCse });
       assert.equal(facProf.status, 200);
       assert.equal(facProf.json.data.role, 'TEACHING_STAFF');
       assert.ok(facProf.json.data.designation);
 
+      const facDeptEsc = await api('/api/v1/auth/profile', {
+        method: 'PATCH',
+        token: tokens.facultyCse,
+        body: { departmentId: 'ECE' }
+      });
+      assert.equal(facDeptEsc.status, 200);
+      assert.equal(facDeptEsc.json.data.departmentId, 'CSE');
+
+      const facMyReqs = await api('/api/v1/laboratories/my-requests', { token: tokens.facultyCse });
+      assert.equal(facMyReqs.status, 200);
+
       const restoreStu = await api('/api/v1/auth/profile', {
         method: 'PATCH',
         token: tokens.studentCse,
-        body: { fullName: originalName, bio: '', scheduleAlerts: true }
+        body: {
+          fullName: originalName,
+          bio: '',
+          rollNumber: '24341A0502',
+          departmentId: 'CSE',
+          semesterId: 'SEM_3',
+          sectionName: 'A',
+          scheduleAlerts: true
+        }
       });
       assert.equal(restoreStu.status, 200);
     });

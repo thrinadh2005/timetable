@@ -567,6 +567,7 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
     'overview',
     'departments',
     'ingestion',
+    'faculty_navigator',
     'calendar',
     'labs',
     'availability',
@@ -576,10 +577,13 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
     'users',
     'feedback',
     'telemetry',
+    'notifications',
+    'profile',
   ],
   DEAN: [
     'overview',
     'departments',
+    'faculty_navigator',
     'calendar',
     'labs',
     'availability',
@@ -589,11 +593,14 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
     'users',
     'feedback',
     'telemetry',
+    'notifications',
+    'profile',
   ],
   DEPT_ADMIN: [
     'overview',
     'departments',
     'ingestion',
+    'faculty_navigator',
     'calendar',
     'labs',
     'availability',
@@ -603,38 +610,42 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
     'users',
     'feedback',
     'telemetry',
+    'notifications',
+    'profile',
   ],
   COORDINATOR: [
     'overview',
-    'departments',
     'ingestion',
+    'faculty_navigator',
+    'substitutions',
     'calendar',
-    'labs',
     'availability',
+    'labs',
     'bookings',
     'people',
-    'substitutions',
+    'departments',
     'users',
+    'notifications',
+    'profile',
   ],
   TEACHING_STAFF: [
     'overview',
     'my_timetable',
     'faculty_navigator',
+    'calendar',
     'labs',
     'bookings',
     'substitutions',
-    'people',
-    'calendar',
     'feedback',
     'notifications',
+    'profile',
   ],
   NON_TEACHING_STAFF: [
     'overview',
     'labs',
-    'availability',
     'bookings',
-    'feedback',
     'notifications',
+    'profile',
   ],
   STUDENT: [
     'overview',
@@ -660,19 +671,44 @@ function getRoleNavItemLabel(id: AcademicScreen, role: BackendRole, fallback: st
   if (role === 'TEACHING_STAFF') {
     if (id === 'overview') return 'Faculty Dashboard'
     if (id === 'my_timetable') return 'My Timetable & Subjects'
+    if (id === 'calendar') return 'Academic Calendar'
     if (id === 'bookings') return 'My Lab Requests'
     if (id === 'feedback') return 'My Issue Reports'
+    if (id === 'profile') return 'My Profile & Settings'
   }
   if (role === 'NON_TEACHING_STAFF') {
     if (id === 'overview') return 'Lab In-Charge Dashboard'
     if (id === 'labs') return 'Assigned Labs & Maintenance'
-    if (id === 'availability') return 'Lab Availability Calendar'
     if (id === 'bookings') return 'Upcoming Lab Reservations'
-    if (id === 'feedback') return 'Maintenance & Issue Logs'
+    if (id === 'profile') return 'My Profile & Settings'
+  }
+  if (role === 'COORDINATOR') {
+    if (id === 'overview') return 'Coordinator Dashboard'
+    if (id === 'bookings') return 'Department Lab Schedule'
+    if (id === 'users') return 'Student & Staff Onboarding'
+    if (id === 'people') return 'Faculty Roster & Workload'
+    if (id === 'profile') return 'My Profile & Settings'
   }
   if (role === 'DEPT_ADMIN') {
     if (id === 'overview') return 'Department Dashboard'
     if (id === 'bookings') return 'Lab Requests & Approvals'
+    if (id === 'feedback') return 'Issue & Feedback Triage'
+    if (id === 'users') return 'Department Users'
+    if (id === 'departments') return 'Department Profile'
+    if (id === 'telemetry') return 'Activity & Audit Logs'
+    if (id === 'profile') return 'My Profile & Settings'
+  }
+  if (role === 'DEAN') {
+    if (id === 'overview') return 'School Dashboard'
+    if (id === 'departments') return 'School Departments'
+    if (id === 'availability') return 'School Vacancy Matrix'
+    if (id === 'bookings') return 'School Approvals'
+    if (id === 'feedback') return 'School Feedback Queue'
+    if (id === 'telemetry') return 'School Audit & Telemetry'
+    if (id === 'profile') return 'My Profile & Settings'
+  }
+  if (role === 'SUPER_ADMIN') {
+    if (id === 'profile') return 'My Profile & Settings'
   }
   return fallback
 }
@@ -693,25 +729,45 @@ function getRoleNavGroups(role: BackendRole, items: NavItem[]): Array<{ key: str
   if (role === 'TEACHING_STAFF') {
     return [
       { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
-      { key: 'academics', title: 'ACADEMICS', items: pick(['my_timetable', 'faculty_navigator', 'people', 'calendar']) },
+      { key: 'academics', title: 'ACADEMICS', items: pick(['my_timetable', 'faculty_navigator', 'calendar']) },
       { key: 'labs', title: 'LABORATORY & COVERAGE', items: pick(['labs', 'bookings', 'substitutions']) },
-      { key: 'personal', title: 'PERSONAL', items: pick(['feedback', 'notifications']) },
+      { key: 'personal', title: 'PERSONAL', items: pick(['feedback', 'notifications', 'profile']) },
     ].filter((g) => g.items.length > 0)
   }
 
   if (role === 'NON_TEACHING_STAFF') {
     return [
       { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
-      { key: 'labops', title: 'LABORATORY OPERATIONS', items: pick(['labs', 'availability', 'bookings']) },
-      { key: 'personal', title: 'PERSONAL', items: pick(['feedback', 'notifications']) },
+      { key: 'labops', title: 'LABORATORY OPERATIONS', items: pick(['labs', 'bookings']) },
+      { key: 'personal', title: 'PERSONAL', items: pick(['notifications', 'profile']) },
+    ].filter((g) => g.items.length > 0)
+  }
+
+  if (role === 'COORDINATOR') {
+    return [
+      { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
+      { key: 'scheduling', title: 'SCHEDULING', items: pick(['ingestion', 'faculty_navigator', 'substitutions', 'calendar']) },
+      { key: 'resources', title: 'RESOURCES & DIRECTORY', items: pick(['availability', 'labs', 'bookings', 'people', 'users', 'departments']) },
+      { key: 'personal', title: 'PERSONAL', items: pick(['notifications', 'profile']) },
+    ].filter((g) => g.items.length > 0)
+  }
+
+  if (role === 'DEPT_ADMIN') {
+    return [
+      { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
+      { key: 'approvals', title: 'APPROVALS & OPERATIONS', items: pick(['bookings', 'substitutions', 'feedback']) },
+      { key: 'academics', title: 'ACADEMICS & TIMETABLES', items: pick(['ingestion', 'faculty_navigator', 'people', 'calendar']) },
+      { key: 'infra', title: 'INFRASTRUCTURE & GOVERNANCE', items: pick(['availability', 'labs', 'users', 'departments', 'telemetry']) },
+      { key: 'personal', title: 'PERSONAL', items: pick(['notifications', 'profile']) },
     ].filter((g) => g.items.length > 0)
   }
 
   return [
     { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
     { key: 'labs', title: 'LABORATORY & SPACES', items: pick(['labs', 'availability', 'bookings']) },
-    { key: 'academics', title: 'ACADEMICS & SCHEDULING', items: pick(['departments', 'ingestion', 'people', 'substitutions', 'calendar']) },
+    { key: 'academics', title: 'ACADEMICS & SCHEDULING', items: pick(['departments', 'ingestion', 'faculty_navigator', 'people', 'substitutions', 'calendar']) },
     { key: 'governance', title: 'ADMINISTRATION & SECURITY', items: pick(['users', 'feedback', 'telemetry']) },
+    { key: 'personal', title: 'PERSONAL', items: pick(['notifications', 'profile']) },
   ].filter((g) => g.items.length > 0)
 }
 
@@ -4079,30 +4135,15 @@ function FacilityAvailabilityHub({
           <div>
             <div className="flex items-center gap-2">
               <span className="font-mono text-[9px] font-bold px-1.5 py-0.2 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc] uppercase tracking-wider">
-                TEMPORAL VACANCY SUITE
+                CAMPUS SPACE MATRIX
               </span>
-              <div className="flex rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setHubMode('facilities')}
-                  className={`rounded-md px-2.5 py-0.5 text-[10px] font-bold transition cursor-pointer ${hubMode === 'facilities'
-                      ? 'bg-[#024950] text-white shadow-xs'
-                      : 'text-[#647376] dark:text-[#8ea5a3]'
-                    }`}
-                >
-                  Labs & Rooms ({counts.available} Free)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHubMode('faculty')}
-                  className={`rounded-md px-2.5 py-0.5 text-[10px] font-bold transition cursor-pointer ${hubMode === 'faculty'
-                      ? 'bg-[#024950] text-white shadow-xs'
-                      : 'text-[#647376] dark:text-[#8ea5a3]'
-                    }`}
-                >
-                  Free Faculty Finder
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('faculty_navigator')}
+                className="rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] px-2.5 py-0.5 text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] transition cursor-pointer"
+              >
+                Need Free Faculty? Open Faculty Navigator →
+              </button>
               {isLiveBell ? (
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -7499,39 +7540,18 @@ function FacultyDirectoryTableView({
           </div>
         </div>
 
-        {/* Live Faculty Availability Checker Bar */}
+        {/* Live Bell Period Status Filter Row */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-[#edf2f1] dark:border-[#124349]">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
               <Clock size={12} />
-              Check Free Faculty:
+              Live Status ({availDay.slice(0, 3)} · P{availPeriod}):
             </span>
-            <select
-              value={availDay}
-              onChange={(e) => setAvailDay(e.target.value)}
-              className="h-7 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
-            >
-              {ACADEMIC_DAYS.map((d) => (
-                <option key={d} value={d}>
-                  {d.slice(0, 3)} · {d.charAt(0) + d.slice(1).toLowerCase()}
-                </option>
-              ))}
-            </select>
-            <select
-              value={availPeriod}
-              onChange={(e) => setAvailPeriod(Number(e.target.value))}
-              className="h-7 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
-            >
-              {[1, 2, 3, 4, 5, 6, 7].map((p) => (
-                <option key={p} value={p}>
-                  Period {p}
-                </option>
-              ))}
-            </select>
             <div className="flex rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-0.5">
               <button
+                type="button"
                 onClick={() => setAvailFilter('ALL')}
-                className={`rounded px-2 py-0.5 text-[10px] font-semibold transition ${availFilter === 'ALL'
+                className={`rounded px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${availFilter === 'ALL'
                     ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs'
                     : 'text-[#647376] dark:text-[#8ea5a3]'
                   }`}
@@ -15699,6 +15719,8 @@ function SystemHealthAuditTableView({
   records: AcademicRecord[]
   user?: BackendUser
 }) {
+  const [telemetryTab, setTelemetryTab] = useState<'probes' | 'activity' | 'blockchain'>('probes')
+  const canAudit = Boolean(user?.role && ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'].includes(user.role))
   const formatHealthRow = (r: AcademicRecord) => {
     const rawId = String(r.id || '').toLowerCase()
     const meta = r.meta || {}
@@ -15737,7 +15759,45 @@ function SystemHealthAuditTableView({
 
   return (
     <div className="space-y-4">
-      {/* Mobile System Health Cards (< md) */}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] p-2 w-fit shadow-xs">
+        <button
+          type="button"
+          onClick={() => setTelemetryTab('probes')}
+          className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+            telemetryTab === 'probes' ? 'bg-[#08747c] text-white' : 'text-[#526164] dark:text-[#8ea5a3]'
+          }`}
+        >
+          Service Health Probes
+        </button>
+        {canAudit && (
+          <button
+            type="button"
+            onClick={() => setTelemetryTab('activity')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+              telemetryTab === 'activity' ? 'bg-[#08747c] text-white' : 'text-[#526164] dark:text-[#8ea5a3]'
+            }`}
+          >
+            Activity &amp; Security Audit
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setTelemetryTab('blockchain')}
+          className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+            telemetryTab === 'blockchain' ? 'bg-[#08747c] text-white' : 'text-[#526164] dark:text-[#8ea5a3]'
+          }`}
+        >
+          Blockchain Integrity Ledger
+        </button>
+      </div>
+
+      {telemetryTab === 'blockchain' ? (
+        <BlockchainAuditLedgerPanel />
+      ) : telemetryTab === 'activity' && canAudit ? (
+        <ContinuousActivityLogMonitor />
+      ) : (
+        <>
+          {/* Mobile System Health Cards (< md) */}
       <div className="md:hidden space-y-2.5 stagger-grid">
         {records.length === 0 ? (
           <Panel className="p-6 text-center text-xs text-[#7a898c]">
@@ -15833,7 +15893,8 @@ function SystemHealthAuditTableView({
           </tbody>
         </table>
       </div>
-      {Boolean(user?.role && ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'].includes(user.role)) && <ContinuousActivityLogMonitor />}
+        </>
+      )}
     </div>
   )
 }
@@ -16894,6 +16955,13 @@ function StudentOverviewDeck({
                 <span className="font-mono text-[11px] font-semibold text-[#55d6dc]">
                   {user.sectionId || `${dept}-${parsedSem}-A`}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('profile')}
+                  className="text-[10px] font-semibold text-[#9ee8ec] hover:text-white underline cursor-pointer"
+                >
+                  Change Year / Section
+                </button>
               </div>
               <h2 className="mt-1 text-lg sm:text-xl font-bold text-white tracking-tight">
                 Welcome back, {user.fullName}
@@ -17226,6 +17294,14 @@ function StudentAcademicView({
         </div>
         {onNavigate && (
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate('profile')}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#f5f7f6] cursor-pointer"
+            >
+              <Pencil size={12} />
+              Change Year / Sec
+            </button>
             <button
               type="button"
               onClick={() => onNavigate('faculty_navigator')}
@@ -17898,7 +17974,7 @@ function FacultyOverviewDeck({
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('bookings')}
+              onClick={() => onNavigate('labs')}
               className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs flex items-center gap-1.5 cursor-pointer"
             >
               <FlaskConical size={13} />
@@ -17936,10 +18012,10 @@ function FacultyOverviewDeck({
             </h3>
             <button
               type="button"
-              onClick={() => onNavigate('availability')}
+              onClick={() => onNavigate('faculty_navigator')}
               className="text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
             >
-              Campus Facilities
+              Faculty Navigator →
             </button>
           </div>
           <div className="space-y-2">
@@ -18545,312 +18621,86 @@ function DeptAdminOverviewDeck({
           </div>
         </Panel>
 
-        {/* Right Column (5 cols): Redesigned Balanced Live Faculty & Dept Lab Availability Console */}
-        <div className="lg:col-span-5 flex flex-col gap-2.5 justify-between">
-          {/* Card 1: Interactive Faculty Live Class & Free Status Finder */}
-          <Panel className="p-2.5 sm:p-3 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl shadow-xs">
-            <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-[#edf2f1] dark:border-[#124349]">
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
-                  <Search size={13} />
-                  Faculty Live & Free Finder · P{selectedPeriod}
-                </h3>
-                <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
-                  Check who is in session or free in {dept} right now
-                </p>
-              </div>
+        {/* Right Column (5 cols): Streamlined HOD Decision Queue & Quick Overview Cards */}
+        <div className="lg:col-span-5 flex flex-col gap-3 justify-between">
+          {/* Card 1: Department Staffing & Lab Snapshot (Deep lookup lives in Faculty Navigator & Laboratories tabs) */}
+          <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl shadow-xs space-y-2.5">
+            <div className="flex items-center justify-between pb-1.5 border-b border-[#edf2f1] dark:border-[#124349]">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+                {dept} Snapshot (Period P{selectedPeriod})
+              </h3>
+              <button
+                type="button"
+                onClick={() => onNavigate('faculty_navigator')}
+                className="text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
+              >
+                Faculty Navigator →
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
               <button
                 type="button"
                 onClick={() => onNavigate('people')}
-                className="text-[11px] text-[#08747c] dark:text-[#55d6dc] font-semibold hover:underline cursor-pointer"
+                className="text-left p-2.5 rounded-xl border border-[#e8efee] dark:border-[#124349] bg-[#f9fbfa] dark:bg-[#042024] hover:border-[#08747c] transition cursor-pointer"
               >
-                Full Roster →
+                <span className="block text-[10px] font-bold uppercase text-[#647376] dark:text-[#8ea5a3]">Faculty Status</span>
+                <span className="mt-0.5 block text-sm font-bold text-[#003135] dark:text-[#55d6dc]">
+                  {facultyCounts.free} Free · {facultyCounts.inSession} Busy
+                </span>
+                <span className="block text-[10px] text-[#7a898c]">{facultyList.length} Total Dept Roster</span>
               </button>
-            </div>
-
-            <div className="space-y-2">
-              <div className="relative">
-                <Search size={13} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-[#758386]" />
-                <input
-                  type="text"
-                  value={facultySearch}
-                  onChange={(e) => {
-                    setFacultySearch(e.target.value)
-                    setSelectedFacultyId('')
-                  }}
-                  placeholder="Search faculty name (e.g. Radha Rani, Kalyanchakravarthi)..."
-                  className="h-8 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-[#fafcfb] dark:bg-[#072a2f] pl-7.5 pr-2.5 text-xs text-[#003135] dark:text-[#55d6dc] outline-none focus:border-[#08747c]"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <select
-                  value={selectedFacultyId}
-                  onChange={(e) => {
-                    setSelectedFacultyId(e.target.value)
-                    setFacultySearch('')
-                  }}
-                  className="h-8 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-[#fafcfb] dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
-                >
-                  <option value="">Or select from all {facultyList.length} {dept} Faculty...</option>
-                  {facultyList.map((f) => (
-                    <option key={f.staff_id} value={f.staff_id}>
-                      {f.full_name} ({f.designation})
-                    </option>
-                  ))}
-                </select>
-                {(facultySearch || selectedFacultyId) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFacultySearch('')
-                      setSelectedFacultyId('')
-                    }}
-                    className="h-8 px-2.5 rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-[#fafcfb] dark:bg-[#072a2f] text-xs font-bold text-[#647376] hover:text-[#003135] cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="mt-2">
-              {searchedFacultyData ? (
-                <div
-                  className={`p-2.5 rounded-xl border ${
-                    searchedFacultyData.activeClass
-                      ? 'border-emerald-200 dark:border-emerald-900/50 bg-[#f0fdf4] dark:bg-[#05281c]'
-                      : 'border-[#dce4e3] dark:border-[#124349] bg-[#fafcfb] dark:bg-[#072529]'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="font-bold text-xs text-[#003135] dark:text-[#e0f2fe]">
-                        {searchedFacultyData.faculty.full_name}
-                      </span>
-                      <span className="block text-[10px] text-[#647376] dark:text-[#8ea5a3]">
-                        {searchedFacultyData.faculty.designation} · ID: {searchedFacultyData.faculty.staff_id}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${
-                          searchedFacultyData.activeClass
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-300'
-                        }`}
-                      >
-                        {searchedFacultyData.activeClass ? `Teaching (P${selectedPeriod})` : `Free (P${selectedPeriod})`}
-                      </span>
-                      {onInspectFaculty && (
-                        <button
-                          type="button"
-                          onClick={() => onInspectFaculty(searchedFacultyData.faculty.staff_id, searchedFacultyData.faculty.full_name)}
-                          className="px-2 py-0.5 rounded border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#062327] text-[10px] font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#edf2f1]"
-                        >
-                          Timetable
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {searchedFacultyData.activeClass ? (
-                    <div className="mt-2 pt-1.5 border-t border-emerald-200/60 dark:border-emerald-900/40 space-y-0.5 text-[11px]">
-                      <div className="font-semibold text-emerald-900 dark:text-emerald-200">
-                        {searchedFacultyData.activeClass.subject_name} ({searchedFacultyData.activeClass.subject_code})
-                      </div>
-                      <div className="flex items-center justify-between text-[#526164] dark:text-[#a0c2bf]">
-                        <span>
-                          <strong>Section:</strong> {searchedFacultyData.activeClass.cohort_label || searchedFacultyData.activeClass.section_id}
-                        </span>
-                        <span>
-                          <strong>Venue:</strong> {searchedFacultyData.activeClass.room_number || searchedFacultyData.activeClass.location}
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="mt-2 pt-1.5 border-t border-[#edf2f1] dark:border-[#124349] text-[11px] text-[#526164] dark:text-[#8ea5a3]">
-                      Free in Period {selectedPeriod}. Available for substitution ({searchedFacultyData.faculty.total_periods_per_week || 0} hrs/week).
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="p-2 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#fafcfb] dark:bg-[#072529] text-xs">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <div className="flex gap-1 rounded-md border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#031c1f] p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setFacultyRosterTab('BUSY')}
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition ${
-                          facultyRosterTab === 'BUSY'
-                            ? 'bg-[#003135] text-white'
-                            : 'text-[#647376] dark:text-[#8ea5a3]'
-                        }`}
-                      >
-                        In Session ({facultyCounts.inSession})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFacultyRosterTab('FREE')}
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition ${
-                          facultyRosterTab === 'FREE'
-                            ? 'bg-emerald-600 text-white'
-                            : 'text-emerald-700 dark:text-emerald-400'
-                        }`}
-                      >
-                        Free Now ({facultyCounts.free})
-                      </button>
-                    </div>
-                    <span className="font-mono text-[10px] text-[#7a898c]">P{selectedPeriod}</span>
-                  </div>
-
-                  <div className="space-y-1 max-h-[140px] overflow-y-auto pr-1">
-                    {facultyRosterTab === 'BUSY' ? (
-                      liveClasses.length === 0 ? (
-                        <p className="text-[11px] text-[#7a898c] py-3 text-center">No faculty currently lecturing in Period {selectedPeriod}.</p>
-                      ) : (
-                        liveClasses.map((cls: any, i: number) => (
-                          <div
-                            key={cls.slot_id || i}
-                            onClick={() => setFacultySearch(cls.faculty_name)}
-                            className="px-2 py-1 rounded border border-[#edf2f1] dark:border-[#124349] bg-white dark:bg-[#042024] flex items-center justify-between text-[10px] cursor-pointer hover:border-[#08747c]"
-                          >
-                            <span className="font-semibold text-[#003135] dark:text-[#e0f2fe] truncate max-w-[165px]">
-                              {cls.faculty_name}
-                            </span>
-                            <span className="text-[#08747c] dark:text-[#55d6dc] truncate max-w-[140px]">
-                              {cls.section_id} · {cls.room_number ? cls.room_number.replace(/^Room\s+Room/i, 'Room') : 'Hall'}
-                            </span>
-                          </div>
-                        ))
-                      )
-                    ) : freeFacultyList.length === 0 ? (
-                      <p className="text-[11px] text-[#7a898c] py-3 text-center">All faculty assigned in Period {selectedPeriod}.</p>
-                    ) : (
-                      freeFacultyList.map((f) => (
-                        <div
-                          key={f.staff_id}
-                          className="px-2 py-1 rounded border border-[#edf2f1] dark:border-[#124349] bg-white dark:bg-[#042024] flex items-center justify-between text-[10px]"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-semibold text-[#003135] dark:text-[#e0f2fe] truncate block">{f.full_name}</span>
-                            <span className="text-[9px] text-[#7a898c]">{f.designation}</span>
-                          </div>
-                          {onInspectFaculty && (
-                            <button
-                              type="button"
-                              onClick={() => onInspectFaculty(f.staff_id, f.full_name)}
-                              className="shrink-0 rounded border border-[#d6dfde] dark:border-[#124349] px-1.5 py-0.5 text-[9px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#edf2f1]"
-                            >
-                              Timetable
-                            </button>
-                          )}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => onNavigate('labs')}
+                className="text-left p-2.5 rounded-xl border border-[#e8efee] dark:border-[#124349] bg-[#f9fbfa] dark:bg-[#042024] hover:border-[#08747c] transition cursor-pointer"
+              >
+                <span className="block text-[10px] font-bold uppercase text-[#647376] dark:text-[#8ea5a3]">Department Labs</span>
+                <span className="mt-0.5 block text-sm font-bold text-emerald-700 dark:text-emerald-400">
+                  {freeLabsCount} Free / {deptLabs.length} Labs
+                </span>
+                <span className="block text-[10px] text-[#7a898c]">Open Labs &amp; Faults →</span>
+              </button>
             </div>
           </Panel>
 
-          {/* Card 2: Department Labs Live Occupancy & Booking Approvals */}
-          <Panel className="p-2.5 sm:p-3 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl shadow-xs flex-1 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-[#edf2f1] dark:border-[#124349]">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
-                  <FlaskConical size={13} />
-                  {dept} Labs Live (P{selectedPeriod}) & Approvals
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('bookings')}
-                  className="text-[11px] text-[#08747c] dark:text-[#55d6dc] font-semibold hover:underline cursor-pointer"
-                >
-                  Approvals ({pendingBookings.length}) →
+          {/* Card 2: Unified HOD Decision Queue (Pending Lab Approvals + Faculty Substitutions) */}
+          <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl shadow-xs flex-1 flex flex-col justify-between space-y-2.5">
+            <div className="flex items-center justify-between pb-1.5 border-b border-[#edf2f1] dark:border-[#124349]">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
+                <ClipboardCheck size={14} />
+                HOD Approval Queue ({totalPendingRequests})
+              </h3>
+              <div className="flex items-center gap-2 text-[11px] font-semibold">
+                <button type="button" onClick={() => onNavigate('bookings')} className="text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer">
+                  Bookings ({pendingBookings.length})
                 </button>
-              </div>
-
-              {/* Live Department Lab Status List */}
-              <div className="space-y-1 max-h-[140px] overflow-y-auto pr-1 mb-2">
-                {deptLabs.map((lab) => {
-                  const isFree = lab.status === 'AVAILABLE' || lab.status === 'FREE'
-                  return (
-                    <div
-                      key={lab.lab_id || lab.room_id}
-                      className="px-2.5 py-1.5 rounded-lg border border-[#edf2f1] dark:border-[#124349] bg-[#fafcfb] dark:bg-[#042024] flex items-center justify-between gap-2 text-[11px]"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{lab.name}</span>
-                          <span
-                            className={`shrink-0 px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
-                              isFree
-                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
-                            }`}
-                          >
-                            {isFree ? 'VACANT' : 'IN SESSION'}
-                          </span>
-                        </div>
-                        <span className="block text-[10px] text-[#647376] dark:text-[#8ea5a3] truncate">
-                          {isFree
-                            ? `${lab.room_number || lab.room_id} · ${lab.capacity} seats available`
-                            : `${lab.occupied_by?.subject || 'Lab Session'} · ${lab.occupied_by?.section || ''}`}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setInspectedFacility({ id: lab.room_id, name: lab.name })}
-                          className="rounded border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 py-0.5 text-[10px] font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#edf2f1]"
-                        >
-                          Timetable
-                        </button>
-                        {isFree && onBookLabSlot && (
-                          <button
-                            type="button"
-                            onClick={() => onBookLabSlot(lab.room_id, activeDay, selectedPeriod, lab.lab_id)}
-                            className="rounded bg-[#08747c] hover:bg-[#003135] text-white px-2 py-0.5 text-[10px] font-semibold"
-                          >
-                            Book
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
+                <span className="text-[#c8d4d3]">·</span>
+                <button type="button" onClick={() => onNavigate('substitutions')} className="text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer">
+                  Subs ({pendingSubs.length})
+                </button>
               </div>
             </div>
 
-            {/* Pending Requests or Clean Status Footer */}
             {totalPendingRequests === 0 ? (
-              <div className="p-2 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#fbfdfc] dark:bg-[#042024] text-[11px] text-[#526164] dark:text-[#8ea5a3] flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <CheckCircle2 size={13} className="text-emerald-500" />
-                  <span>All {dept} lab &amp; faculty substitution requests are up to date.</span>
+              <div className="p-4 rounded-xl border border-[#e8efee] dark:border-[#124349] bg-[#fbfdfc] dark:bg-[#042024] text-xs text-[#526164] dark:text-[#8ea5a3] flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
+                  <span>All {dept} lab bookings and substitution requests are reviewed.</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('bookings')}
-                  className="font-bold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
-                >
-                  HOD Requests →
-                </button>
               </div>
             ) : (
-              <div className="space-y-1.5 max-h-[120px] overflow-y-auto pr-1 pt-1.5 border-t border-[#edf2f1] dark:border-[#124349]">
-                {pendingBookings.slice(0, 3).map((b: any) => (
+              <div className="space-y-1.5 max-h-[250px] overflow-y-auto pr-1">
+                {pendingBookings.slice(0, 4).map((b: any) => (
                   <div
                     key={b.booking_id}
-                    className="p-2 rounded-lg border border-amber-200 dark:border-amber-900/40 bg-amber-50/40 dark:bg-[#2b1f09] flex items-center justify-between gap-2 text-xs"
+                    className="p-2.5 rounded-lg border border-amber-200 dark:border-amber-900/40 bg-amber-50/40 dark:bg-[#2b1f09] flex items-center justify-between gap-2 text-xs"
                   >
                     <div className="min-w-0">
                       <h4 className="font-bold text-[#003135] dark:text-[#e0f2fe] text-[11px] truncate">
-                        Lab Booking: {b.title || 'Reservation'}
+                        Lab Request: {b.title || 'Reservation'}
                       </h4>
                       <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3] block truncate">
-                        {b.lab_name} · {b.day_of_week} P{b.period_index || 1} ({b.requester_name})
+                        {b.lab_name} · {b.booking_date || b.day_of_week} P{b.period_index || 1} ({b.requester_name})
                       </span>
                     </div>
 
@@ -18859,7 +18709,7 @@ function DeptAdminOverviewDeck({
                         type="button"
                         disabled={actioningId === b.booking_id}
                         onClick={() => handleBookingAction(b.booking_id, 'APPROVE')}
-                        className="rounded bg-[#024950] px-2 py-0.5 text-[10px] font-bold text-white hover:bg-[#003135] disabled:opacity-50 cursor-pointer"
+                        className="rounded bg-[#024950] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#003135] disabled:opacity-50 cursor-pointer"
                       >
                         Confirm
                       </button>
@@ -18867,17 +18717,17 @@ function DeptAdminOverviewDeck({
                         type="button"
                         disabled={actioningId === b.booking_id}
                         onClick={() => handleBookingAction(b.booking_id, 'REJECT')}
-                        className="rounded border border-red-200 dark:border-red-900/40 bg-white dark:bg-[#072a2f] px-1.5 py-0.5 text-[10px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                        className="rounded border border-red-200 dark:border-red-900/40 bg-white dark:bg-[#072a2f] px-1.5 py-1 text-[10px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
                       >
                         Reject
                       </button>
                     </div>
                   </div>
                 ))}
-                {pendingSubs.slice(0, 3).map((s: any) => (
+                {pendingSubs.slice(0, 4).map((s: any) => (
                   <div
                     key={s.substitution_id}
-                    className="p-2 rounded-lg border border-amber-200 dark:border-amber-900/40 bg-amber-50/40 dark:bg-[#2b1f09] flex items-center justify-between gap-2 text-xs"
+                    className="p-2.5 rounded-lg border border-amber-200 dark:border-amber-900/40 bg-amber-50/40 dark:bg-[#2b1f09] flex items-center justify-between gap-2 text-xs"
                   >
                     <div className="min-w-0">
                       <h4 className="font-bold text-[#003135] dark:text-[#e0f2fe] text-[11px] truncate">
@@ -18893,7 +18743,7 @@ function DeptAdminOverviewDeck({
                         type="button"
                         disabled={actioningId === s.substitution_id}
                         onClick={() => handleSubAction(s.substitution_id, 'APPROVE')}
-                        className="rounded bg-[#024950] px-2 py-0.5 text-[10px] font-bold text-white hover:bg-[#003135] disabled:opacity-50 cursor-pointer"
+                        className="rounded bg-[#024950] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#003135] disabled:opacity-50 cursor-pointer"
                       >
                         Confirm
                       </button>
@@ -18901,7 +18751,7 @@ function DeptAdminOverviewDeck({
                         type="button"
                         disabled={actioningId === s.substitution_id}
                         onClick={() => handleSubAction(s.substitution_id, 'REJECT')}
-                        className="rounded border border-red-200 dark:border-red-900/40 bg-white dark:bg-[#072a2f] px-1.5 py-0.5 text-[10px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                        className="rounded border border-red-200 dark:border-red-900/40 bg-white dark:bg-[#072a2f] px-1.5 py-1 text-[10px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
                       >
                         Reject
                       </button>
@@ -18938,17 +18788,30 @@ function CoordinatorOverviewDeck({
   clockState: ScheduleState
   onNavigate: (s: AcademicScreen) => void
 }) {
-  const vacantRes = useLiveResource<{
+  const dept = user.departmentId || 'CSE'
+  const stagedRes = useLiveResource<{
     success: boolean
-    data: Array<any>
-  }>(`/api/v1/availability?department=${encodeURIComponent(user.departmentId || 'CSE')}&day=${clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day}&period=${clockState.period || 1}`)
+    data: Array<{ document_id?: string; doc_id?: string; status?: string; original_filename?: string; created_at?: string }>
+  }>(`/api/v1/timetables/ingest/staged?department=${encodeURIComponent(dept)}`)
 
-  const freeFacilities = useMemo(() => {
-    return extractFacilities(vacantRes.data).filter((f) => f.status === 'AVAILABLE' || f.status === 'FREE').slice(0, 8)
-  }, [vacantRes.data])
+  const workloadRes = useLiveResource<{
+    success: boolean
+    data: Array<{ staff_id: string; is_overloaded?: boolean }>
+  }>(`/api/v1/timetables/faculty-workload?department=${encodeURIComponent(dept)}`)
+
+  const subsRes = useLiveResource<{
+    success: boolean
+    data: Array<{ substitution_id: string; status: string }>
+  }>(`/api/v1/substitutions?department=${encodeURIComponent(dept)}`)
+
+  const stagedDocs = stagedRes.data?.data || []
+  const stagedPendingCount = stagedDocs.filter((d) => String(d.status || '').toUpperCase() === 'STAGED').length
+  const publishedDocsCount = stagedDocs.filter((d) => String(d.status || '').toUpperCase() === 'COMMITTED').length
+  const overloadedCount = (workloadRes.data?.data || []).filter((f) => f.is_overloaded).length
+  const pendingSubsCount = (subsRes.data?.data || []).filter((s) => String(s.status || '').toUpperCase() === 'PENDING').length
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Coordinator Command Banner */}
       <Panel tone="inverse" className="p-4 sm:p-5">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
@@ -18959,25 +18822,25 @@ function CoordinatorOverviewDeck({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#55d6dc] text-[#003135] uppercase whitespace-nowrap shrink-0">
-                  Academic Coordinator
+                  Academic Coordinator · {dept}
                 </span>
-                <span className="text-xs text-white/80">Autonomous Scheduling Control</span>
+                <span className="text-xs text-white/80">Timetable Authoring &amp; Clash Control</span>
               </div>
               <h2 className="mt-1 text-lg font-bold text-white tracking-tight">{user.fullName}</h2>
               <p className="text-xs text-white/70">
-                Period Bell Rail Operations · Timetable Review · Clash Prevention
+                Active Period: {clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day} P{clockState.period || 1} · Ingestion, Slot Review &amp; Substitution Proposals
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => onNavigate('ingestion')}
               className="px-3.5 py-2 rounded-lg bg-white text-[#003135] text-xs font-bold hover:bg-[#eaf5f4] transition shadow-xs flex items-center gap-1.5 cursor-pointer"
             >
               <FileUp size={14} />
-              Upload Timetable Document
+              Upload Timetable
             </button>
             <button
               type="button"
@@ -18989,54 +18852,69 @@ function CoordinatorOverviewDeck({
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('availability')}
+              onClick={() => onNavigate('substitutions')}
               className="px-3.5 py-2 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs flex items-center gap-1.5 cursor-pointer"
             >
-              <Building2 size={14} />
-              Inspect Campus Facilities
+              <UserCheck size={14} />
+              Propose Substitution
             </button>
           </div>
         </div>
       </Panel>
 
-      {/* Vacant Facilities Quick Locator */}
-      <div>
-        <div className="flex items-center justify-between mb-3">
+      {/* Department Scheduling KPI Strip (No overlap with Facility Availability hub) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => onNavigate('ingestion')}
+          className="text-left rounded-2xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] p-3.5 shadow-xs hover:border-[#08747c] transition flex items-center justify-between cursor-pointer"
+        >
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
-              <MapPin size={14} />
-              Vacant Classrooms & Laboratories in Period {clockState.period || 1}
-            </h3>
-            <p className="text-xs text-[#647376] dark:text-[#8ea5a3]">
-              Available facilities for immediate emergency slot reallocation
-            </p>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Staged Drafts</span>
+            <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc] block">{stagedPendingCount}</span>
+            <span className="text-[10px] text-[#7a898c] dark:text-[#8ea5a3]">{publishedDocsCount} Committed uploads</span>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('availability')}
-            className="text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
-          >
-            All Facilities
-          </button>
-        </div>
+          <FileUp size={22} className="text-[#08747c]/50" />
+        </button>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {freeFacilities.map((f: any, idx: number) => (
-            <Panel key={f.facility_id || idx} className="p-3.5 border-l-4 border-l-[#1b6d53] flex items-center justify-between">
-              <div>
-                <strong className="block text-xs font-bold text-[#003135] dark:text-[#e0f2fe]">
-                  {f.name || f.facility_id}
-                </strong>
-                <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3]">
-                  {f.facility_type || 'CLASSROOM'} · Cap: {f.capacity || 60}
-                </span>
-              </div>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#eaf5f0] text-[#1b6d53] dark:bg-[#072b22] dark:text-[#45c39c] uppercase">
-                Free Now
-              </span>
-            </Panel>
-          ))}
-        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('people')}
+          className="text-left rounded-2xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] p-3.5 shadow-xs hover:border-[#08747c] transition flex items-center justify-between cursor-pointer"
+        >
+          <div>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Faculty Overload (&gt;18h)</span>
+            <span className="mt-0.5 text-xl font-bold text-amber-700 dark:text-amber-400 block">{overloadedCount}</span>
+            <span className="text-[10px] text-[#7a898c] dark:text-[#8ea5a3]">Out of {(workloadRes.data?.data || []).length} roster</span>
+          </div>
+          <Users size={22} className="text-amber-500/50" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('substitutions')}
+          className="text-left rounded-2xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] p-3.5 shadow-xs hover:border-[#08747c] transition flex items-center justify-between cursor-pointer"
+        >
+          <div>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Open Sub Proposals</span>
+            <span className="mt-0.5 text-xl font-bold text-[#08747c] dark:text-[#55d6dc] block">{pendingSubsCount}</span>
+            <span className="text-[10px] text-[#7a898c] dark:text-[#8ea5a3]">Awaiting HOD decision</span>
+          </div>
+          <UserCheck size={22} className="text-[#08747c]/50" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('availability')}
+          className="text-left rounded-2xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] p-3.5 shadow-xs hover:border-[#08747c] transition flex items-center justify-between cursor-pointer"
+        >
+          <div>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Campus Space Matrix</span>
+            <span className="mt-0.5 text-sm font-bold text-[#003135] dark:text-[#55d6dc] block">Inspect Rooms →</span>
+            <span className="text-[10px] text-[#7a898c] dark:text-[#8ea5a3]">Classrooms &amp; seminar halls</span>
+          </div>
+          <Building2 size={22} className="text-[#08747c]/50" />
+        </button>
       </div>
     </div>
   )
@@ -19054,20 +18932,31 @@ function LabTechOverviewDeck({
 }) {
   const labsRes = useLiveResource<{
     success: boolean
-    data: Array<any>
+    data: Array<{ lab_id: string; name: string; room_number?: string; capacity?: number; has_active_maintenance?: boolean }>
   }>('/api/v1/laboratories?scope=MY_LABS')
 
   const bookingsRes = useLiveResource<{
     success: boolean
-    data: Array<any>
+    data: Array<{ booking_id: string; lab_id?: string; lab_name?: string; title?: string; booking_date?: string; period_index?: number; status?: string }>
   }>('/api/v1/laboratories/all-bookings')
 
-  const pendingBookings = useMemo(() => {
-    return (bookingsRes.data?.data || []).filter((b) => b.status === 'PENDING')
-  }, [bookingsRes.data])
+  const incidentsRes = useLiveResource<{
+    success: boolean
+    data: Array<{ incident_id: string; status?: string }>
+  }>('/api/v1/laboratories/incidents')
+
+  const myLabs = labsRes.data?.data || []
+  const confirmedBookings = useMemo(
+    () => (bookingsRes.data?.data || []).filter((b) => ['CONFIRMED', 'APPROVED'].includes(String(b.status || '').toUpperCase())).slice(0, 6),
+    [bookingsRes.data]
+  )
+  const openIncidentsCount = useMemo(
+    () => (incidentsRes.data?.data || []).filter((i) => !['RESOLVED', 'CLOSED'].includes(String(i.status || '').toUpperCase())).length,
+    [incidentsRes.data]
+  )
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Lab Tech Banner */}
       <Panel tone="inverse" className="p-4 sm:p-5">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
@@ -19078,25 +18967,25 @@ function LabTechOverviewDeck({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#55d6dc] text-[#003135] uppercase whitespace-nowrap shrink-0">
-                  Technical Operations
+                  Lab In-Charge Operations
                 </span>
-                <span className="text-xs text-white/80">Laboratory & Equipment Registry</span>
+                <span className="text-xs text-white/80">{user.departmentId || 'Department'} Custody</span>
               </div>
               <h2 className="mt-1 text-lg font-bold text-white tracking-tight">{user.fullName}</h2>
               <p className="text-xs text-white/70">
-                Workstation Maintenance · GPU Nodes · Reservation Approvals
+                Active Slot: {clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day} P{clockState.period || 1} · Equipment Maintenance &amp; Confirmed Practical Prep
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => onNavigate('labs')}
               className="px-3.5 py-2 rounded-lg bg-white text-[#003135] text-xs font-bold hover:bg-[#eaf5f4] transition shadow-xs flex items-center gap-1.5 cursor-pointer"
             >
               <FlaskConical size={14} />
-              Custody Labs &amp; Maintenance
+              Custody Labs &amp; Faults
             </button>
             <button
               type="button"
@@ -19104,89 +18993,101 @@ function LabTechOverviewDeck({
               className="px-3.5 py-2 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs flex items-center gap-1.5 cursor-pointer"
             >
               <Clock size={14} />
-              Scheduled Lab Bookings
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('availability')}
-              className="px-3.5 py-2 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <Building2 size={14} />
-              Facility Availability
+              Confirmed Schedule
             </button>
           </div>
         </div>
       </Panel>
 
-      {/* Pending Lab Bookings Awaiting Confirmation */}
-      {pendingBookings.length > 0 && (
-        <Panel className="p-5 border-l-4 border-l-[#08747c]">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
-              <FlaskConical size={14} />
-              Pending Laboratory Reservation Requests
-            </h3>
-            <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#faefec] dark:bg-[#2b100d] text-[#913b2c] dark:text-[#f08575]">
-              {pendingBookings.length} Pending
-            </span>
+      {/* KPI Strip */}
+      <div className="grid grid-cols-3 gap-3">
+        <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Assigned Custody Labs</span>
+            <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc]">{myLabs.length}</span>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {pendingBookings.map((b: any) => (
-              <div
-                key={b.booking_id}
-                className="p-3.5 rounded-xl border border-[#e2eae9] dark:border-[#124349] bg-white dark:bg-[#062327] flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-[#08747c] dark:text-[#55d6dc]">
-                      {b.lab_name || b.lab_id}
-                    </span>
-                    <span className="text-[10px] text-[#7a898c]">{b.booking_date}</span>
-                  </div>
-                  <h4 className="mt-1 text-xs font-bold text-[#003135] dark:text-[#e0f2fe]">
-                    {b.title}
-                  </h4>
-                  <p className="mt-1 text-[11px] text-[#647376] dark:text-[#8ea5a3]">
-                    Coordinator: {b.coordinator_name}
-                  </p>
-                </div>
-                <div className="mt-3 pt-2.5 border-t border-[#edf2f1] dark:border-[#124349] flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300">
-                    Awaiting HOD / Dean Approval
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('bookings')}
-                    className="py-1 px-2.5 rounded-lg border border-[#d6dfde] dark:border-[#124349] text-[#08747c] dark:text-[#55d6dc] text-[11px] font-semibold hover:bg-[#ebf7f6] dark:hover:bg-[#0a353b] transition cursor-pointer"
-                  >
-                    Inspect in Bookings
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+          <FlaskConical size={22} className="text-[#08747c]/50" />
         </Panel>
-      )}
+        <Panel className="p-3.5 border border-emerald-200 dark:border-emerald-900/40 bg-emerald-50/60 dark:bg-[#062c1e]/60 flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Upcoming Confirmed</span>
+            <span className="mt-0.5 text-xl font-bold text-emerald-700 dark:text-emerald-400">{confirmedBookings.length}</span>
+          </div>
+          <CheckCircle2 size={22} className="text-emerald-500/60" />
+        </Panel>
+        <Panel className="p-3.5 border border-amber-200 dark:border-amber-900/40 bg-amber-50/60 dark:bg-[#38260a]/60 flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300">Open Equipment Incidents</span>
+            <span className="mt-0.5 text-xl font-bold text-amber-700 dark:text-amber-400">{openIncidentsCount}</span>
+          </div>
+          <AlertTriangle size={22} className="text-amber-500/60" />
+        </Panel>
+      </div>
 
-      {/* Assigned Labs Summary Card (Full registry lives in Laboratories tab to avoid duplication) */}
-      <Panel className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border border-[#dce4e3] dark:border-[#124349]">
-        <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
-            <FlaskConical size={14} />
-            Assigned Laboratories Summary ({(labsRes.data?.data || []).length} Labs)
-          </h3>
-          <p className="mt-0.5 text-xs text-[#647376] dark:text-[#8ea5a3]">
-            Check real-time period vacancies, manage equipment incidents, or inspect custodian schedules inside the dedicated Laboratories workspace.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('labs')}
-          className="shrink-0 w-full sm:w-auto px-3.5 py-2 rounded-lg bg-[#08747c] text-white text-xs font-bold hover:bg-[#003135] transition cursor-pointer"
-        >
-          Open Laboratories Workspace
-        </button>
-      </Panel>
+      {/* Custody Labs Status + Today's Confirmed Prep List */}
+      <div className="grid gap-4 md:grid-cols-2">
+        <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349]">
+          <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-[#edf2f1] dark:border-[#124349]">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+              My Custody Labs Status
+            </h3>
+            <button type="button" onClick={() => onNavigate('labs')} className="text-[11px] font-semibold text-[#08747c] hover:underline cursor-pointer">
+              Manage Incidents →
+            </button>
+          </div>
+          {myLabs.length === 0 ? (
+            <p className="p-4 text-center text-xs text-[#7a898c]">Open Assigned Labs workspace to view department laboratories.</p>
+          ) : (
+            <div className="space-y-2">
+              {myLabs.slice(0, 6).map((lab) => (
+                <div key={lab.lab_id} className="p-2.5 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#f9fbfa] dark:bg-[#042024] flex items-center justify-between">
+                  <div>
+                    <strong className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe] block">{lab.name}</strong>
+                    <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3]">Room {lab.room_number || '-'} · {lab.capacity || 60} Seats</span>
+                  </div>
+                  <span className={`font-mono text-[9px] font-bold px-2 py-0.5 rounded ${
+                    lab.has_active_maintenance
+                      ? 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300'
+                      : 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                  }`}>
+                    {lab.has_active_maintenance ? 'MAINTENANCE' : 'OPERATIONAL'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+
+        <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349]">
+          <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-[#edf2f1] dark:border-[#124349]">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+              Confirmed Practical Prep Queue
+            </h3>
+            <button type="button" onClick={() => onNavigate('bookings')} className="text-[11px] font-semibold text-[#08747c] hover:underline cursor-pointer">
+              Full Schedule →
+            </button>
+          </div>
+          {confirmedBookings.length === 0 ? (
+            <p className="p-4 text-center text-xs text-[#7a898c]">No confirmed extra lab bookings queued right now.</p>
+          ) : (
+            <div className="space-y-2">
+              {confirmedBookings.map((b) => (
+                <div key={b.booking_id} className="p-2.5 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#f9fbfa] dark:bg-[#042024] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <strong className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe] block truncate">{b.title}</strong>
+                    <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3] block truncate">
+                      {b.lab_name || b.lab_id} · {b.booking_date} (P{b.period_index || 1})
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[9px] font-bold px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300">
+                    CONFIRMED
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+      </div>
     </div>
   )
 }
@@ -19313,13 +19214,13 @@ function DeanOverviewDeck({
           </div>
         </div>
 
-        {/* School Filter Bar */}
-        <div className="mt-3 pt-2.5 border-t border-white/15">
-          <div className="text-[11px] font-semibold text-white/70 mb-2 uppercase tracking-wider">
-            {mySchool ? 'Assigned Academic School Governance:' : 'Filter Departments By School:'}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {!mySchool && (
+        {/* School Filter Bar (only rendered when multi-school view applies) */}
+        {!mySchool && (
+          <div className="mt-3 pt-2.5 border-t border-white/15">
+            <div className="text-[11px] font-semibold text-white/70 mb-2 uppercase tracking-wider">
+              Filter Departments By School:
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setSelectedSchool('ALL')}
@@ -19331,23 +19232,23 @@ function DeanOverviewDeck({
               >
                 All Schools ({schools.length}) · {departments.length} Depts
               </button>
-            )}
-            {scopedSchools.map((s) => (
-              <button
-                key={s.school_id}
-                type="button"
-                onClick={() => setSelectedSchool(s.school_id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  selectedSchool === s.school_id
-                    ? 'bg-[#55d6dc] text-[#003135] shadow-xs'
-                    : 'bg-white/10 text-white hover:bg-white/20'
-                }`}
-              >
-                {s.name} ({filteredDepts.length} Depts · {totalDeanFaculty} Faculty)
-              </button>
-            ))}
+              {scopedSchools.map((s) => (
+                <button
+                  key={s.school_id}
+                  type="button"
+                  onClick={() => setSelectedSchool(s.school_id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    selectedSchool === s.school_id
+                      ? 'bg-[#55d6dc] text-[#003135] shadow-xs'
+                      : 'bg-white/10 text-white hover:bg-white/20'
+                  }`}
+                >
+                  {s.name} ({filteredDepts.length} Depts · {totalDeanFaculty} Faculty)
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </Panel>
 
       {/* Structured School Tree and Departments View */}
@@ -19562,72 +19463,88 @@ function SuperAdminOverviewDeck({
 
       {/* Main 2-Column Cockpit Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* Left Column: Live Running Classes Across Campus */}
+        {/* Left Column: Campus Department Utilization Rollup (Deep live slots live in Availability & Faculty Navigator) */}
         <Panel className="p-4 lg:col-span-7 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2 mb-3 pb-2 border-b border-[#edf2f1] dark:border-[#124349]">
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
-                <Clock size={14} />
-                Live Running Sessions (Period {clockState.period || 1})
+                <Building2 size={14} />
+                Campus Department Utilization (Period {clockState.period || 1})
               </h3>
               <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
-                Real-time active theory &amp; lab cohorts across campus right now
+                Live class counts, faculty staffing, and laboratory distribution across all {departments.length} departments
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('availability')}
-              className="shrink-0 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
-            >
-              Space Matrix
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('faculty_navigator')}
+                className="text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
+              >
+                Faculty Navigator
+              </button>
+              <span className="text-[#c8d4d3]">·</span>
+              <button
+                type="button"
+                onClick={() => onNavigate('availability')}
+                className="text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
+              >
+                Space Matrix
+              </button>
+            </div>
           </div>
 
           {(() => {
             const running = extractLiveClasses(liveClassesRes.data)
-            if (liveClassesRes.loading && !liveClassesRes.data) {
-              return (
-                <div className="p-6 text-center text-xs text-[#7a898c] flex items-center justify-center gap-2">
-                  <LoaderCircle size={14} className="animate-spin text-[#08747c]" />
-                  Loading live campus classes...
-                </div>
-              )
-            }
-            if (running.length === 0) {
-              return (
-                <div className="rounded-xl border border-dashed border-[#d6dfde] dark:border-[#124349] p-6 text-center space-y-2">
-                  <p className="text-xs font-semibold text-[#003135] dark:text-[#e0f2fe]">
-                    No active scheduled sessions during {clockState.day} Period {clockState.period || 1}.
-                  </p>
-                  <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
-                    Use the Bell Rail above to inspect any period (P1–P7), or manage department schedules from Academic Departments.
-                  </p>
-                </div>
-              )
-            }
+            const activeByDept = new Map<string, number>()
+            running.forEach((cls: any) => {
+              const d = String(cls.department_id || 'CSE').toUpperCase()
+              activeByDept.set(d, (activeByDept.get(d) || 0) + 1)
+            })
             return (
-              <div className="overflow-y-auto max-h-[340px] pr-1 grid gap-2 sm:grid-cols-2">
-                {running.slice(0, 12).map((cls: any, idx: number) => (
-                  <div
-                    key={String(cls.slot_id || cls.section_id || idx)}
-                    className="p-3 rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-[#fafcfb] dark:bg-[#072a2f] space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
-                        {cls.department_id || 'CSE'} · {cls.section_name || cls.section_id}
-                      </span>
-                      <span className="font-mono text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">
-                        {cls.room_number || cls.location || 'Room'}
-                      </span>
-                    </div>
-                    <h4 className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">
-                      {cls.subject_name || cls.subject_code}
-                    </h4>
-                    <p className="text-[11px] text-[#526164] dark:text-[#a0c2bf] truncate">
-                      {cls.faculty_name || 'Assigned Faculty'}
-                    </p>
-                  </div>
-                ))}
+              <div className="overflow-x-auto max-h-[340px] rounded-xl border border-[#e8efee] dark:border-[#124349]">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="sticky top-0 bg-[#f7f9f9] dark:bg-[#031d21] border-b border-[#dce4e3] dark:border-[#124349]">
+                    <tr>
+                      <th className="p-2.5 font-semibold text-[#003135] dark:text-[#55d6dc]">Department</th>
+                      <th className="p-2.5 font-semibold text-[#526164] dark:text-[#8ea5a3]">Active (P{clockState.period || 1})</th>
+                      <th className="p-2.5 font-semibold text-[#526164] dark:text-[#8ea5a3]">Faculty</th>
+                      <th className="p-2.5 font-semibold text-[#526164] dark:text-[#8ea5a3]">Labs</th>
+                      <th className="p-2.5 text-right font-semibold text-[#526164] dark:text-[#8ea5a3]">Inspect</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {departments.map((d) => {
+                      const activeCount = activeByDept.get(String(d.department_id).toUpperCase()) || 0
+                      return (
+                        <tr key={d.department_id} className="border-b border-[#edf2f1] dark:border-[#124349] last:border-0 hover:bg-[#fafcfc] dark:hover:bg-[#082e34]">
+                          <td className="p-2.5">
+                            <span className="font-mono font-bold text-[#08747c] dark:text-[#55d6dc]">{d.department_id}</span>
+                            <span className="block text-[10px] text-[#647376] dark:text-[#8ea5a3] truncate max-w-[180px]">{d.name}</span>
+                          </td>
+                          <td className="p-2.5 font-mono font-bold text-[#003135] dark:text-[#e0f2fe]">
+                            {activeCount} classes
+                          </td>
+                          <td className="p-2.5 font-mono text-[#526164] dark:text-[#9cb8b5]">
+                            {d.faculty_count ?? 0}
+                          </td>
+                          <td className="p-2.5 font-mono text-[#526164] dark:text-[#9cb8b5]">
+                            {d.lab_count ?? 0}
+                          </td>
+                          <td className="p-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => onNavigate('departments')}
+                              className="rounded border border-[#d6dfde] dark:border-[#124349] px-2 py-0.5 text-[10px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] cursor-pointer"
+                            >
+                              Details
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
               </div>
             )
           })()}
@@ -19989,7 +19906,7 @@ function ResourceScreen({
         retry={resource.retry}
       />
 
-      {['availability', 'people', 'recommendations'].includes(screen) && (
+      {['availability'].includes(screen) && (
         <OperatingBellSimulatorRail
           currentPeriod={baseClockState.period}
           simulatedPeriod={simulatedPeriod}
@@ -20122,13 +20039,10 @@ function ResourceScreen({
           </div>
         </div>
       ) : screen === 'telemetry' ? (
-        <>
-          <BlockchainAuditLedgerPanel />
-          <SystemHealthAuditTableView
-            records={normalized?.data ?? []}
-            user={user}
-          />
-        </>
+        <SystemHealthAuditTableView
+          records={normalized?.data ?? []}
+          user={user}
+        />
       ) : (
         <>
           {normalized?.metrics && <MetricCardsGrid metrics={normalized.metrics} />}
@@ -20850,6 +20764,7 @@ function ProfileScreen({
     data: {
       userId: string
       pnr: string
+      rollNumber?: string
       email: string
       fullName: string
       mobileNumber: string
@@ -20884,8 +20799,13 @@ function ProfileScreen({
 
   const p = profileRes.data?.data
   const isStudent = user.role === 'STUDENT'
+  const initParts = String(user.sectionId || `${user.departmentId || 'CSE'}-SEM_3-A`).split('-')
 
   const [fullName, setFullName] = useState(user.fullName || '')
+  const [rollNumber, setRollNumber] = useState(user.rollNumber || user.pnr || '')
+  const [departmentId, setDepartmentId] = useState(user.departmentId || initParts[0] || 'CSE')
+  const [semesterId, setSemesterId] = useState(initParts[1] || 'SEM_3')
+  const [sectionName, setSectionName] = useState(initParts[2] || 'A')
   const [mobileNumber, setMobileNumber] = useState('')
   const [bio, setBio] = useState('')
   const [scheduleAlerts, setScheduleAlerts] = useState(true)
@@ -20905,14 +20825,19 @@ function ProfileScreen({
 
   useEffect(() => {
     if (p && !prefsSeeded) {
+      const pParts = String(p.sectionId || user.sectionId || `${p.departmentId || user.departmentId || 'CSE'}-SEM_3-A`).split('-')
       setFullName(p.fullName || user.fullName || '')
+      setRollNumber(p.rollNumber || user.rollNumber || p.pnr || user.pnr || '')
+      setDepartmentId(p.departmentId || user.departmentId || pParts[0] || 'CSE')
+      setSemesterId(p.semesterId || pParts[1] || 'SEM_3')
+      setSectionName(p.sectionName || pParts[2] || 'A')
       setMobileNumber(p.mobileNumber || '')
       setBio(p.bio || '')
       setScheduleAlerts(p.preferences?.scheduleAlerts ?? true)
       setLabBookingAlerts(p.preferences?.labBookingAlerts ?? true)
       setPrefsSeeded(true)
     }
-  }, [p, prefsSeeded, user.fullName])
+  }, [p, prefsSeeded, user.fullName, user.rollNumber, user.pnr, user.departmentId, user.sectionId])
 
   const formatDate = (val?: string | null) => {
     if (!val) return 'Active Session'
@@ -20928,7 +20853,12 @@ function ProfileScreen({
   }
 
   const handleResetEdits = () => {
+    const pParts = String(p?.sectionId || user.sectionId || `${p?.departmentId || user.departmentId || 'CSE'}-SEM_3-A`).split('-')
     setFullName(p?.fullName || user.fullName || '')
+    setRollNumber(p?.rollNumber || user.rollNumber || p?.pnr || user.pnr || '')
+    setDepartmentId(p?.departmentId || user.departmentId || pParts[0] || 'CSE')
+    setSemesterId(p?.semesterId || pParts[1] || 'SEM_3')
+    setSectionName(p?.sectionName || pParts[2] || 'A')
     setMobileNumber(p?.mobileNumber || '')
     setBio(p?.bio || '')
     setScheduleAlerts(p?.preferences?.scheduleAlerts ?? true)
@@ -20946,15 +20876,22 @@ function ProfileScreen({
     setSavingProfile(true)
     setProfileSaveMsg(null)
     try {
+      const bodyPayload: Record<string, unknown> = {
+        fullName: trimmedName,
+        mobileNumber: mobileNumber.trim(),
+        bio: bio.trim(),
+        scheduleAlerts,
+        labBookingAlerts,
+      }
+      if (isStudent) {
+        bodyPayload.rollNumber = rollNumber.trim().toUpperCase()
+        bodyPayload.departmentId = departmentId
+        bodyPayload.semesterId = semesterId
+        bodyPayload.sectionName = sectionName
+      }
       const raw = await backendFetch('/api/v1/auth/profile', {
         method: 'PATCH',
-        body: JSON.stringify({
-          fullName: trimmedName,
-          mobileNumber: mobileNumber.trim(),
-          bio: bio.trim(),
-          scheduleAlerts,
-          labBookingAlerts,
-        }),
+        body: JSON.stringify(bodyPayload),
       })
       const res = (await raw.json().catch(() => ({}))) as any
       if (!raw.ok || res?.success === false) {
@@ -20967,13 +20904,18 @@ function ProfileScreen({
         if (current) {
           saveAuthSession({
             ...current,
-            user: { ...current.user, fullName: trimmedName },
+            user: {
+              ...current.user,
+              fullName: trimmedName,
+              ...(isStudent ? { rollNumber: rollNumber.trim().toUpperCase(), departmentId, sectionId: `${departmentId}-${semesterId}-${sectionName}` } : {}),
+            },
           })
         }
       }
-      const msg = res?.message || 'Personal profile updated successfully.'
+      const msg = res?.message || 'Personal profile & academic cohort updated successfully.'
       setProfileSaveMsg({ type: 'success', text: msg })
       window.dispatchEvent(new CustomEvent('gmritdu:toast', { detail: { message: msg, type: 'success' } }))
+      window.dispatchEvent(new Event('gmritdu:data-change'))
       setPrefsSeeded(false)
       profileRes.retry()
     } catch (err) {
@@ -21024,16 +20966,25 @@ function ProfileScreen({
   const displayFullName = p?.fullName || user.fullName
   const deptDisplay = p?.departmentName || user.departmentId || 'University Administration'
   const schoolDisplay = p?.schoolName || (p?.schoolId ? `School (${p.schoolId})` : 'GMRIT Deemed to be University')
-  const semesterDisplay = p?.semesterId
-    ? String(p.semesterId).replace('SEM_', 'Semester ')
-    : (user.sectionId?.split('-')[1]?.replace('SEM_', 'Semester ') || 'Active Semester')
-  const yearDisplay = p?.yearLabel || (p?.semesterId ? ACADEMIC_YEAR_META[getYearNumberForSem(p.semesterId)]?.label : 'Current Academic Year')
+  const activeCohortId = isStudent ? `${departmentId}-${semesterId}-${sectionName}` : (p?.sectionId || user.sectionId || '')
+  const semesterDisplay = semesterId
+    ? String(semesterId).replace('SEM_', 'Semester ')
+    : (p?.semesterId ? String(p.semesterId).replace('SEM_', 'Semester ') : 'Active Semester')
+  const yearDisplay = semesterId
+    ? ACADEMIC_YEAR_META[getYearNumberForSem(semesterId)]?.label
+    : (p?.yearLabel || 'Current Academic Year')
   const hasUnsavedChanges =
     fullName.replace(/\s+/g, ' ').trim() !== (p?.fullName || user.fullName || '').trim() ||
     mobileNumber.trim() !== (p?.mobileNumber || '').trim() ||
     bio.trim() !== (p?.bio || '').trim() ||
     scheduleAlerts !== (p?.preferences?.scheduleAlerts ?? true) ||
-    labBookingAlerts !== (p?.preferences?.labBookingAlerts ?? true)
+    labBookingAlerts !== (p?.preferences?.labBookingAlerts ?? true) ||
+    (isStudent && (
+      rollNumber.trim().toUpperCase() !== String(p?.rollNumber || user.rollNumber || p?.pnr || user.pnr || '').trim().toUpperCase() ||
+      departmentId !== (p?.departmentId || user.departmentId || 'CSE') ||
+      semesterId !== (p?.semesterId || initParts[1] || 'SEM_3') ||
+      sectionName !== (p?.sectionName || initParts[2] || 'A')
+    ))
 
   return (
     <div className="space-y-5">
@@ -21053,7 +21004,7 @@ function ProfileScreen({
                   {p?.status || user.status || 'ACTIVE'}
                 </span>
                 <span className="font-mono text-[11px] font-semibold text-[#55d6dc]">
-                  {isStudent ? 'Reg No' : 'Staff ID'}: {p?.pnr || user.pnr || user.userId}
+                  {isStudent ? 'Reg No' : 'Staff ID'}: {isStudent ? (p?.rollNumber || rollNumber || p?.pnr || user.pnr) : (p?.pnr || user.pnr || user.userId)}
                 </span>
               </div>
               <h1 className="mt-1.5 text-xl sm:text-2xl font-bold text-white tracking-tight">{displayFullName}</h1>
@@ -21101,13 +21052,19 @@ function ProfileScreen({
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
                 <dt className="text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">
-                  {isStudent ? 'Registration No' : 'Staff ID'}
+                  {isStudent ? 'Registration / Roll No' : 'Staff ID'}
                 </dt>
-                <dd className="mt-1 font-mono font-bold text-[#003135] dark:text-[#55d6dc]">{p?.pnr || user.pnr || 'N/A'}</dd>
+                <dd className="mt-1 font-mono font-bold text-[#003135] dark:text-[#55d6dc]">
+                  {isStudent ? (rollNumber || p?.pnr || user.pnr || 'N/A') : (p?.pnr || user.pnr || 'N/A')}
+                </dd>
               </div>
               <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
-                <dt className="text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Account ID</dt>
-                <dd className="mt-1 font-mono font-bold text-[#003135] dark:text-[#55d6dc] truncate">{user.userId}</dd>
+                <dt className="text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">
+                  {isStudent ? 'Portal Login ID' : 'Account ID'}
+                </dt>
+                <dd className="mt-1 font-mono font-bold text-[#003135] dark:text-[#55d6dc] truncate">
+                  {isStudent ? (p?.pnr || user.pnr || user.userId) : user.userId}
+                </dd>
               </div>
             </div>
 
@@ -21136,9 +21093,9 @@ function ProfileScreen({
                   </dd>
                 </div>
                 <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
-                  <dt className="text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Assigned Cohort</dt>
+                  <dt className="text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Selected Cohort</dt>
                   <dd className="mt-1 font-mono font-bold text-[#08747c] dark:text-[#55d6dc]">
-                    {p?.sectionId || user.sectionId || 'Assigned'}
+                    {activeCohortId || 'Assigned'}
                     <span className="block font-sans text-[10px] font-normal text-[#647376] dark:text-[#8ea5a3]">
                       {p?.academicSession || '2026-27'}{p?.studentCount ? ` · ${p.studentCount} Peers` : ''}
                     </span>
@@ -21166,7 +21123,9 @@ function ProfileScreen({
           <div className="rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-[#f7f9f9] dark:bg-[#031d21] p-3.5 flex items-start gap-2.5">
             <ShieldCheck size={16} className="text-[#08747c] dark:text-[#55d6dc] shrink-0 mt-0.5" />
             <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3] leading-relaxed">
-              Institutional identifiers (Role, ID, Official Email, Department, and Section) are governed centrally and cannot be self-altered.
+              {isStudent
+                ? 'Department Student login ID and Role are centrally locked. Update your personal Roll No, Department, Year, Semester & Section anytime using the editor.'
+                : 'Institutional identifiers (Role, ID, Official Email, and Department) are governed centrally and cannot be self-altered.'}
             </p>
           </div>
         </Panel>
@@ -21178,10 +21137,12 @@ function ProfileScreen({
               <div>
                 <h3 className="text-sm font-bold text-[#003135] dark:text-[#55d6dc] flex items-center gap-2">
                   <Pencil size={15} />
-                  Edit Personal Profile &amp; Alert Preferences
+                  {isStudent ? 'Edit Academic Cohort & Personal Profile' : 'Edit Personal Profile & Alert Preferences'}
                 </h3>
                 <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3] mt-0.5">
-                  Update your display name, contact number, academic summary, and in-app notification preferences.
+                  {isStudent
+                    ? 'Configure your Department, Year, Semester, Section, Roll No, Name, and alert preferences for this workspace.'
+                    : 'Update your display name, contact number, academic summary, and in-app notification preferences.'}
                 </p>
               </div>
               {hasUnsavedChanges && (
@@ -21192,6 +21153,83 @@ function ProfileScreen({
             </div>
 
             <form onSubmit={handleSaveProfile} className="space-y-4 text-xs">
+              {isStudent && (
+                <div className="rounded-xl border border-[#c3e2df] dark:border-[#175259] bg-[#f4fbfb] dark:bg-[#052a30] p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+                      Academic Enrollment Selection (Student Editable)
+                    </span>
+                    <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-white dark:bg-[#072a2f] text-[#003135] dark:text-[#55d6dc] border border-[#dce4e3] dark:border-[#124349]">
+                      Cohort: {departmentId}-{semesterId}-{sectionName}
+                    </span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
+                        Roll / Registration No
+                      </label>
+                      <input
+                        name="rollNumber"
+                        type="text"
+                        maxLength={30}
+                        value={rollNumber}
+                        onChange={(e) => setRollNumber(e.target.value.toUpperCase())}
+                        placeholder="e.g. 24341A0502"
+                        className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] px-2.5 font-mono text-xs outline-none focus:border-[#08747c]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
+                        Department
+                      </label>
+                      <select
+                        aria-label="Student department"
+                        value={departmentId}
+                        onChange={(e) => setDepartmentId(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                      >
+                        <DepartmentOptions includeValue={departmentId} />
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
+                        Year &amp; Semester
+                      </label>
+                      <select
+                        aria-label="Student year and semester"
+                        value={semesterId}
+                        onChange={(e) => setSemesterId(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                      >
+                        <option value="SEM_1">1st Year · Sem 1</option>
+                        <option value="SEM_2">1st Year · Sem 2</option>
+                        <option value="SEM_3">2nd Year · Sem 3</option>
+                        <option value="SEM_4">2nd Year · Sem 4</option>
+                        <option value="SEM_5">3rd Year · Sem 5</option>
+                        <option value="SEM_6">3rd Year · Sem 6</option>
+                        <option value="SEM_7">4th Year · Sem 7</option>
+                        <option value="SEM_8">4th Year · Sem 8</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
+                        Section
+                      </label>
+                      <select
+                        aria-label="Student section"
+                        value={sectionName}
+                        onChange={(e) => setSectionName(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                      >
+                        <option value="A">Section A</option>
+                        <option value="B">Section B</option>
+                        <option value="C">Section C</option>
+                        <option value="D">Section D</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
               <div className="grid gap-3.5 sm:grid-cols-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
@@ -22382,15 +22420,6 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
         )}
 
         <div className="border-t border-white/10 pt-3 space-y-1">
-          {!allowedScreens.includes('profile') && (
-            <button
-              onClick={() => handleNavigate('profile')}
-              className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium text-[#a9c0be] hover:bg-white/5 cursor-pointer"
-            >
-              <Settings size={16} />
-              Profile &amp; Settings
-            </button>
-          )}
           <button
             onClick={handleLogout}
             className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium text-[#e4a597] hover:bg-white/5 cursor-pointer"

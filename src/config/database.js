@@ -239,6 +239,7 @@ async function initializeSchema() {
 
 async function ensureUserProfileColumns() {
   const statements = [
+    'ALTER TABLE public.users ADD COLUMN IF NOT EXISTS student_roll_no TEXT',
     'ALTER TABLE public.users ADD COLUMN IF NOT EXISTS bio TEXT',
     'ALTER TABLE public.users ADD COLUMN IF NOT EXISTS schedule_alerts BOOLEAN NOT NULL DEFAULT TRUE',
     'ALTER TABLE public.users ADD COLUMN IF NOT EXISTS lab_booking_alerts BOOLEAN NOT NULL DEFAULT TRUE'

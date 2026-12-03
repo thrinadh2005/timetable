@@ -532,7 +532,27 @@ async function seedInstitutionalData(tx) {
     studentAssignRows.push([userId, sectionId]);
   }
 
-  // Demo student
+  // Unified Single Student Portal Login per Department (allows every student in a dept to sign in and customize Year/Sem/Section/Roll)
+  for (const deptItem of departments) {
+    const deptCode = deptItem.id;
+    const deptLoginId = `STUDENT-${deptCode}`;
+    const deptStudentEmail = allocateEmail(`student.${deptCode.toLowerCase()}@gmrit.edu.in`, deptLoginId);
+    const defaultSem = deptCode === 'BSH' ? 'SEM_1' : 'SEM_3';
+    studentUserRows.push([
+      `USR-${deptLoginId}`,
+      deptLoginId,
+      deptStudentEmail,
+      studentPasswordHash,
+      `${deptCode} Student Portal`,
+      '',
+      'STUDENT',
+      deptCode,
+      'ACTIVE'
+    ]);
+    studentAssignRows.push([`USR-${deptLoginId}`, `${deptCode}-${defaultSem}-A`]);
+  }
+
+  // Demo individual student (kept for backward compatibility)
   const demoStudentEmail = allocateEmail('24341a0502@gmrit.edu.in', '24341A0502');
   studentUserRows.push(['USR-24341A0502', '24341A0502', demoStudentEmail, studentPasswordHash, 'Bannu (Enrolled Student)', '', 'STUDENT', 'CSE', 'ACTIVE']);
   studentAssignRows.push(['USR-24341A0502', 'CSE-SEM_3-A']);
