@@ -237,6 +237,12 @@ async function initializeSchema() {
 
 async function ensurePerformanceIndexes() {
   const statements = [
+    `CREATE TABLE IF NOT EXISTS public.user_preferences (
+      user_id TEXT PRIMARY KEY REFERENCES public.users(user_id) ON DELETE CASCADE,
+      schedule_alerts SMALLINT NOT NULL DEFAULT 1,
+      lab_booking_alerts SMALLINT NOT NULL DEFAULT 1,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`,
     'CREATE INDEX IF NOT EXISTS idx_ts_day_period ON timetable_slots(day_of_week, period_index)',
     'CREATE INDEX IF NOT EXISTS idx_ts_section_version ON timetable_slots(section_id, version_id)',
     'CREATE INDEX IF NOT EXISTS idx_ts_faculty ON timetable_slots(faculty_id)',

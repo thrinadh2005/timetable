@@ -16,6 +16,7 @@ import {
   Clock,
   ExternalLink,
   Eye,
+  EyeOff,
   FileClock,
   FileUp,
   Filter,
@@ -557,6 +558,7 @@ const navCatalog: Record<AcademicScreen, NavItem> = {
   users: { id: 'users', label: 'Users & Roles', mobileLabel: 'Users', icon: UserRoundCog },
   feedback: { id: 'feedback', label: 'System Feedback', mobileLabel: 'Feedback', icon: MessageSquareText },
   notifications: { id: 'notifications', label: 'My Notifications', mobileLabel: 'Alerts', icon: Bell },
+  profile: { id: 'profile', label: 'My Profile & Settings', mobileLabel: 'Profile', icon: Settings },
   telemetry: { id: 'telemetry', label: 'System Health', mobileLabel: 'Health', icon: HeartPulse },
 }
 
@@ -640,6 +642,7 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
     'faculty_navigator',
     'labs',
     'bookings',
+    'profile',
     'notifications',
   ],
 }
@@ -651,6 +654,7 @@ function getRoleNavItemLabel(id: AcademicScreen, role: BackendRole, fallback: st
     if (id === 'faculty_navigator') return 'Faculty Navigator'
     if (id === 'labs') return 'Laboratory & Practicals'
     if (id === 'bookings') return 'My Laboratory Requests'
+    if (id === 'profile') return 'My Profile & Settings'
     if (id === 'notifications') return 'My Notifications'
   }
   if (role === 'TEACHING_STAFF') {
@@ -682,7 +686,7 @@ function getRoleNavGroups(role: BackendRole, items: NavItem[]): Array<{ key: str
       { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
       { key: 'academics', title: 'ACADEMICS', items: pick(['my_timetable', 'faculty_navigator']) },
       { key: 'labs', title: 'LABORATORY & PRACTICALS', items: pick(['labs', 'bookings']) },
-      { key: 'personal', title: 'PERSONAL', items: pick(['notifications']) },
+      { key: 'personal', title: 'PERSONAL', items: pick(['profile', 'notifications']) },
     ].filter((g) => g.items.length > 0)
   }
 
@@ -821,6 +825,12 @@ const screenCopy: Record<
     subtitle: 'Personal updates on laboratory requests, approvals, schedule modifications, and substitutions',
     action: 'Mark All Read',
     empty: 'No notifications available right now.',
+  },
+  profile: {
+    title: 'My Profile & Account Settings',
+    subtitle: 'Institutional identity, cohort enrollment, personal contact, alert preferences, and account security',
+    action: 'Save Changes',
+    empty: '',
   },
   telemetry: {
     title: 'Institutional System Health & Audit',
@@ -16813,6 +16823,22 @@ function StudentOverviewDeck({
   onNavigate: (s: AcademicScreen) => void
 }) {
   const dept = user.departmentId || 'CSE'
+  const activeDay = clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day
+  const currentPeriod = clockState.period || 1
+
+  const profileRes = useLiveResource<{
+    success: boolean
+    data: {
+      departmentName?: string
+      schoolName?: string
+      hodName?: string
+      academicSession?: string
+      studentCount?: number | null
+      yearLabel?: string | null
+      semesterNumber?: number | null
+    }
+  }>('/api/v1/auth/profile')
+
   const timetableRes = useLiveResource<{
     success: boolean
     data: {
@@ -16830,6 +16856,7 @@ function StudentOverviewDeck({
         faculty_name: string
         faculty_designation: string
         room_number: string
+        is_laboratory?: boolean
         is_continuous: boolean
       }>
     }
@@ -16848,6 +16875,11 @@ function StudentOverviewDeck({
     }>
   }>(`/api/v1/laboratories?department=${encodeURIComponent(dept)}&scope=ALL`)
 
+  const labAvailabilityRes = useLiveResource<{
+    success: boolean
+    data: { facilities?: Array<{ lab_id: string; status: string }> }
+  }>(`/api/v1/availability?type=LABORATORY&day=${encodeURIComponent(activeDay)}&period=${currentPeriod}&department=${encodeURIComponent(dept)}`)
+
   const myRequestsRes = useLiveResource<{
     success: boolean
     data: Array<{
@@ -16865,7 +16897,15 @@ function StudentOverviewDeck({
     data: Array<{ notification_id: string; title: string; message: string; created_at: string }>
   }>('/api/v1/notifications?unread=true&limit=10')
 
+  const profile = profileRes.data?.data
   const departmentLabs = useMemo(() => labsRes.data?.data || [], [labsRes.data])
+  const freeLabsNowCount = useMemo(() => {
+    const facs = labAvailabilityRes.data?.data?.facilities || []
+    return facs.filter((f) => {
+      const st = String(f.status || '').toUpperCase()
+      return st === 'AVAILABLE' || st === 'PENDING_APPROVAL'
+    }).length
+  }, [labAvailabilityRes.data])
   const myRequests = useMemo(() => myRequestsRes.data?.data || [], [myRequestsRes.data])
   const unreadNotices = useMemo(() => noticesRes.data?.data || [], [noticesRes.data])
 
@@ -16880,25 +16920,40 @@ function StudentOverviewDeck({
 
   const parsedSem = timetableRes.data?.data?.semester || (user.sectionId?.split('-')[1] || 'SEM_3')
   const yearNum = getYearNumberForSem(parsedSem)
-  const yearLabel = ACADEMIC_YEAR_META[yearNum]?.label || `Year ${yearNum}`
+  const yearLabel = profile?.yearLabel || ACADEMIC_YEAR_META[yearNum]?.label || `Year ${yearNum}`
 
-  const todaySlots = useMemo(() => {
-    const day = clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day
-    const list = timetableRes.data?.data?.slots || []
-    return list
-      .filter((s) => s.day_of_week === day)
-      .sort((a, b) => a.period_index - b.period_index)
-  }, [timetableRes.data, clockState.day])
-
-  const currentPeriod = clockState.period || 1
+  const allSlots = useMemo(() => timetableRes.data?.data?.slots || [], [timetableRes.data])
+  const todaySlots = useMemo(
+    () => allSlots.filter((s) => s.day_of_week === activeDay).sort((a, b) => a.period_index - b.period_index),
+    [allSlots, activeDay]
+  )
+  const activeSlot = useMemo(() => todaySlots.find((s) => s.period_index === currentPeriod) || null, [todaySlots, currentPeriod])
+  const nextSlot = useMemo(() => todaySlots.find((s) => s.period_index > currentPeriod) || null, [todaySlots, currentPeriod])
+  const todayPracticalCount = useMemo(
+    () => todaySlots.filter((s) => s.is_laboratory || s.is_continuous || String(s.subject_name || '').toLowerCase().includes('lab')).length,
+    [todaySlots]
+  )
+  const enrolledSubjects = useMemo(() => {
+    const seen = new Map<string, { code: string; name: string; faculty: string; isLab: boolean }>()
+    allSlots.forEach((s) => {
+      if (!s.subject_code || seen.has(s.subject_code)) return
+      seen.set(s.subject_code, {
+        code: s.subject_code,
+        name: s.subject_name || s.subject_code,
+        faculty: s.faculty_name || 'Assigned Instructor',
+        isLab: Boolean(s.is_laboratory || s.is_continuous || String(s.subject_name || '').toLowerCase().includes('lab')),
+      })
+    })
+    return Array.from(seen.values())
+  }, [allSlots])
 
   return (
     <div className="space-y-4">
       {/* Student Profile & Cohort Banner */}
-      <Panel tone="inverse" className="p-4">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
+      <Panel tone="inverse" className="p-4 sm:p-5">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="flex items-start sm:items-center gap-3.5">
-            <div className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-white/10 text-base font-bold border border-white/20">
+            <div className="grid h-13 w-13 shrink-0 place-items-center rounded-2xl bg-white/10 text-lg font-bold border border-white/20">
               {getAvatarInitials(user.fullName)}
             </div>
             <div>
@@ -16909,11 +16964,27 @@ function StudentOverviewDeck({
                 <span className="font-mono text-[11px] font-semibold text-[#55d6dc]">
                   Reg No: {user.pnr || user.userId}
                 </span>
-                <span className="text-xs text-white/80">· {dept} Department</span>
+                <span className="text-xs text-white/85">
+                  · {profile?.departmentName || dept}
+                </span>
               </div>
-              <h2 className="mt-1 text-base sm:text-lg font-bold text-white tracking-tight">{user.fullName}</h2>
-              <p className="text-[11px] text-white/80 mt-0.5">
-                {yearLabel} · {String(parsedSem).replace('SEM_', 'Semester ')} · Cohort {user.sectionId || `${dept}-SEC-A`}
+              <h2 className="mt-1 text-base sm:text-xl font-bold text-white tracking-tight">{user.fullName}</h2>
+              <p className="text-[11px] text-white/80 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span>{yearLabel} · {String(parsedSem).replace('SEM_', 'Semester ')}</span>
+                <span>·</span>
+                <span>Cohort <strong className="text-white">{user.sectionId || `${dept}-SEC-A`}</strong></span>
+                {profile?.academicSession && (
+                  <>
+                    <span>·</span>
+                    <span>Session {profile.academicSession}</span>
+                  </>
+                )}
+                {profile?.hodName && (
+                  <>
+                    <span>·</span>
+                    <span>HOD: {profile.hodName}</span>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -16929,19 +17000,19 @@ function StudentOverviewDeck({
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('faculty_navigator')}
-              className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition flex items-center gap-1.5 cursor-pointer"
-            >
-              <UserCheck size={13} />
-              Faculty Navigator
-            </button>
-            <button
-              type="button"
               onClick={() => onNavigate('my_timetable')}
               className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition flex items-center gap-1.5 cursor-pointer"
             >
               <CalendarDays size={13} />
               My Timetable
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('faculty_navigator')}
+              className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <UserCheck size={13} />
+              Faculty Navigator
             </button>
             <button
               type="button"
@@ -16951,6 +17022,14 @@ function StudentOverviewDeck({
               <FileClock size={13} />
               My Requests
             </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('profile')}
+              className="px-3 py-1.5 rounded-lg border border-white/25 text-white text-xs font-semibold hover:bg-white/15 transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <User size={13} />
+              My Profile
+            </button>
           </div>
         </div>
       </Panel>
@@ -16959,31 +17038,101 @@ function StudentOverviewDeck({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] flex items-center justify-between">
           <div>
-            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Department Labs</span>
-            <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc]">{departmentLabs.length}</span>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Today&apos;s Classes</span>
+            <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc] block">{todaySlots.length}</span>
+            <span className="text-[10px] text-[#7a898c] dark:text-[#8ea5a3]">
+              {todaySlots.length - todayPracticalCount} Theory · {todayPracticalCount} Practical
+            </span>
           </div>
-          <FlaskConical size={22} className="text-[#08747c]/50" />
-        </Panel>
-        <Panel className="p-3.5 border border-amber-200 dark:border-amber-900/40 bg-amber-50/70 dark:bg-[#38260a]/70 flex items-center justify-between">
-          <div>
-            <span className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300">My Pending Requests</span>
-            <span className="mt-0.5 text-xl font-bold text-amber-700 dark:text-amber-400">{pendingRequestsCount}</span>
-          </div>
-          <Clock size={22} className="text-amber-500/60" />
+          <BookOpen size={22} className="text-[#08747c]/50" />
         </Panel>
         <Panel className="p-3.5 border border-emerald-200 dark:border-emerald-900/40 bg-emerald-50/70 dark:bg-[#062c1e]/70 flex items-center justify-between">
           <div>
-            <span className="block text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Approved Bookings</span>
-            <span className="mt-0.5 text-xl font-bold text-emerald-700 dark:text-emerald-400">{approvedBookingsCount}</span>
+            <span className="block text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Free Dept Labs (P{currentPeriod})</span>
+            <span className="mt-0.5 text-xl font-bold text-emerald-700 dark:text-emerald-400 block">
+              {freeLabsNowCount} <span className="text-xs font-semibold opacity-75">/ {departmentLabs.length}</span>
+            </span>
+            <span className="text-[10px] text-emerald-700/80 dark:text-emerald-300/80">Ready for booking check</span>
           </div>
-          <CheckCircle2 size={22} className="text-emerald-500/60" />
+          <FlaskConical size={22} className="text-emerald-500/60" />
+        </Panel>
+        <Panel className="p-3.5 border border-amber-200 dark:border-amber-900/40 bg-amber-50/70 dark:bg-[#38260a]/70 flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300">My Lab Requests</span>
+            <span className="mt-0.5 text-xl font-bold text-amber-700 dark:text-amber-400 block">{pendingRequestsCount} Pending</span>
+            <span className="text-[10px] text-amber-800/80 dark:text-amber-300/80">{approvedBookingsCount} Approved / Confirmed</span>
+          </div>
+          <Clock size={22} className="text-amber-500/60" />
         </Panel>
         <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] flex items-center justify-between">
           <div>
-            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Unread Alerts</span>
-            <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc]">{unreadNotices.length}</span>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Unread Notifications</span>
+            <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc] block">{unreadNotices.length}</span>
+            <span className="text-[10px] text-[#7a898c] dark:text-[#8ea5a3]">{enrolledSubjects.length} Enrolled Subjects</span>
           </div>
           <Bell size={22} className="text-[#08747c]/50" />
+        </Panel>
+      </div>
+
+      {/* Live Now & Next Class Spotlight */}
+      <div className="grid gap-3 md:grid-cols-2">
+        <Panel className="p-3.5 border-l-4 border-l-[#08747c] border border-[#dce4e3] dark:border-[#124349] bg-[#f4fbfb] dark:bg-[#052a30] rounded-xl flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Active Period (P{currentPeriod})
+            </span>
+            {activeSlot ? (
+              <>
+                <h4 className="mt-0.5 text-sm font-bold text-[#003135] dark:text-[#e0f2fe] truncate">
+                  {activeSlot.subject_code ? `${activeSlot.subject_code} · ` : ''}{activeSlot.subject_name}
+                </h4>
+                <p className="text-[11px] text-[#526164] dark:text-[#9cb8b5] truncate">
+                  {activeSlot.faculty_name} · Room {activeSlot.room_number?.replace(/\s*\(.*\)/, '') || 'Classroom'} ({activeSlot.start_time}–{activeSlot.end_time})
+                </p>
+              </>
+            ) : (
+              <p className="mt-0.5 text-xs text-[#647376] dark:text-[#8ea5a3]">
+                Free / No scheduled class for Period P{currentPeriod} today.
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('my_timetable')}
+            className="shrink-0 rounded-lg border border-[#c3e2df] dark:border-[#175259] bg-white dark:bg-[#072a2f] px-2.5 py-1.5 text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] cursor-pointer"
+          >
+            Full Grid
+          </button>
+        </Panel>
+
+        <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#647376] dark:text-[#8ea5a3]">
+              {nextSlot ? `Up Next (Period P${nextSlot.period_index})` : 'Remaining Schedule Today'}
+            </span>
+            {nextSlot ? (
+              <>
+                <h4 className="mt-0.5 text-sm font-bold text-[#003135] dark:text-[#e0f2fe] truncate">
+                  {nextSlot.subject_code ? `${nextSlot.subject_code} · ` : ''}{nextSlot.subject_name}
+                </h4>
+                <p className="text-[11px] text-[#526164] dark:text-[#9cb8b5] truncate">
+                  {nextSlot.faculty_name} · Room {nextSlot.room_number?.replace(/\s*\(.*\)/, '') || 'Classroom'} ({nextSlot.start_time}–{nextSlot.end_time})
+                </p>
+              </>
+            ) : (
+              <p className="mt-0.5 text-xs text-[#647376] dark:text-[#8ea5a3]">
+                No further periods remaining after P{currentPeriod} today.
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('labs')}
+            className="shrink-0 rounded-lg bg-[#024950] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#003135] cursor-pointer"
+          >
+            Explore Labs
+          </button>
         </Panel>
       </div>
 
@@ -16995,7 +17144,7 @@ function StudentOverviewDeck({
             <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#e8efee] dark:border-[#124349]">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
                 <Clock size={13} />
-                Today&apos;s Period Schedule ({clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day})
+                Today&apos;s Period Schedule ({activeDay})
               </h3>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#edf2f1] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
                 Period {currentPeriod}
@@ -17055,7 +17204,7 @@ function StudentOverviewDeck({
           </div>
 
           <div className="pt-2 mt-2 border-t border-[#e8efee] dark:border-[#124349] flex items-center justify-between text-[11px]">
-            <span className="text-[#7a898c]">Need faculty period details?</span>
+            <span className="text-[#7a898c]">Need period-wise instructor lookup?</span>
             <button
               type="button"
               onClick={() => onNavigate('faculty_navigator')}
@@ -17153,6 +17302,41 @@ function StudentOverviewDeck({
           </Panel>
         </div>
       </div>
+
+      {/* Enrolled Courses Quick Strip */}
+      {enrolledSubjects.length > 0 && (
+        <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl">
+          <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-[#e8efee] dark:border-[#124349]">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
+              <GraduationCap size={14} />
+              My Registered Courses ({enrolledSubjects.length})
+            </h3>
+            <button
+              type="button"
+              onClick={() => onNavigate('my_timetable')}
+              className="text-[11px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
+            >
+              View Academic Info →
+            </button>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {enrolledSubjects.slice(0, 8).map((sub) => (
+              <div key={sub.code} className="p-2.5 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#f9fbfb] dark:bg-[#042024]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc]">{sub.code}</span>
+                  <span className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                    sub.isLab ? 'bg-purple-100 dark:bg-purple-900/40 text-purple-800 dark:text-purple-300' : 'bg-[#ebf7f6] dark:bg-[#07363d] text-[#003135] dark:text-[#55d6dc]'
+                  }`}>
+                    {sub.isLab ? 'LAB' : 'THEORY'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs font-semibold text-[#003135] dark:text-[#e0f2fe] truncate" title={sub.name}>{sub.name}</p>
+                <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3] block truncate">{sub.faculty}</span>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
     </div>
   )
 }
@@ -17160,10 +17344,28 @@ function StudentOverviewDeck({
 function StudentAcademicView({
   user,
   clockState,
+  onNavigate,
 }: {
   user: BackendUser
   clockState: ScheduleState
+  onNavigate?: (s: AcademicScreen) => void
 }) {
+  const [selectedDay, setSelectedDay] = useState<string>('ALL_WEEK')
+  const [courseFilter, setCourseFilter] = useState<'ALL' | 'THEORY' | 'PRACTICAL'>('ALL')
+  const [subjectSearch, setSubjectSearch] = useState('')
+
+  const profileRes = useLiveResource<{
+    success: boolean
+    data: {
+      departmentName?: string
+      schoolName?: string
+      hodName?: string
+      academicSession?: string
+      studentCount?: number | null
+      yearLabel?: string | null
+    }
+  }>('/api/v1/auth/profile')
+
   const timetableRes = useLiveResource<{
     success: boolean
     data: {
@@ -17175,96 +17377,279 @@ function StudentAcademicView({
     }
   }>('/api/v1/timetables/my-section')
 
+  const profile = profileRes.data?.data
   const data = timetableRes.data?.data
   const rawSlots = data?.slots || []
   const dept = data?.department || user.departmentId || 'CSE'
   const semester = data?.semester || (user.sectionId?.split('-')[1] || 'SEM_3')
   const section = data?.section || (user.sectionId?.split('-')[2] || 'A')
   const yearNum = getYearNumberForSem(semester)
+  const peerCount = profile?.studentCount ?? data?.sectionDetails?.student_count ?? null
 
   const subjectsMap = useMemo(() => {
-    const map = new Map<string, { code: string; name: string; type: string; faculty: string }>()
+    const map = new Map<string, { code: string; name: string; type: string; faculty: string; periodsCount: number }>()
     rawSlots.forEach((s: any) => {
       if (!s.subject_code) return
-      if (!map.has(s.subject_code)) {
+      const isPractical = Boolean(s.is_laboratory || s.is_continuous || String(s.course_type || '').toUpperCase() === 'LAB')
+      const existing = map.get(s.subject_code)
+      if (!existing) {
         map.set(s.subject_code, {
           code: s.subject_code,
           name: s.subject_name || s.subject_code,
-          type: s.is_laboratory ? 'PRACTICAL' : String(s.course_type || 'THEORY'),
+          type: isPractical ? 'PRACTICAL' : 'THEORY',
           faculty: s.faculty_name || 'Assigned Faculty',
+          periodsCount: 1,
         })
+      } else {
+        existing.periodsCount += 1
       }
     })
     return Array.from(map.values())
   }, [rawSlots])
 
+  const filteredSubjects = useMemo(() => {
+    const q = subjectSearch.trim().toLowerCase()
+    return subjectsMap.filter((sub) => {
+      if (courseFilter !== 'ALL' && sub.type !== courseFilter) return false
+      if (q && !`${sub.code} ${sub.name} ${sub.faculty}`.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [subjectsMap, courseFilter, subjectSearch])
+
+  const theoryPeriods = useMemo(
+    () => rawSlots.filter((s: any) => !(s.is_laboratory || s.is_continuous)).length,
+    [rawSlots]
+  )
+  const practicalPeriods = rawSlots.length - theoryPeriods
+
+  const filteredDaySlots = useMemo(() => {
+    const q = subjectSearch.trim().toLowerCase()
+    return rawSlots
+      .filter((s: any) => {
+        if (selectedDay !== 'ALL_WEEK' && s.day_of_week !== selectedDay) return false
+        const isLab = Boolean(s.is_laboratory || s.is_continuous)
+        if (courseFilter === 'PRACTICAL' && !isLab) return false
+        if (courseFilter === 'THEORY' && isLab) return false
+        if (q && !`${s.subject_code || ''} ${s.subject_name || ''} ${s.faculty_name || ''}`.toLowerCase().includes(q)) return false
+        return true
+      })
+      .sort((a: any, b: any) => Number(a.period_index || 1) - Number(b.period_index || 1))
+  }, [rawSlots, selectedDay, courseFilter, subjectSearch])
+
   const slotRecords: AcademicRecord[] = useMemo(
     () =>
-      rawSlots.map((s: any, idx: number) => ({
+      filteredDaySlots.map((s: any, idx: number) => ({
         id: String(s.slot_id || idx),
         title: String(s.subject_name || s.subject_code || 'Class Session'),
         subtitle: `${s.faculty_name || 'Faculty'} · Room ${s.room_number || s.room_id || '-'}`,
         status: s.is_laboratory ? 'LAB' : 'THEORY',
         meta: { ...s, department_id: dept, semester_id: semester, section_name: section },
       })),
-    [rawSlots, dept, semester, section]
+    [filteredDaySlots, dept, semester, section]
   )
 
   return (
     <div className="space-y-4">
-      <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+      {/* Complete Student Academic Enrollment Record */}
+      <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#edf2f1] dark:border-[#124349]">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+              Official Academic Enrollment &amp; Cohort Identity
+            </span>
+            <h3 className="text-sm font-bold text-[#003135] dark:text-[#e0f2fe]">
+              {user.fullName} · {user.pnr || user.userId}
+            </h3>
+          </div>
+          {onNavigate && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('faculty_navigator')}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1.5 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] cursor-pointer"
+              >
+                <UserCheck size={13} />
+                Faculty Navigator
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('labs')}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#024950] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#003135] cursor-pointer"
+              >
+                <FlaskConical size={13} />
+                Book Practical Lab
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
           <div>
             <span className="block text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Registration ID</span>
             <strong className="font-mono text-[#003135] dark:text-[#55d6dc]">{user.pnr || user.userId}</strong>
           </div>
           <div>
             <span className="block text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Department</span>
-            <strong className="text-[#003135] dark:text-[#e0f2fe]">{dept}</strong>
+            <strong className="text-[#003135] dark:text-[#e0f2fe]">{profile?.departmentName || dept}</strong>
           </div>
           <div>
             <span className="block text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Academic Year &amp; Sem</span>
             <strong className="text-[#003135] dark:text-[#e0f2fe]">
-              {ACADEMIC_YEAR_META[yearNum]?.label || `Year ${yearNum}`} · {String(semester).replace('SEM_', 'Sem ')}
+              {profile?.yearLabel || ACADEMIC_YEAR_META[yearNum]?.label || `Year ${yearNum}`} · {String(semester).replace('SEM_', 'Sem ')}
             </strong>
           </div>
           <div>
-            <span className="block text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Enrolled Section</span>
-            <strong className="font-mono text-[#08747c] dark:text-[#55d6dc]">{user.sectionId || `${dept}-${semester}-${section}`}</strong>
+            <span className="block text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Cohort &amp; Session</span>
+            <strong className="font-mono text-[#08747c] dark:text-[#55d6dc]">
+              {user.sectionId || `${dept}-${semester}-${section}`} ({profile?.academicSession || '2026-27'})
+            </strong>
+          </div>
+          <div>
+            <span className="block text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Batch Strength / HOD</span>
+            <strong className="text-[#003135] dark:text-[#e0f2fe]">
+              {peerCount ? `${peerCount} Students` : 'Active Cohort'}{profile?.hodName ? ` · ${profile.hodName}` : ''}
+            </strong>
+          </div>
+          <div>
+            <span className="block text-[10px] uppercase font-bold text-[#647376] dark:text-[#8ea5a3]">Weekly Load</span>
+            <strong className="text-[#003135] dark:text-[#e0f2fe]">
+              {rawSlots.length} Hrs ({theoryPeriods}T + {practicalPeriods}L)
+            </strong>
           </div>
         </div>
       </Panel>
 
-      {subjectsMap.length > 0 && (
+      {/* Single Interactive Schedule & Subject Filter Toolbar */}
+      <Panel className="p-3 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(['ALL_WEEK', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'] as const).map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setSelectedDay(d)}
+              className={`h-8 rounded-lg px-2.5 text-[11px] font-bold transition cursor-pointer ${
+                selectedDay === d
+                  ? 'bg-[#08747c] text-white shadow-xs'
+                  : 'bg-[#f4f7f6] dark:bg-[#072a2f] text-[#526164] dark:text-[#8ea5a3] hover:text-[#003135]'
+              }`}
+            >
+              {d === 'ALL_WEEK' ? 'Full Week' : d.slice(0, 3)}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-48 sm:w-56">
+            <Search size={13} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-[#758386]" />
+            <input
+              value={subjectSearch}
+              onChange={(e) => setSubjectSearch(e.target.value)}
+              placeholder="Filter subject or faculty..."
+              className="h-8 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-8 pr-2.5 text-xs outline-none focus:border-[#08747c]"
+            />
+          </div>
+          <select
+            aria-label="Filter course type"
+            value={courseFilter}
+            onChange={(e) => setCourseFilter(e.target.value as any)}
+            className="h-8 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+          >
+            <option value="ALL">Theory &amp; Practical</option>
+            <option value="THEORY">Theory Only</option>
+            <option value="PRACTICAL">Practical / Labs Only</option>
+          </select>
+        </div>
+      </Panel>
+
+      {/* Registered Subjects & Faculty */}
+      {filteredSubjects.length > 0 && (
         <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-2.5">
           <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
-            Registered Subjects &amp; Faculty ({subjectsMap.length})
+            Registered Subjects &amp; Faculty ({filteredSubjects.length})
           </h3>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {subjectsMap.map((sub) => (
-              <div key={sub.code} className="p-2.5 rounded-lg border border-[#e3e9e8] dark:border-[#124349] bg-[#f9fbfb] dark:bg-[#042024]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc]">{sub.code}</span>
-                  <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#003135] dark:text-[#55d6dc]">
-                    {sub.type}
-                  </span>
+            {filteredSubjects.map((sub) => (
+              <div key={sub.code} className="p-2.5 rounded-lg border border-[#e3e9e8] dark:border-[#124349] bg-[#f9fbfb] dark:bg-[#042024] flex flex-col justify-between gap-1.5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc]">{sub.code}</span>
+                    <div className="flex items-center gap-1">
+                      <span className="font-mono text-[9px] text-[#647376] dark:text-[#8ea5a3]">{sub.periodsCount}p/wk</span>
+                      <span className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                        sub.type === 'PRACTICAL'
+                          ? 'bg-purple-100 dark:bg-purple-900/40 text-purple-800 dark:text-purple-300'
+                          : 'bg-[#ebf7f6] dark:bg-[#07363d] text-[#003135] dark:text-[#55d6dc]'
+                      }`}>
+                        {sub.type}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="mt-0.5 text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{sub.name}</p>
+                  <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3] block truncate">Faculty: {sub.faculty}</span>
                 </div>
-                <p className="mt-0.5 text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{sub.name}</p>
-                <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3] block truncate">Faculty: {sub.faculty}</span>
               </div>
             ))}
           </div>
         </Panel>
       )}
 
-      <TimetableMasterView
-        records={slotRecords}
-        canDelete={false}
-        activePeriod={clockState.period}
-        department={dept}
-        semester={semester}
-        section={section}
-      />
+      {selectedDay !== 'ALL_WEEK' ? (
+        <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-2.5">
+          <div className="flex items-center justify-between pb-2 border-b border-[#edf2f1] dark:border-[#124349]">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+              {selectedDay} Schedule ({filteredDaySlots.length} Sessions)
+            </h3>
+            <button
+              type="button"
+              onClick={() => setSelectedDay('ALL_WEEK')}
+              className="text-[11px] font-semibold text-[#08747c] hover:underline cursor-pointer"
+            >
+              Show Full Week Matrix
+            </button>
+          </div>
+          {filteredDaySlots.length === 0 ? (
+            <div className="p-6 text-center text-xs text-[#7a898c]">
+              No matching sessions scheduled on {selectedDay}.
+            </div>
+          ) : (
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredDaySlots.map((s: any, i: number) => (
+                <div
+                  key={s.slot_id || i}
+                  className={`p-3 rounded-xl border ${
+                    s.period_index === clockState.period && s.day_of_week === (clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day)
+                      ? 'border-[#08747c] bg-[#eef7f6] dark:bg-[#063b41]'
+                      : 'border-[#e3e9e8] dark:border-[#124349] bg-[#fafcfb] dark:bg-[#042024]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#08747c] text-white">
+                      Period P{s.period_index}
+                    </span>
+                    <span className="font-mono text-[10px] text-[#647376] dark:text-[#8ea5a3]">
+                      {s.start_time} – {s.end_time}
+                    </span>
+                  </div>
+                  <h4 className="mt-1.5 text-xs font-bold text-[#003135] dark:text-[#e0f2fe]">
+                    {s.subject_code ? `${s.subject_code} · ` : ''}{s.subject_name}
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-[#526164] dark:text-[#9cb8b5]">
+                    {s.faculty_name} · Room {s.room_number || s.room_id || '-'}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+      ) : (
+        <TimetableMasterView
+          records={slotRecords}
+          canDelete={false}
+          activePeriod={clockState.period}
+          department={dept}
+          semester={semester}
+          section={section}
+        />
+      )}
     </div>
   )
 }
@@ -19898,7 +20283,7 @@ function ResourceScreen({
         <LoadingSkeleton />
       ) : screen === 'my_timetable' ? (
         user.role === 'STUDENT' ? (
-          <StudentAcademicView user={user} clockState={clockState} />
+          <StudentAcademicView user={user} clockState={clockState} onNavigate={onNavigate} />
         ) : (
           <FacultyScheduleView user={user} clockState={clockState} />
         )
@@ -20723,184 +21108,606 @@ function ContinuousLabBookingDialog({
    USER PROFILE SCREEN
    ========================================================================= */
 
-function ProfileScreen({ user }: { user: BackendUser }) {
+function ProfileScreen({
+  user,
+  onNavigate,
+  onLogout,
+  isDark,
+  onToggleTheme,
+}: {
+  user: BackendUser
+  onNavigate?: (s: AcademicScreen | 'profile') => void
+  onLogout?: () => void
+  isDark?: boolean
+  onToggleTheme?: () => void
+}) {
+  const profileRes = useLiveResource<{
+    success: boolean
+    data: {
+      userId: string
+      pnr: string
+      email: string
+      fullName: string
+      mobileNumber: string
+      role: BackendRole
+      status: string
+      createdAt?: string
+      lastLogin?: string | null
+      departmentId?: string | null
+      departmentName?: string | null
+      hodName?: string | null
+      schoolId?: string | null
+      schoolName?: string | null
+      deanName?: string | null
+      sectionId?: string | null
+      sectionName?: string | null
+      studentCount?: number | null
+      academicSession?: string | null
+      semesterId?: string | null
+      semesterNumber?: number | null
+      yearLabel?: string | null
+      staffId?: string | null
+      designation?: string | null
+      staffCategory?: string | null
+      labResponsibility?: string | null
+      preferences?: {
+        scheduleAlerts: boolean
+        labBookingAlerts: boolean
+      }
+      activitySummary?: {
+        totalLabRequests: number
+        pendingLabRequests: number
+        approvedLabRequests: number
+        unreadNotifications: number
+      }
+    }
+  }>('/api/v1/auth/profile')
+
+  const p = profileRes.data?.data
+  const isStudent = user.role === 'STUDENT'
+
+  const [mobileNumber, setMobileNumber] = useState('')
+  const [scheduleAlerts, setScheduleAlerts] = useState(true)
+  const [labBookingAlerts, setLabBookingAlerts] = useState(true)
+  const [prefsSeeded, setPrefsSeeded] = useState(false)
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [profileSaveMsg, setProfileSaveMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showCurrentPw, setShowCurrentPw] = useState(false)
+  const [showNewPw, setShowNewPw] = useState(false)
+  const [showConfirmPw, setShowConfirmPw] = useState(false)
+  const [changingPw, setChangingPw] = useState(false)
+  const [pwMsg, setPwMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  useEffect(() => {
+    if (p && !prefsSeeded) {
+      setMobileNumber(p.mobileNumber || '')
+      setScheduleAlerts(p.preferences?.scheduleAlerts ?? true)
+      setLabBookingAlerts(p.preferences?.labBookingAlerts ?? true)
+      setPrefsSeeded(true)
+    }
+  }, [p, prefsSeeded])
+
+  const formatDate = (val?: string | null) => {
+    if (!val) return 'Active Session'
+    const dt = new Date(val)
+    if (Number.isNaN(dt.getTime())) return String(val)
+    return dt.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  }
+
+  const handleSaveProfilePrefs = async (e: FormEvent) => {
+    e.preventDefault()
+    setSavingProfile(true)
+    setProfileSaveMsg(null)
+    try {
+      const raw = await backendFetch('/api/v1/auth/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          mobileNumber: mobileNumber.trim(),
+          scheduleAlerts,
+          labBookingAlerts,
+        }),
+      })
+      const res = (await raw.json().catch(() => ({}))) as any
+      if (!raw.ok || res?.success === false) {
+        throw new Error(res?.message || 'Unable to save contact & alert preferences.')
+      }
+      const msg = res?.message || 'Personal contact & alert preferences saved.'
+      setProfileSaveMsg({ type: 'success', text: msg })
+      window.dispatchEvent(new CustomEvent('gmritdu:toast', { detail: { message: msg, type: 'success' } }))
+      profileRes.retry()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save preferences.'
+      setProfileSaveMsg({ type: 'error', text: msg })
+      window.dispatchEvent(new CustomEvent('gmritdu:toast', { detail: { message: msg, type: 'error' } }))
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  const handlePasswordChange = async (e: FormEvent) => {
+    e.preventDefault()
+    setPwMsg(null)
+    if (newPassword.length < 8) {
+      setPwMsg({ type: 'error', text: 'New password must be at least 8 characters long.' })
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setPwMsg({ type: 'error', text: 'New password and confirmation do not match.' })
+      return
+    }
+    setChangingPw(true)
+    try {
+      const raw = await backendFetch('/api/v1/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+      })
+      const res = (await raw.json().catch(() => ({}))) as any
+      if (!raw.ok || res?.success === false) {
+        throw new Error(res?.message || 'Failed to update password.')
+      }
+      const msg = res?.message || 'Password updated successfully.'
+      setPwMsg({ type: 'success', text: msg })
+      window.dispatchEvent(new CustomEvent('gmritdu:toast', { detail: { message: msg, type: 'success' } }))
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update password.'
+      setPwMsg({ type: 'error', text: msg })
+      window.dispatchEvent(new CustomEvent('gmritdu:toast', { detail: { message: msg, type: 'error' } }))
+    } finally {
+      setChangingPw(false)
+    }
+  }
+
+  const deptDisplay = p?.departmentName || user.departmentId || 'University Administration'
+  const schoolDisplay = p?.schoolName || (p?.schoolId ? `School (${p.schoolId})` : 'GMRIT Deemed to be University')
+  const semesterDisplay = p?.semesterId ? String(p.semesterId).replace('SEM_', 'Semester ') : (user.sectionId?.split('-')[1]?.replace('SEM_', 'Semester ') || 'Active Semester')
+  const yearDisplay = p?.yearLabel || (p?.semesterId ? ACADEMIC_YEAR_META[getYearNumberForSem(p.semesterId)]?.label : 'Current Academic Year')
+  const act = p?.activitySummary
+
   return (
-    <div className="space-y-6">
-      <div>
-        <span className="text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] uppercase">Identity & Role</span>
-        <h1 className="mt-1 text-3xl font-bold tracking-tight text-[#003135] dark:text-[#55d6dc]">User Profile</h1>
+    <div className="space-y-5">
+      {/* Profile Hero Banner */}
+      <Panel tone="inverse" className="p-4 sm:p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-4">
+            <div className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-white/12 text-xl font-bold text-white border border-white/20 shadow-md">
+              {getAvatarInitials(user.fullName)}
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#55d6dc] text-[#003135] uppercase">
+                  {roleNames[user.role]}
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-400/20 text-emerald-200 border border-emerald-400/30 uppercase">
+                  {p?.status || user.status || 'ACTIVE'}
+                </span>
+                <span className="font-mono text-[11px] font-semibold text-[#55d6dc]">
+                  {isStudent ? 'Reg No' : 'Staff ID'}: {p?.pnr || user.pnr || user.userId}
+                </span>
+              </div>
+              <h1 className="mt-1 text-xl sm:text-2xl font-bold text-white tracking-tight">{p?.fullName || user.fullName}</h1>
+              <p className="text-xs text-white/80 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5">
+                <span className="inline-flex items-center gap-1"><Mail size={12} /> {p?.email || user.email}</span>
+                <span>·</span>
+                <span>{deptDisplay}</span>
+                {p?.lastLogin && (
+                  <>
+                    <span>·</span>
+                    <span>Last Sign-In: {formatDate(p.lastLogin)}</span>
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+
+          {onNavigate && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('overview')}
+                className="px-3 py-1.5 rounded-lg bg-white text-[#003135] text-xs font-bold hover:bg-[#eaf5f4] transition cursor-pointer"
+              >
+                {isStudent ? 'Student Dashboard' : 'Dashboard'}
+              </button>
+              {isStudent && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('my_timetable')}
+                    className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition cursor-pointer"
+                  >
+                    My Timetable
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('bookings')}
+                    className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition cursor-pointer"
+                  >
+                    My Lab Requests
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate('notifications')}
+                className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition cursor-pointer"
+              >
+                Notifications{act && act.unreadNotifications > 0 ? ` (${act.unreadNotifications})` : ''}
+              </button>
+            </div>
+          )}
+        </div>
+      </Panel>
+
+      {/* Personal Activity Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Total Lab Requests</span>
+            <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc]">{act?.totalLabRequests ?? 0}</span>
+          </div>
+          <FlaskConical size={22} className="text-[#08747c]/50" />
+        </Panel>
+        <Panel className="p-3.5 border border-amber-200 dark:border-amber-900/40 bg-amber-50/70 dark:bg-[#38260a]/70 flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300">Pending Review</span>
+            <span className="mt-0.5 text-xl font-bold text-amber-700 dark:text-amber-400">{act?.pendingLabRequests ?? 0}</span>
+          </div>
+          <Clock size={22} className="text-amber-500/60" />
+        </Panel>
+        <Panel className="p-3.5 border border-emerald-200 dark:border-emerald-900/40 bg-emerald-50/70 dark:bg-[#062c1e]/70 flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Approved Bookings</span>
+            <span className="mt-0.5 text-xl font-bold text-emerald-700 dark:text-emerald-400">{act?.approvedLabRequests ?? 0}</span>
+          </div>
+          <CheckCircle2 size={22} className="text-emerald-500/60" />
+        </Panel>
+        <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] flex items-center justify-between">
+          <div>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Unread Alerts</span>
+            <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc]">{act?.unreadNotifications ?? 0}</span>
+          </div>
+          <Bell size={22} className="text-[#08747c]/50" />
+        </Panel>
       </div>
 
-      <div className="grid gap-6 md:grid-cols-[320px_1fr]">
-        <Panel className="p-6 text-center">
-          <div className="mx-auto grid h-20 w-20 place-items-center rounded-2xl bg-[#003135] text-2xl font-bold text-white shadow-md">
-            {user.fullName
-              .split(' ')
-              .map((n) => n[0])
-              .slice(0, 2)
-              .join('')}
+      {/* Main 2-Column Academic Enrollment + Contact/Preferences */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        <Panel className="lg:col-span-7 p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#edf2f1] dark:border-[#124349]">
+            <h3 className="text-sm font-bold text-[#003135] dark:text-[#55d6dc] flex items-center gap-2">
+              <GraduationCap size={17} />
+              {isStudent ? 'Student Academic & Cohort Enrollment' : 'Institutional Identity & Governance Scope'}
+            </h3>
+            {profileRes.loading && <LoaderCircle size={15} className="animate-spin text-[#08747c]" />}
           </div>
-          <h2 className="mt-4 text-lg font-bold text-[#003135] dark:text-[#55d6dc]">{user.fullName}</h2>
-          <p className="text-xs text-[#647376] dark:text-[#8ea5a3] mt-0.5">{user.email}</p>
-          <div className="mt-4 flex flex-wrap justify-center gap-1.5">
-            <StatusBadge tone="teal">{roleNames[user.role]}</StatusBadge>
-            {user.departmentId && <StatusBadge>{user.departmentId}</StatusBadge>}
-            <StatusBadge tone="green">{user.status}</StatusBadge>
-          </div>
-        </Panel>
 
-        <Panel className="p-6 space-y-4">
-          <h3 className="text-sm font-semibold text-[#003135] dark:text-[#55d6dc]">Academic Governance Details</h3>
-          <dl className="grid gap-4 sm:grid-cols-2 text-xs">
+          <dl className="grid gap-3 sm:grid-cols-2 text-xs">
             <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
-              <dt className="text-[#8a9799] dark:text-[#6e8886] font-medium">User ID</dt>
+              <dt className="text-[#647376] dark:text-[#8ea5a3] font-medium">
+                {isStudent ? 'University Registration No' : 'Institutional Staff ID'}
+              </dt>
+              <dd className="mt-1 font-mono font-bold text-[#003135] dark:text-[#55d6dc]">{p?.pnr || user.pnr || 'N/A'}</dd>
+            </div>
+            <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
+              <dt className="text-[#647376] dark:text-[#8ea5a3] font-medium">Account User ID</dt>
               <dd className="mt-1 font-mono font-bold text-[#003135] dark:text-[#55d6dc]">{user.userId}</dd>
             </div>
             <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
-              <dt className="text-[#8a9799] dark:text-[#6e8886] font-medium">
-                {user.role === 'STUDENT' ? 'Student No' : 'Staff ID'}
-              </dt>
-              <dd className="mt-1 font-mono font-bold text-[#003135] dark:text-[#55d6dc]">{user.pnr || 'N/A'}</dd>
+              <dt className="text-[#647376] dark:text-[#8ea5a3] font-medium">Department &amp; Leadership</dt>
+              <dd className="mt-1 font-semibold text-[#003135] dark:text-[#e0f2fe]">
+                {deptDisplay}
+                {p?.hodName ? <span className="block text-[11px] font-normal text-[#647376] dark:text-[#8ea5a3]">HOD: {p.hodName}</span> : null}
+              </dd>
             </div>
             <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
-              <dt className="text-[#8a9799] dark:text-[#6e8886] font-medium">Primary Department</dt>
-              <dd className="mt-1 font-semibold text-[#003135] dark:text-[#55d6dc]">{user.departmentId || 'Universal'}</dd>
+              <dt className="text-[#647376] dark:text-[#8ea5a3] font-medium">Academic School</dt>
+              <dd className="mt-1 font-semibold text-[#003135] dark:text-[#e0f2fe]">
+                {schoolDisplay}
+                {p?.deanName ? <span className="block text-[11px] font-normal text-[#647376] dark:text-[#8ea5a3]">Dean: {p.deanName}</span> : null}
+              </dd>
             </div>
-            <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
-              <dt className="text-[#8a9799] dark:text-[#6e8886] font-medium">Enrolled Section / Cohort</dt>
-              <dd className="mt-1 font-semibold text-[#003135] dark:text-[#55d6dc]">{user.sectionId || 'Universal Access'}</dd>
-            </div>
+
+            {isStudent ? (
+              <>
+                <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
+                  <dt className="text-[#647376] dark:text-[#8ea5a3] font-medium">Academic Year &amp; Semester</dt>
+                  <dd className="mt-1 font-semibold text-[#003135] dark:text-[#55d6dc]">
+                    {yearDisplay} · {semesterDisplay}
+                  </dd>
+                </div>
+                <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
+                  <dt className="text-[#647376] dark:text-[#8ea5a3] font-medium">Enrolled Section &amp; Session</dt>
+                  <dd className="mt-1 font-mono font-bold text-[#08747c] dark:text-[#55d6dc]">
+                    {p?.sectionId || user.sectionId || 'Assigned Cohort'}
+                    <span className="block font-sans text-[11px] font-normal text-[#647376] dark:text-[#8ea5a3]">
+                      Session {p?.academicSession || '2026-27'}{p?.studentCount ? ` · ${p.studentCount} Batch Peers` : ''}
+                    </span>
+                  </dd>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
+                  <dt className="text-[#647376] dark:text-[#8ea5a3] font-medium">Designation &amp; Cadre</dt>
+                  <dd className="mt-1 font-semibold text-[#003135] dark:text-[#e0f2fe]">
+                    {p?.designation || roleNames[user.role]}
+                    {p?.staffCategory ? <span className="block text-[11px] font-normal text-[#647376] dark:text-[#8ea5a3]">{p.staffCategory}</span> : null}
+                  </dd>
+                </div>
+                <div className="rounded-lg bg-[#f9fbfa] dark:bg-[#072428] p-3 border border-[#e8efee] dark:border-[#124349]">
+                  <dt className="text-[#647376] dark:text-[#8ea5a3] font-medium">Member Since &amp; Custody</dt>
+                  <dd className="mt-1 font-semibold text-[#003135] dark:text-[#e0f2fe]">
+                    {p?.labResponsibility || (p?.createdAt ? formatDate(p.createdAt) : 'Verified Account')}
+                  </dd>
+                </div>
+              </>
+            )}
           </dl>
 
-          {/* Institutional Role Governance Notice */}
           <div className="rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-[#f7f9f9] dark:bg-[#031d21] p-3.5 flex items-start gap-3">
             <ShieldCheck size={18} className="text-[#08747c] dark:text-[#55d6dc] shrink-0 mt-0.5" />
             <div>
-              <strong className="text-xs font-bold text-[#003135] dark:text-[#55d6dc]">Role-Based Access Control (RBAC) Locked</strong>
+              <strong className="text-xs font-bold text-[#003135] dark:text-[#55d6dc]">
+                Verified JWT &amp; Cohort Governance Lock
+              </strong>
               <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3] mt-0.5">
-                Your institutional role (<span className="font-semibold text-[#003135] dark:text-[#55d6dc]">{roleNames[user.role]}</span>) is provisioned and verified by System Administration. Instant role-switching is prohibited under campus governance rules.
+                Your institutional role (<span className="font-semibold text-[#003135] dark:text-[#55d6dc]">{roleNames[user.role]}</span>), Registration/Staff ID, department, and assigned section are managed by academic administration and cannot be self-modified.
               </p>
             </div>
           </div>
         </Panel>
-      </div>
 
-      {/* Security & Password Management */}
-      <Panel className="p-6">
-        <h3 className="text-sm font-semibold text-[#003135] dark:text-[#55d6dc] flex items-center gap-2">
-          <KeyRound size={16} />
-          Change Account Password
-        </h3>
-        <p className="text-xs text-[#647376] dark:text-[#8ea5a3] mt-1">
-          Update your institutional sign-in credentials. Passwords must be at least 8 characters long.
-        </p>
+        {/* Editable Personal Contact & Preferences Card */}
+        <Panel className="lg:col-span-5 p-5 sm:p-6 space-y-4">
+          <div className="pb-2 border-b border-[#edf2f1] dark:border-[#124349]">
+            <h3 className="text-sm font-bold text-[#003135] dark:text-[#55d6dc] flex items-center gap-2">
+              <Bell size={16} />
+              Contact Details &amp; Preferences
+            </h3>
+            <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3] mt-0.5">
+              Changes save directly to your account profile in the database.
+            </p>
+          </div>
 
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault()
-            const form = e.currentTarget
-            const currentPassword = (form.elements.namedItem('currentPassword') as HTMLInputElement).value
-            const newPassword = (form.elements.namedItem('newPassword') as HTMLInputElement).value
-            const confirmPassword = (form.elements.namedItem('confirmPassword') as HTMLInputElement).value
+          <form onSubmit={handleSaveProfilePrefs} className="space-y-3.5 text-xs">
+            <div>
+              <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
+                Personal Contact Mobile Number
+              </label>
+              <div className="relative">
+                <Phone size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-[#758386]" />
+                <input
+                  type="tel"
+                  value={mobileNumber}
+                  onChange={(e) => setMobileNumber(e.target.value)}
+                  placeholder="+91 9876543210"
+                  className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-9 pr-3 text-xs outline-none focus:border-[#08747c]"
+                />
+              </div>
+            </div>
 
-            if (newPassword !== confirmPassword) {
-              window.dispatchEvent(new CustomEvent('gmritdu:toast', {
-                detail: { message: 'New password and confirmation do not match.', type: 'error' }
-              }))
-              return
-            }
-            try {
-              const raw = await backendFetch('/api/v1/auth/change-password', {
-                method: 'POST',
-                body: JSON.stringify({ currentPassword, newPassword, confirmPassword })
-              })
-              const res = (await raw.json().catch(() => ({}))) as any
-              if (!raw.ok || res?.success === false) {
-                throw new Error(res?.message || 'Failed to update password.')
-              }
-              window.dispatchEvent(new CustomEvent('gmritdu:toast', {
-                detail: { message: res?.message || 'Password changed successfully.', type: 'success' }
-              }))
-              form.reset()
-            } catch (err) {
-              window.dispatchEvent(new CustomEvent('gmritdu:toast', {
-                detail: { message: err instanceof Error ? err.message : 'Failed to update password.', type: 'error' }
-              }))
-            }
-          }}
-          className="mt-4 grid gap-4 sm:grid-cols-3 max-w-2xl"
-        >
-          <div>
-            <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
-              Current Password
+            <label className="flex items-center justify-between p-3 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#f9fbfa] dark:bg-[#072428] cursor-pointer">
+              <div>
+                <span className="font-semibold text-[#003135] dark:text-[#55d6dc] block">In-App Schedule Alerts</span>
+                <span className="text-[#647376] dark:text-[#8ea5a3] text-[11px]">
+                  Class timetable revisions &amp; faculty substitution notices.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={scheduleAlerts}
+                onChange={(e) => setScheduleAlerts(e.target.checked)}
+                className="h-4 w-4 rounded accent-[#08747c]"
+              />
             </label>
-            <input
-              name="currentPassword"
-              type="password"
-              required
-              placeholder="••••••••"
-              className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] px-3 text-xs outline-none focus:border-[#08747c]"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
-              New Password
+
+            <label className="flex items-center justify-between p-3 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#f9fbfa] dark:bg-[#072428] cursor-pointer">
+              <div>
+                <span className="font-semibold text-[#003135] dark:text-[#55d6dc] block">Laboratory Booking Updates</span>
+                <span className="text-[#647376] dark:text-[#8ea5a3] text-[11px]">
+                  HOD approval decisions, slot confirmations, and reminders.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={labBookingAlerts}
+                onChange={(e) => setLabBookingAlerts(e.target.checked)}
+                className="h-4 w-4 rounded accent-[#08747c]"
+              />
             </label>
-            <input
-              name="newPassword"
-              type="password"
-              required
-              minLength={8}
-              placeholder="••••••••"
-              className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] px-3 text-xs outline-none focus:border-[#08747c]"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
-              Confirm New Password
-            </label>
-            <input
-              name="confirmPassword"
-              type="password"
-              required
-              minLength={8}
-              placeholder="••••••••"
-              className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] px-3 text-xs outline-none focus:border-[#08747c]"
-            />
-          </div>
-          <div className="sm:col-span-3">
+
+            {onToggleTheme && (
+              <div className="flex items-center justify-between p-3 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#f9fbfa] dark:bg-[#072428]">
+                <div>
+                  <span className="font-semibold text-[#003135] dark:text-[#55d6dc] block">Portal Display Theme</span>
+                  <span className="text-[#647376] dark:text-[#8ea5a3] text-[11px]">
+                    Active mode: {isDark ? 'Midnight Marine Dark' : 'Institutional Light'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] px-3 py-1.5 text-[11px] font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#ebf7f6] cursor-pointer"
+                >
+                  {isDark ? <Sun size={13} /> : <Moon size={13} />}
+                  {isDark ? 'Switch Light' : 'Switch Dark'}
+                </button>
+              </div>
+            )}
+
+            {profileSaveMsg && (
+              <div
+                className={`rounded-lg border px-3 py-2 text-[11px] font-medium ${
+                  profileSaveMsg.type === 'success'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300'
+                    : 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300'
+                }`}
+              >
+                {profileSaveMsg.text}
+              </div>
+            )}
+
             <button
               type="submit"
-              className="px-4 py-2 rounded-lg bg-[#003135] text-white text-xs font-semibold hover:bg-[#024950] transition cursor-pointer"
+              disabled={savingProfile}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#08747c] px-4 py-2 text-xs font-bold text-white hover:bg-[#003135] transition disabled:opacity-50 cursor-pointer"
             >
-              Update Password
+              {savingProfile ? <LoaderCircle size={14} className="animate-spin" /> : <Save size={14} />}
+              Save Contact &amp; Preferences
+            </button>
+          </form>
+        </Panel>
+      </div>
+
+      {/* Security, Password Rotation & Session Control */}
+      <Panel className="p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#edf2f1] dark:border-[#124349]">
+          <div>
+            <h3 className="text-sm font-bold text-[#003135] dark:text-[#55d6dc] flex items-center gap-2">
+              <KeyRound size={16} />
+              Account Security &amp; Password Settings
+            </h3>
+            <p className="text-xs text-[#647376] dark:text-[#8ea5a3] mt-0.5">
+              Passwords require at least 8 characters. Updating invalidates older passwords immediately.
+            </p>
+          </div>
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 dark:bg-[#331114]/70 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-300 hover:bg-red-100 cursor-pointer"
+            >
+              <LogOut size={13} />
+              Sign Out Current Session
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handlePasswordChange} className="mt-4 space-y-4">
+          <div className="grid gap-4 sm:grid-cols-3 max-w-3xl">
+            <div>
+              <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
+                Current Password
+              </label>
+              <div className="relative">
+                <input
+                  name="currentPassword"
+                  type={showCurrentPw ? 'text' : 'password'}
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-3 pr-9 text-xs outline-none focus:border-[#08747c]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrentPw((v) => !v)}
+                  aria-label="Toggle current password visibility"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[#647376] hover:text-[#003135] cursor-pointer"
+                >
+                  {showCurrentPw ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
+                New Password
+              </label>
+              <div className="relative">
+                <input
+                  name="newPassword"
+                  type={showNewPw ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-3 pr-9 text-xs outline-none focus:border-[#08747c]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPw((v) => !v)}
+                  aria-label="Toggle new password visibility"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[#647376] hover:text-[#003135] cursor-pointer"
+                >
+                  {showNewPw ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
+                Confirm New Password
+              </label>
+              <div className="relative">
+                <input
+                  name="confirmPassword"
+                  type={showConfirmPw ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-3 pr-9 text-xs outline-none focus:border-[#08747c]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPw((v) => !v)}
+                  aria-label="Toggle confirm password visibility"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[#647376] hover:text-[#003135] cursor-pointer"
+                >
+                  {showConfirmPw ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-[11px]">
+            <span className={newPassword.length >= 8 ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#7a898c]'}>
+              {newPassword.length >= 8 ? '✓' : '•'} Minimum 8 characters
+            </span>
+            <span className={confirmPassword.length > 0 && newPassword === confirmPassword ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#7a898c]'}>
+              {confirmPassword.length > 0 && newPassword === confirmPassword ? '✓' : '•'} Confirmation matches
+            </span>
+          </div>
+
+          {pwMsg && (
+            <div
+              className={`max-w-xl rounded-lg border px-3 py-2 text-xs font-medium ${
+                pwMsg.type === 'success'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300'
+                  : 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300'
+              }`}
+            >
+              {pwMsg.text}
+            </div>
+          )}
+
+          <div>
+            <button
+              type="submit"
+              disabled={changingPw}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#003135] text-white text-xs font-semibold hover:bg-[#024950] transition disabled:opacity-50 cursor-pointer"
+            >
+              {changingPw && <LoaderCircle size={14} className="animate-spin" />}
+              Update Account Password
             </button>
           </div>
         </form>
-      </Panel>
-
-      {/* Notification Preferences */}
-      <Panel className="p-6">
-        <h3 className="text-sm font-semibold text-[#003135] dark:text-[#55d6dc] flex items-center gap-2">
-          <Bell size={16} />
-          Notification & Alert Settings
-        </h3>
-        <div className="mt-4 space-y-3 max-w-xl text-xs">
-          <label className="flex items-center justify-between p-3 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#f9fbfa] dark:bg-[#072428] cursor-pointer">
-            <div>
-              <span className="font-semibold text-[#003135] dark:text-[#55d6dc] block">In-App Schedule Alerts</span>
-              <span className="text-[#647376] dark:text-[#8ea5a3] text-[11px]">Real-time visual notifications for class substitutions and timetable revisions.</span>
-            </div>
-            <input type="checkbox" defaultChecked className="h-4 w-4 rounded accent-[#08747c]" />
-          </label>
-          <label className="flex items-center justify-between p-3 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#f9fbfa] dark:bg-[#072428] cursor-pointer">
-            <div>
-              <span className="font-semibold text-[#003135] dark:text-[#55d6dc] block">Laboratory Booking Updates</span>
-              <span className="text-[#647376] dark:text-[#8ea5a3] text-[11px]">Confirmation and approval broadcasts for practical sessions.</span>
-            </div>
-            <input type="checkbox" defaultChecked className="h-4 w-4 rounded accent-[#08747c]" />
-          </label>
-        </div>
       </Panel>
     </div>
   )
@@ -21847,16 +22654,18 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
         )}
 
         <div className="border-t border-white/10 pt-3 space-y-1">
-          <button
-            onClick={() => handleNavigate('profile')}
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium text-[#a9c0be] hover:bg-white/5"
-          >
-            <Settings size={16} />
-            Profile & Settings
-          </button>
+          {!allowedScreens.includes('profile') && (
+            <button
+              onClick={() => handleNavigate('profile')}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium text-[#a9c0be] hover:bg-white/5 cursor-pointer"
+            >
+              <Settings size={16} />
+              Profile &amp; Settings
+            </button>
+          )}
           <button
             onClick={handleLogout}
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium text-[#e4a597] hover:bg-white/5"
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium text-[#e4a597] hover:bg-white/5 cursor-pointer"
           >
             <LogOut size={16} />
             Sign Out
@@ -21875,7 +22684,13 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
       <main id="main-content" tabIndex={-1} className="min-h-screen px-3 pt-16 pb-24 sm:px-5 lg:ml-60 lg:px-6 lg:pb-6 outline-none">
         <div key={activeScreen} className="mx-auto max-w-[1520px] view-enter">
           {activeScreen === 'profile' ? (
-            <ProfileScreen user={user} />
+            <ProfileScreen
+              user={user}
+              onNavigate={handleNavigate}
+              onLogout={handleLogout}
+              isDark={isDark}
+              onToggleTheme={toggleTheme}
+            />
           ) : (
             <ResourceScreen
               screen={activeScreen}

@@ -51,6 +51,7 @@ export type AcademicScreen =
   | 'users'
   | 'feedback'
   | 'notifications'
+  | 'profile'
   | 'telemetry'
 
 export type ScheduleState = {
@@ -209,6 +210,8 @@ export function getAcademicEndpoint(
       return '/api/v1/feedback'
     case 'notifications':
       return '/api/v1/notifications?limit=40'
+    case 'profile':
+      return '/api/v1/auth/profile'
     case 'telemetry':
       return '/api/v1/health'
   }

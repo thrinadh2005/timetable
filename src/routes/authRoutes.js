@@ -228,6 +228,161 @@ router.get('/me', requireAuth, (req, res) => {
   });
 });
 
+// Complete Authenticated User Profile (Student Academic Enrollment / Staff Directory / Preferences)
+router.get('/profile', requireAuth, async (req, res) => {
+  try {
+    const { db } = require('../config/database');
+    const userRow = await db.get(
+      `SELECT u.user_id, u.pnrno, u.email, u.full_name, u.mobile_number, u.role, u.department_id, u.status, u.created_at, u.last_login,
+              d.name AS department_name, d.hod_name, d.contact_email AS department_email,
+              COALESCE(dsa.school_id, d.school_id) AS school_id,
+              sc.name AS school_name, sc.dean_name, sc.dean_email,
+              usa.section_id, sec.section_name, sec.student_count, sec.academic_session,
+              sec.semester_id, sem.semester_number, ay.year_label,
+              st.staff_id, st.designation, st.category AS staff_category, st.lab_responsibility,
+              COALESCE(pref.schedule_alerts, 1) AS schedule_alerts,
+              COALESCE(pref.lab_booking_alerts, 1) AS lab_booking_alerts
+       FROM users u
+       LEFT JOIN departments d ON d.department_id = u.department_id
+       LEFT JOIN dean_school_assignments dsa ON dsa.user_id = u.user_id
+       LEFT JOIN schools sc ON sc.school_id = COALESCE(dsa.school_id, d.school_id)
+       LEFT JOIN user_section_assignments usa ON usa.user_id = u.user_id
+       LEFT JOIN sections sec ON sec.section_id = usa.section_id
+       LEFT JOIN semesters sem ON sem.semester_id = sec.semester_id
+       LEFT JOIN academic_years ay ON ay.year_id = sem.year_id
+       LEFT JOIN staff st ON st.user_id = u.user_id OR st.staff_id = u.pnrno
+       LEFT JOIN user_preferences pref ON pref.user_id = u.user_id
+       WHERE u.user_id = $1`,
+      [req.user.userId]
+    );
+    if (!userRow) {
+      return res.status(404).json({ success: false, message: 'User profile not found.' });
+    }
+
+    const [bookingStats, unreadStats] = await Promise.all([
+      db.get(
+        `SELECT COUNT(*)::int AS total_requests,
+                COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0)::int AS pending_requests,
+                COALESCE(SUM(CASE WHEN status IN ('CONFIRMED', 'APPROVED') THEN 1 ELSE 0 END), 0)::int AS approved_requests
+         FROM lab_bookings
+         WHERE booked_by_user_id = $1`,
+        [req.user.userId]
+      ),
+      db.get(
+        `SELECT COUNT(*)::int AS unread_count FROM notifications WHERE recipient_user_id = $1 AND is_read = 0`,
+        [req.user.userId]
+      ),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        userId: userRow.user_id,
+        pnr: userRow.pnrno,
+        email: userRow.email,
+        fullName: userRow.full_name,
+        mobileNumber: userRow.mobile_number || '',
+        role: userRow.role,
+        status: userRow.status,
+        createdAt: userRow.created_at,
+        lastLogin: userRow.last_login,
+        departmentId: userRow.department_id,
+        departmentName: userRow.department_name || userRow.department_id || null,
+        hodName: userRow.hod_name || null,
+        departmentEmail: userRow.department_email || null,
+        schoolId: userRow.school_id || req.user.schoolId || null,
+        schoolName: userRow.school_name || null,
+        deanName: userRow.dean_name || null,
+        deanEmail: userRow.dean_email || null,
+        sectionId: userRow.section_id || req.user.sectionId || null,
+        sectionName: userRow.section_name || null,
+        studentCount: userRow.student_count ?? null,
+        academicSession: userRow.academic_session || '2026-27',
+        semesterId: userRow.semester_id || null,
+        semesterNumber: userRow.semester_number ?? null,
+        yearLabel: userRow.year_label || null,
+        staffId: userRow.staff_id || null,
+        designation: userRow.designation || null,
+        staffCategory: userRow.staff_category || null,
+        labResponsibility: userRow.lab_responsibility || null,
+        preferences: {
+          scheduleAlerts: Number(userRow.schedule_alerts) === 1,
+          labBookingAlerts: Number(userRow.lab_booking_alerts) === 1,
+        },
+        activitySummary: {
+          totalLabRequests: Number(bookingStats?.total_requests || 0),
+          pendingLabRequests: Number(bookingStats?.pending_requests || 0),
+          approvedLabRequests: Number(bookingStats?.approved_requests || 0),
+          unreadNotifications: Number(unreadStats?.unread_count || 0),
+        },
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Update Authenticated User Personal Contact & Alert Preferences (RBAC & Cohort fields remain immutable)
+router.patch('/profile', requireAuth, rateLimiter(20, 60000), async (req, res) => {
+  try {
+    const { db } = require('../config/database');
+    const body = req.body || {};
+
+    // Never allow self-escalation or cohort tampering through profile settings
+    const forbiddenFields = ['role', 'departmentId', 'department_id', 'sectionId', 'section_id', 'pnr', 'pnrno', 'email', 'status'];
+    for (const k of forbiddenFields) {
+      if (Object.prototype.hasOwnProperty.call(body, k)) {
+        return res.status(403).json({
+          success: false,
+          error: 'IMMUTABLE_GOVERNANCE_FIELD',
+          message: `Institutional field "${k}" cannot be self-modified.`,
+        });
+      }
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, 'mobileNumber')) {
+      const cleaned = String(body.mobileNumber || '').trim();
+      if (cleaned && !/^\+?[0-9\s-]{7,18}$/.test(cleaned)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please enter a valid contact mobile number (7 to 15 digits).',
+        });
+      }
+      await db.run('UPDATE users SET mobile_number = $1 WHERE user_id = $2', [cleaned || null, req.user.userId]);
+    }
+
+    if (
+      Object.prototype.hasOwnProperty.call(body, 'scheduleAlerts') ||
+      Object.prototype.hasOwnProperty.call(body, 'labBookingAlerts')
+    ) {
+      const existingPref = await db.get('SELECT schedule_alerts, lab_booking_alerts FROM user_preferences WHERE user_id = $1', [req.user.userId]);
+      const nextSchedule = Object.prototype.hasOwnProperty.call(body, 'scheduleAlerts')
+        ? (body.scheduleAlerts ? 1 : 0)
+        : (existingPref ? Number(existingPref.schedule_alerts) : 1);
+      const nextLab = Object.prototype.hasOwnProperty.call(body, 'labBookingAlerts')
+        ? (body.labBookingAlerts ? 1 : 0)
+        : (existingPref ? Number(existingPref.lab_booking_alerts) : 1);
+
+      await db.run(
+        `INSERT INTO user_preferences (user_id, schedule_alerts, lab_booking_alerts, updated_at)
+         VALUES ($1, $2, $3, NOW())
+         ON CONFLICT (user_id) DO UPDATE
+         SET schedule_alerts = EXCLUDED.schedule_alerts,
+             lab_booking_alerts = EXCLUDED.lab_booking_alerts,
+             updated_at = NOW()`,
+        [req.user.userId, nextSchedule, nextLab]
+      );
+    }
+
+    res.json({
+      success: true,
+      message: 'Personal contact and notification preferences saved.',
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // Authenticated User Password Change
 router.post('/change-password', requireAuth, rateLimiter(15, 60000), async (req, res) => {
   try {

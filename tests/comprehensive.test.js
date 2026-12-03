@@ -1348,6 +1348,45 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       if (navHod.json.data.availableFaculty.length > 0) {
         assert.ok(navHod.json.data.availableFaculty[0].staff_id, 'HOD should see staff_id');
       }
+
+      // 4. Live Authenticated Profile & Notification Preferences Persistence + Immutable Governance Field Guards
+      const profGet = await api('/api/v1/auth/profile', { token: tokens.studentCse });
+      assert.equal(profGet.status, 200, `Profile GET failed: ${profGet.text}`);
+      assert.equal(profGet.json.data.role, 'STUDENT');
+      assert.equal(profGet.json.data.sectionId, 'CSE-SEM_3-A');
+      assert.equal(profGet.json.data.password_hash, undefined);
+      assert.ok(profGet.json.data.preferences && typeof profGet.json.data.preferences.scheduleAlerts === 'boolean');
+
+      const profPatchEscalate = await api('/api/v1/auth/profile', {
+        method: 'PATCH',
+        token: tokens.studentCse,
+        body: { role: 'SUPER_ADMIN' }
+      });
+      assert.equal(profPatchEscalate.status, 403);
+
+      const profPatchBadPhone = await api('/api/v1/auth/profile', {
+        method: 'PATCH',
+        token: tokens.studentCse,
+        body: { mobileNumber: 'invalid-phone!' }
+      });
+      assert.equal(profPatchBadPhone.status, 400);
+
+      const profPatchOk = await api('/api/v1/auth/profile', {
+        method: 'PATCH',
+        token: tokens.studentCse,
+        body: {
+          mobileNumber: '+91 9876543210',
+          scheduleAlerts: false,
+          labBookingAlerts: true
+        }
+      });
+      assert.equal(profPatchOk.status, 200);
+
+      const profVerify = await api('/api/v1/auth/profile', { token: tokens.studentCse });
+      assert.equal(profVerify.status, 200);
+      assert.equal(profVerify.json.data.mobileNumber, '+91 9876543210');
+      assert.equal(profVerify.json.data.preferences.scheduleAlerts, false);
+      assert.equal(profVerify.json.data.preferences.labBookingAlerts, true);
     });
   });
 });
