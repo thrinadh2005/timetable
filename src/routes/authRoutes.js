@@ -284,9 +284,16 @@ router.post('/change-password', requireAuth, rateLimiter(15, 60000), async (req,
 
     const { db } = require('../config/database');
     const bcrypt = require('bcryptjs');
-    const user = await db.get('SELECT user_id, password_hash FROM users WHERE user_id = $1', [req.user.userId]);
+    const user = await db.get('SELECT user_id, pnrno, role, password_hash FROM users WHERE user_id = $1', [req.user.userId]);
     if (!user) {
       return res.status(404).json({ success: false, message: 'User record not found.' });
+    }
+    if (user.role === 'STUDENT' && /^STUDENT-[A-Z0-9]+$/i.test(String(user.pnrno || ''))) {
+      return res.status(403).json({
+        success: false,
+        error: 'SHARED_PORTAL_PASSWORD_LOCKED',
+        message: 'Shared department student portal passwords cannot be changed by students so classmates keep access. Contact your HOD or Admin if needed.'
+      });
     }
 
     const matches = await bcrypt.compare(currentPassword, user.password_hash);

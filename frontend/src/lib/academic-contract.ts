@@ -359,6 +359,11 @@ export const mutationContracts: Partial<Record<AcademicScreen, MutationContract>
       { name: 'laboratoryId', label: 'Laboratory Facility', source: 'laboratories', required: true },
       { name: 'title', label: 'Booking Title', required: true },
       {
+        name: 'coordinator_name',
+        label: 'Student / Faculty Requester (Name, Roll No & Section)',
+        help: 'Helps HOD & lab staff identify which student/section or faculty member requested this lab.',
+      },
+      {
         name: 'booking_type',
         label: 'Booking Category',
         type: 'select',

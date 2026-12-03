@@ -1429,6 +1429,24 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       assert.equal(mySecRes.json.data.section.section_id, 'CSE-SEM_5-B');
       assert.equal(mySecRes.json.data.section.department_id, 'CSE');
 
+      // Concurrent classmate login into STUDENT-CSE keeps the clean shared defaults (isolated per session JWT)
+      const secondClassmateLogin = await loginAs('STUDENT-CSE', STUDENT_PASS);
+      assert.equal(secondClassmateLogin.user.fullName, 'CSE Student Portal');
+      assert.equal(secondClassmateLogin.user.sectionId, 'CSE-SEM_3-A');
+
+      // Shared STUDENT-* login prevents students from changing the shared password and locking out classmates
+      const sharedPwLock = await api('/api/v1/auth/change-password', {
+        method: 'POST',
+        token: deptStuLogin.token,
+        body: {
+          currentPassword: STUDENT_PASS,
+          newPassword: 'TempLockPassword@99',
+          confirmPassword: 'TempLockPassword@99'
+        }
+      });
+      assert.equal(sharedPwLock.status, 403);
+      assert.equal(sharedPwLock.json.error, 'SHARED_PORTAL_PASSWORD_LOCKED');
+
       // Validation rejects invalid short name
       const invalidEdit = await api('/api/v1/auth/profile', {
         method: 'PUT',

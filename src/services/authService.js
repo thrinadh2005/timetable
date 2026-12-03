@@ -245,12 +245,25 @@ async function getUserProfile(userId, tokenClaims = {}) {
     throw err;
   }
 
+  const isSharedDeptStudent = user.role === 'STUDENT' && /^STUDENT-[A-Z0-9]+$/i.test(String(user.pnrno || ''));
   const effectiveDeptId = user.role === 'STUDENT' && tokenClaims.departmentId ? tokenClaims.departmentId : user.department_id;
   const effectiveFullName = user.role === 'STUDENT' && tokenClaims.fullName ? tokenClaims.fullName : user.full_name;
   const effectiveRollNumber =
     user.role === 'STUDENT'
       ? tokenClaims.rollNumber || user.student_roll_no || user.pnrno
       : user.pnrno;
+  const effectiveMobile =
+    isSharedDeptStudent && tokenClaims.mobileNumber !== undefined ? tokenClaims.mobileNumber : (user.mobile_number || '');
+  const effectiveBio =
+    isSharedDeptStudent && tokenClaims.bio !== undefined ? tokenClaims.bio : (user.bio || '');
+  const effectiveScheduleAlerts =
+    isSharedDeptStudent && tokenClaims.scheduleAlerts !== undefined
+      ? Boolean(tokenClaims.scheduleAlerts)
+      : (user.schedule_alerts !== false && user.schedule_alerts !== 0);
+  const effectiveLabBookingAlerts =
+    isSharedDeptStudent && tokenClaims.labBookingAlerts !== undefined
+      ? Boolean(tokenClaims.labBookingAlerts)
+      : (user.lab_booking_alerts !== false && user.lab_booking_alerts !== 0);
 
   let departmentName = null;
   let hodName = null;
@@ -365,10 +378,11 @@ async function getUserProfile(userId, tokenClaims = {}) {
     userId: user.user_id,
     pnr: user.pnrno,
     rollNumber: effectiveRollNumber,
+    isSharedPortalAccount: isSharedDeptStudent,
     email: user.email,
     fullName: effectiveFullName,
-    mobileNumber: user.mobile_number || '',
-    bio: user.bio || '',
+    mobileNumber: effectiveMobile || '',
+    bio: effectiveBio || '',
     role: user.role,
     status: user.status,
     createdAt: user.created_at,
@@ -391,8 +405,8 @@ async function getUserProfile(userId, tokenClaims = {}) {
     staffCategory,
     labResponsibility,
     preferences: {
-      scheduleAlerts: user.schedule_alerts !== false && user.schedule_alerts !== 0,
-      labBookingAlerts: user.lab_booking_alerts !== false && user.lab_booking_alerts !== 0
+      scheduleAlerts: effectiveScheduleAlerts,
+      labBookingAlerts: effectiveLabBookingAlerts
     }
   };
 }
@@ -405,7 +419,9 @@ async function updateUserProfile(userId, payload = {}, tokenClaims = {}, ipAddre
     throw err;
   }
 
-  let nextFullName = existing.full_name;
+  const isSharedDeptStudent = existing.role === 'STUDENT' && /^STUDENT-[A-Z0-9]+$/i.test(String(existing.pnrno || ''));
+
+  let nextFullName = isSharedDeptStudent && tokenClaims.fullName ? tokenClaims.fullName : existing.full_name;
   if (payload.fullName !== undefined) {
     const cleanedName = String(payload.fullName || '').replace(/\s+/g, ' ').trim();
     if (cleanedName.length < 2 || cleanedName.length > 100) {
@@ -416,7 +432,8 @@ async function updateUserProfile(userId, payload = {}, tokenClaims = {}, ipAddre
     nextFullName = cleanedName;
   }
 
-  let nextMobile = existing.mobile_number;
+  let nextMobile =
+    isSharedDeptStudent && tokenClaims.mobileNumber !== undefined ? tokenClaims.mobileNumber : existing.mobile_number;
   if (payload.mobileNumber !== undefined) {
     const rawMob = payload.mobileNumber === null ? '' : String(payload.mobileNumber).trim();
     if (rawMob && !/^[+0-9\s()-]{7,20}$/.test(rawMob)) {
@@ -427,7 +444,7 @@ async function updateUserProfile(userId, payload = {}, tokenClaims = {}, ipAddre
     nextMobile = rawMob || null;
   }
 
-  let nextBio = existing.bio || null;
+  let nextBio = isSharedDeptStudent && tokenClaims.bio !== undefined ? tokenClaims.bio : (existing.bio || null);
   if (payload.bio !== undefined) {
     const rawBio = payload.bio === null ? '' : String(payload.bio).trim();
     if (rawBio.length > 300) {
@@ -441,15 +458,21 @@ async function updateUserProfile(userId, payload = {}, tokenClaims = {}, ipAddre
   const nextScheduleAlerts =
     payload.scheduleAlerts !== undefined
       ? Boolean(payload.scheduleAlerts)
-      : existing.schedule_alerts !== false && existing.schedule_alerts !== 0;
+      : isSharedDeptStudent && tokenClaims.scheduleAlerts !== undefined
+        ? Boolean(tokenClaims.scheduleAlerts)
+        : existing.schedule_alerts !== false && existing.schedule_alerts !== 0;
 
   const nextLabBookingAlerts =
     payload.labBookingAlerts !== undefined
       ? Boolean(payload.labBookingAlerts)
-      : existing.lab_booking_alerts !== false && existing.lab_booking_alerts !== 0;
+      : isSharedDeptStudent && tokenClaims.labBookingAlerts !== undefined
+        ? Boolean(tokenClaims.labBookingAlerts)
+        : existing.lab_booking_alerts !== false && existing.lab_booking_alerts !== 0;
 
-  let nextRollNo = existing.student_roll_no || null;
-  let nextDepartmentId = existing.department_id;
+  let nextRollNo =
+    isSharedDeptStudent && tokenClaims.rollNumber ? tokenClaims.rollNumber : (existing.student_roll_no || null);
+  let nextDepartmentId =
+    isSharedDeptStudent && tokenClaims.departmentId ? tokenClaims.departmentId : existing.department_id;
   let nextSectionId = tokenClaims.sectionId || null;
 
   // Students (especially on unified shared department logins like STUDENT-CSE) can update their personal
@@ -533,22 +556,26 @@ async function updateUserProfile(userId, payload = {}, tokenClaims = {}, ipAddre
       } catch {
         // Ignore if section already exists under unique constraint
       }
-      await db.run(
-        `INSERT INTO user_section_assignments (user_id, section_id)
-         VALUES ($1, $2)
-         ON CONFLICT (user_id) DO UPDATE SET section_id = EXCLUDED.section_id`,
-        [userId, nextSectionId]
-      );
+      if (!isSharedDeptStudent) {
+        await db.run(
+          `INSERT INTO user_section_assignments (user_id, section_id)
+           VALUES ($1, $2)
+           ON CONFLICT (user_id) DO UPDATE SET section_id = EXCLUDED.section_id`,
+          [userId, nextSectionId]
+        );
+      }
     }
   }
 
-  await db.run(
-    `UPDATE users
-     SET full_name = $1, mobile_number = $2, bio = $3, schedule_alerts = $4, lab_booking_alerts = $5,
-         student_roll_no = $6, department_id = $7
-     WHERE user_id = $8`,
-    [nextFullName, nextMobile, nextBio, nextScheduleAlerts, nextLabBookingAlerts, nextRollNo, nextDepartmentId, userId]
-  );
+  if (!isSharedDeptStudent) {
+    await db.run(
+      `UPDATE users
+       SET full_name = $1, mobile_number = $2, bio = $3, schedule_alerts = $4, lab_booking_alerts = $5,
+           student_roll_no = $6, department_id = $7
+       WHERE user_id = $8`,
+      [nextFullName, nextMobile, nextBio, nextScheduleAlerts, nextLabBookingAlerts, nextRollNo, nextDepartmentId, userId]
+    );
+  }
 
   // Sync display name in staff directory if this account has a linked staff row
   if (existing.role !== 'STUDENT' && existing.pnrno) {
@@ -578,6 +605,14 @@ async function updateUserProfile(userId, payload = {}, tokenClaims = {}, ipAddre
     role: existing.role,
     departmentId: nextDepartmentId,
     status: existing.status,
+    ...(isSharedDeptStudent
+      ? {
+          mobileNumber: nextMobile || '',
+          bio: nextBio || '',
+          scheduleAlerts: nextScheduleAlerts,
+          labBookingAlerts: nextLabBookingAlerts
+        }
+      : {}),
     ...scopeClaims
   };
   const refreshedToken = jwt.sign(refreshedUser, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });

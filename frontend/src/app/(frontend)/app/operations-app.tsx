@@ -661,12 +661,12 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
 function getRoleNavItemLabel(id: AcademicScreen, role: BackendRole, fallback: string): string {
   if (role === 'STUDENT') {
     if (id === 'overview') return 'Student Dashboard'
-    if (id === 'my_timetable') return 'My Academic Timetable'
+    if (id === 'my_timetable') return 'Year & Section Timetable'
     if (id === 'faculty_navigator') return 'Faculty Navigator'
     if (id === 'labs') return 'Laboratory & Practicals'
-    if (id === 'bookings') return 'My Laboratory Requests'
-    if (id === 'profile') return 'My Profile & Settings'
-    if (id === 'notifications') return 'My Notifications'
+    if (id === 'bookings') return 'Lab Booking Requests'
+    if (id === 'profile') return 'Cohort & Profile'
+    if (id === 'notifications') return 'Department Alerts'
   }
   if (role === 'TEACHING_STAFF') {
     if (id === 'overview') return 'Faculty Dashboard'
@@ -10665,8 +10665,8 @@ function LabBookingsTableView({
                 ? `Periods P${grp.periods[0]}–P${grp.periods[grp.periods.length - 1]}`
                 : `Period ${grp.periods[0] || 1}`
             const scopeCol = isPersonalRole
-              ? String(meta.incharge_name || `${String(meta.department_id || user.departmentId || 'Dept')} Lab`)
-              : String(meta.booked_by_name || meta.coordinator_name || 'Staff / Student')
+              ? `${String(meta.coordinator_name || meta.booked_by_name || user.fullName || 'Student')} · ${String(meta.incharge_name || `${String(meta.department_id || user.departmentId || 'Dept')} Lab`)}`
+              : String(meta.coordinator_name || meta.booked_by_name || 'Staff / Student')
             const purpose = String(meta.purpose || meta.title || r.title)
             const displayStatus = resolveBookingDisplayStatus(String(meta.status || r.status || 'PENDING'), date)
             const isPending = displayStatus === 'PENDING'
@@ -10743,7 +10743,7 @@ function LabBookingsTableView({
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Purpose / Academic Context</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Period Slot</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">
-                {isPersonalRole ? 'Lab In-Charge / Venue Scope' : 'Requested By'}
+                {isPersonalRole ? 'Requester & Lab In-Charge' : 'Requested By'}
               </th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Status</th>
               <th className="p-3 text-right font-semibold text-[#526164] dark:text-[#8ea5a3]">Actions</th>
@@ -10769,9 +10769,8 @@ function LabBookingsTableView({
                   grp.periods.length > 1
                     ? `Periods P${grp.periods[0]}–P${grp.periods[grp.periods.length - 1]}`
                     : `Period ${grp.periods[0] || 1}`
-                const scopeCol = isPersonalRole
-                  ? String(meta.incharge_name || `${String(meta.department_id || user.departmentId || 'Dept')} Lab`)
-                  : String(meta.booked_by_name || meta.coordinator_name || 'Staff / Student')
+                const requesterCol = String(meta.coordinator_name || meta.booked_by_name || 'Staff / Student')
+                const inchargeCol = String(meta.incharge_name || `${String(meta.department_id || user.departmentId || 'Dept')} Lab`)
                 const purpose = String(meta.purpose || meta.title || r.title)
                 const displayStatus = resolveBookingDisplayStatus(String(meta.status || r.status || 'PENDING'), date)
                 const isPending = displayStatus === 'PENDING'
@@ -10811,8 +10810,13 @@ function LabBookingsTableView({
                     </td>
                     <td className="p-3">
                       <span className="text-slate-800 dark:text-slate-200 font-medium block">
-                        {scopeCol}
+                        {requesterCol}
                       </span>
+                      {isPersonalRole && (
+                        <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3] block">
+                          Custodian: {inchargeCol}
+                        </span>
+                      )}
                     </td>
                     <td className="p-3">
                       {renderStatusPill(displayStatus)}
@@ -16846,6 +16850,237 @@ function extractFacilities(res: any): any[] {
   return []
 }
 
+function useStudentCohortContext(user: BackendUser) {
+  const storageKey = `gmritdu:student_cohort:${user.userId}`
+  const isSharedDeptLogin = /^STUDENT-[A-Z0-9]+$/i.test(String(user.pnr || ''))
+
+  const resolveInitialCohort = () => {
+    const fallbackDept = user.departmentId || 'CSE'
+    const fallbackSem = fallbackDept === 'BSH' ? 'SEM_1' : 'SEM_3'
+    const rawParts = String(user.sectionId || `${fallbackDept}-${fallbackSem}-A`).split('-')
+    const defaultCohort = {
+      dept: rawParts[0] || fallbackDept,
+      semester: /^SEM_[1-8]$/.test(rawParts[1] || '') ? rawParts[1] : fallbackSem,
+      section: (rawParts.slice(2).join('-') || 'A').toUpperCase(),
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = window.sessionStorage.getItem(storageKey)
+        if (stored) {
+          const parsed = JSON.parse(stored)
+          if (parsed && parsed.semester && parsed.section) {
+            return {
+              dept: String(parsed.dept || defaultCohort.dept).toUpperCase(),
+              semester: String(parsed.semester).toUpperCase(),
+              section: String(parsed.section).toUpperCase(),
+            }
+          }
+        }
+      } catch {
+        // Ignore storage read issues
+      }
+    }
+    return defaultCohort
+  }
+
+  const [cohort, setCohortState] = useState(resolveInitialCohort)
+
+  useEffect(() => {
+    const syncFromEvent = () => {
+      setCohortState(resolveInitialCohort())
+    }
+    window.addEventListener('gmritdu:student-cohort-change', syncFromEvent)
+    return () => window.removeEventListener('gmritdu:student-cohort-change', syncFromEvent)
+  }, [storageKey, user.departmentId, user.sectionId])
+
+  useEffect(() => {
+    if (user.sectionId && user.sectionId.includes('-')) {
+      const parts = user.sectionId.split('-')
+      if (parts.length >= 3) {
+        const nextFromUser = {
+          dept: parts[0],
+          semester: parts[1],
+          section: parts.slice(2).join('-').toUpperCase(),
+        }
+        try {
+          if (typeof window !== 'undefined' && !window.sessionStorage.getItem(storageKey)) {
+            setCohortState(nextFromUser)
+          }
+        } catch {
+          setCohortState(nextFromUser)
+        }
+      }
+    }
+  }, [user.sectionId, storageKey])
+
+  const sectionsRes = useLiveResource<{
+    success: boolean
+    data: Array<{ section_id: string; department_id: string; semester_id: string; section_name: string; student_count?: number }>
+  }>(`/api/v1/timetables/sections?department=${encodeURIComponent(cohort.dept)}`)
+
+  const sectionsList = useMemo(() => sectionsRes.data?.data || [], [sectionsRes.data])
+
+  const availableYears = useMemo(() => {
+    const yrs = new Set<number>()
+    sectionsList.forEach((r) => yrs.add(getYearNumberForSem(r.semester_id)))
+    const sorted = Array.from(yrs).sort((a, b) => a - b)
+    return sorted.length > 0 ? sorted : [1, 2, 3, 4]
+  }, [sectionsList])
+
+  const yearNum = getYearNumberForSem(cohort.semester)
+  const yearLabel = ACADEMIC_YEAR_META[yearNum]?.label || `Year ${yearNum}`
+
+  const semestersForYear = useMemo(() => {
+    const found = Array.from(
+      new Set(sectionsList.filter((r) => getYearNumberForSem(r.semester_id) === yearNum).map((r) => r.semester_id))
+    ).sort()
+    const defaults = ACADEMIC_YEAR_META[yearNum]?.semesters || ['SEM_3', 'SEM_4']
+    return found.length > 0 ? found : defaults
+  }, [sectionsList, yearNum])
+
+  const sectionsForSemester = useMemo(() => {
+    const found = Array.from(
+      new Set(sectionsList.filter((r) => r.semester_id === cohort.semester).map((r) => r.section_name.toUpperCase()))
+    ).sort()
+    return found.length > 0 ? found : ['A', 'B', 'C', 'D']
+  }, [sectionsList, cohort.semester])
+
+  const updateCohort = (partial: Partial<{ dept: string; semester: string; section: string }>) => {
+    setCohortState((prev) => {
+      const next = {
+        dept: (partial.dept ?? prev.dept).toUpperCase(),
+        semester: (partial.semester ?? prev.semester).toUpperCase(),
+        section: (partial.section ?? prev.section).toUpperCase(),
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.setItem(storageKey, JSON.stringify(next))
+          window.dispatchEvent(new CustomEvent('gmritdu:student-cohort-change', { detail: next }))
+        } catch {
+          // Ignore storage write errors
+        }
+      }
+      return next
+    })
+  }
+
+  const selectYear = (yr: number) => {
+    const yrSems = Array.from(
+      new Set(sectionsList.filter((r) => getYearNumberForSem(r.semester_id) === yr).map((r) => r.semester_id))
+    ).sort()
+    const targetSem = yrSems[0] || ACADEMIC_YEAR_META[yr]?.semesters?.[0] || 'SEM_3'
+    const validSecs = Array.from(
+      new Set(sectionsList.filter((r) => r.semester_id === targetSem).map((r) => r.section_name.toUpperCase()))
+    ).sort()
+    const targetSec = validSecs.includes(cohort.section) ? cohort.section : validSecs[0] || 'A'
+    updateCohort({ semester: targetSem, section: targetSec })
+  }
+
+  return {
+    isSharedDeptLogin,
+    dept: cohort.dept,
+    semester: cohort.semester,
+    section: cohort.section,
+    yearNum,
+    yearLabel,
+    availableYears,
+    semestersForYear,
+    sectionsForSemester,
+    updateCohort,
+    selectYear,
+  }
+}
+
+function StudentYearSectionSwitcher({
+  ctx,
+  variant = 'surface',
+}: {
+  ctx: ReturnType<typeof useStudentCohortContext>
+  variant?: 'inverse' | 'surface'
+}) {
+  const isInverse = variant === 'inverse'
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 border ${
+        isInverse
+          ? 'bg-white/10 border-white/15'
+          : 'bg-[#f6faf9] dark:bg-[#042024] border-[#dce4e3] dark:border-[#124349]'
+      }`}
+    >
+      <div className="flex flex-wrap items-center gap-1">
+        <span className={`text-[10px] font-bold uppercase mr-1 ${isInverse ? 'text-white/75' : 'text-[#647376] dark:text-[#8ea5a3]'}`}>
+          Year:
+        </span>
+        {ctx.availableYears.map((yr) => (
+          <button
+            key={yr}
+            type="button"
+            onClick={() => ctx.selectYear(yr)}
+            className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+              ctx.yearNum === yr
+                ? isInverse
+                  ? 'bg-[#55d6dc] text-[#003135] shadow-xs'
+                  : 'bg-[#08747c] text-white shadow-xs'
+                : isInverse
+                  ? 'bg-white/10 text-white hover:bg-white/20'
+                  : 'bg-white dark:bg-[#072a2f] text-[#526164] dark:text-[#8ea5a3] border border-[#dce4e3] dark:border-[#124349] hover:text-[#003135]'
+            }`}
+          >
+            {ACADEMIC_YEAR_META[yr]?.label || `Year ${yr}`}
+          </button>
+        ))}
+      </div>
+
+      {ctx.semestersForYear.length > 1 && (
+        <div className="flex items-center gap-1 pl-1 border-l border-white/20 dark:border-[#124349]">
+          {ctx.semestersForYear.map((sem) => (
+            <button
+              key={sem}
+              type="button"
+              onClick={() => ctx.updateCohort({ semester: sem })}
+              className={`px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
+                ctx.semester === sem
+                  ? isInverse
+                    ? 'bg-white text-[#003135]'
+                    : 'bg-[#003135] dark:bg-[#55d6dc] text-white dark:text-[#003135]'
+                  : isInverse
+                    ? 'text-white/80 hover:bg-white/15'
+                    : 'text-[#647376] dark:text-[#8ea5a3] hover:bg-white dark:hover:bg-[#072a2f]'
+              }`}
+            >
+              {sem.replace('SEM_', 'Sem ')}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className={`flex flex-wrap items-center gap-1 pl-2 border-l ${isInverse ? 'border-white/20' : 'border-[#dce4e3] dark:border-[#124349]'}`}>
+        <span className={`text-[10px] font-bold uppercase mr-1 ${isInverse ? 'text-white/75' : 'text-[#647376] dark:text-[#8ea5a3]'}`}>
+          Section:
+        </span>
+        {ctx.sectionsForSemester.map((sec) => (
+          <button
+            key={sec}
+            type="button"
+            onClick={() => ctx.updateCohort({ section: sec })}
+            className={`px-2.5 py-1 rounded-md font-mono text-[11px] font-bold transition cursor-pointer ${
+              ctx.section === sec
+                ? isInverse
+                  ? 'bg-white text-[#003135] shadow-xs'
+                  : 'bg-[#08747c] text-white shadow-xs'
+                : isInverse
+                  ? 'bg-white/10 text-white hover:bg-white/20'
+                  : 'bg-white dark:bg-[#072a2f] text-[#526164] dark:text-[#8ea5a3] border border-[#dce4e3] dark:border-[#124349] hover:text-[#003135]'
+            }`}
+          >
+            {sec}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function StudentOverviewDeck({
   user,
   clockState,
@@ -16855,17 +17090,16 @@ function StudentOverviewDeck({
   clockState: ScheduleState
   onNavigate: (s: AcademicScreen) => void
 }) {
-  const dept = user.departmentId || 'CSE'
+  const ctx = useStudentCohortContext(user)
+  const { dept, semester, section, yearNum, yearLabel, sectionsForSemester, isSharedDeptLogin } = ctx
   const activeDay = clockState.day === 'SUNDAY' ? 'MONDAY' : clockState.day
   const currentPeriod = clockState.period || 1
 
   const timetableRes = useLiveResource<{
     success: boolean
     data: {
-      department: string
-      semester: string
-      section: string
-      slots: Array<{
+      section?: { section_id?: string; department_id?: string; semester_id?: string; section_name?: string }
+      slots?: Array<{
         slot_id: string
         day_of_week: string
         period_index: number
@@ -16879,8 +17113,26 @@ function StudentOverviewDeck({
         is_laboratory?: boolean
         is_continuous: boolean
       }>
+    } | null
+  }>(`/api/v1/timetables/section?department=${encodeURIComponent(dept)}&semester=${encodeURIComponent(semester)}&section=${encodeURIComponent(section)}`)
+
+  const yearLiveNavRes = useLiveResource<{
+    success: boolean
+    data?: {
+      scheduleEntries?: Array<{
+        slot_id: string
+        period_index: number
+        semester_number: number
+        section_name: string
+        cohort_label: string
+        subject_code: string
+        subject_name: string
+        faculty_name: string
+        assigned_laboratory?: string | null
+        room_number: string
+      }>
     }
-  }>('/api/v1/timetables/my-section')
+  }>(`/api/v1/timetables/faculty-navigator?day=${encodeURIComponent(activeDay)}&period=${currentPeriod}&department=${encodeURIComponent(dept)}`)
 
   const labsRes = useLiveResource<{
     success: boolean
@@ -16922,9 +17174,11 @@ function StudentOverviewDeck({
     [myRequests]
   )
 
-  const parsedSem = timetableRes.data?.data?.semester || (user.sectionId?.split('-')[1] || 'SEM_3')
-  const yearNum = getYearNumberForSem(parsedSem)
-  const yearLabel = ACADEMIC_YEAR_META[yearNum]?.label || `Year ${yearNum}`
+  const activeSemNum = Number(String(semester).replace('SEM_', '')) || (yearNum * 2 - 1)
+  const yearSectionLiveEntries = useMemo(() => {
+    const entries = yearLiveNavRes.data?.data?.scheduleEntries || []
+    return entries.filter((e) => Number(e.semester_number) === activeSemNum || getYearNumberForSem(`SEM_${e.semester_number}`) === yearNum)
+  }, [yearLiveNavRes.data, activeSemNum, yearNum])
 
   const allSlots = useMemo(() => timetableRes.data?.data?.slots || [], [timetableRes.data])
   const todaySlots = useMemo(
@@ -16940,34 +17194,32 @@ function StudentOverviewDeck({
 
   return (
     <div className="space-y-4">
-      {/* Executive Student Welcome Banner (Cohort context without repeating full Profile dossier) */}
-      <Panel tone="inverse" className="p-4 sm:p-5">
+      {/* Common Department & Year Student Portal Banner + Direct Year/Section Selector */}
+      <Panel tone="inverse" className="p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/12 text-base font-bold border border-white/20">
-              {getAvatarInitials(user.fullName)}
+              {dept}
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-[#55d6dc] text-[#003135] uppercase tracking-wide">
-                  Student Dashboard
+                  {isSharedDeptLogin ? `${dept} Common Student Portal` : 'Student Dashboard'}
                 </span>
                 <span className="font-mono text-[11px] font-semibold text-[#55d6dc]">
-                  {user.sectionId || `${dept}-${parsedSem}-A`}
+                  {dept}-{semester}-{section}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('profile')}
-                  className="text-[10px] font-semibold text-[#9ee8ec] hover:text-white underline cursor-pointer"
-                >
-                  Change Year / Section
-                </button>
+                {user.rollNumber && user.rollNumber !== user.pnr && (
+                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white/15 text-white">
+                    Roll: {user.rollNumber}
+                  </span>
+                )}
               </div>
               <h2 className="mt-1 text-lg sm:text-xl font-bold text-white tracking-tight">
-                Welcome back, {user.fullName}
+                {dept} · {yearLabel} Student Hub ({String(semester).replace('SEM_', 'Semester ')} · Sec {section})
               </h2>
               <p className="text-[11px] text-white/80">
-                {dept} Department · {yearLabel} · {String(parsedSem).replace('SEM_', 'Semester ')}
+                Common academic schedule, live faculty lookup &amp; lab access for all {yearLabel} students in {dept}
               </p>
             </div>
           </div>
@@ -16987,13 +17239,15 @@ function StudentOverviewDeck({
               className="px-3.5 py-2 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition flex items-center gap-1.5 cursor-pointer"
             >
               <CalendarDays size={14} />
-              Weekly Timetable
+              Full Week Timetable
             </button>
           </div>
         </div>
+
+        <StudentYearSectionSwitcher ctx={ctx} variant="inverse" />
       </Panel>
 
-      {/* 4 Actionable Live KPI Cards (Navigate straight to each specialized tab) */}
+      {/* 4 Actionable Live KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
           type="button"
@@ -17001,7 +17255,7 @@ function StudentOverviewDeck({
           className="text-left rounded-2xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] p-3.5 shadow-xs hover:border-[#08747c] transition flex items-center justify-between cursor-pointer"
         >
           <div>
-            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Today&apos;s Classes</span>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Sec {section} Today&apos;s Classes</span>
             <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc] block">{todaySlots.length}</span>
             <span className="text-[10px] text-[#7a898c] dark:text-[#8ea5a3]">
               {todaySlots.length - todayPracticalCount} Theory · {todayPracticalCount} Practical
@@ -17016,7 +17270,7 @@ function StudentOverviewDeck({
           className="text-left rounded-2xl border border-emerald-200 dark:border-emerald-900/40 bg-emerald-50/70 dark:bg-[#062c1e]/70 p-3.5 shadow-xs hover:border-emerald-400 transition flex items-center justify-between cursor-pointer"
         >
           <div>
-            <span className="block text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Free Dept Labs (P{currentPeriod})</span>
+            <span className="block text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Free {dept} Labs (P{currentPeriod})</span>
             <span className="mt-0.5 text-xl font-bold text-emerald-700 dark:text-emerald-400 block">
               {freeLabsNowCount} <span className="text-xs font-semibold opacity-75">/ {departmentLabsCount}</span>
             </span>
@@ -17031,7 +17285,7 @@ function StudentOverviewDeck({
           className="text-left rounded-2xl border border-amber-200 dark:border-amber-900/40 bg-amber-50/70 dark:bg-[#38260a]/70 p-3.5 shadow-xs hover:border-amber-400 transition flex items-center justify-between cursor-pointer"
         >
           <div>
-            <span className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300">My Lab Requests</span>
+            <span className="block text-[11px] font-semibold text-amber-800 dark:text-amber-300">Dept Lab Requests</span>
             <span className="mt-0.5 text-xl font-bold text-amber-700 dark:text-amber-400 block">{pendingRequestsCount} Pending</span>
             <span className="text-[10px] text-amber-800/80 dark:text-amber-300/80">{approvedBookingsCount} Approved / Confirmed</span>
           </div>
@@ -17044,9 +17298,9 @@ function StudentOverviewDeck({
           className="text-left rounded-2xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] p-3.5 shadow-xs hover:border-[#08747c] transition flex items-center justify-between cursor-pointer"
         >
           <div>
-            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Unread Alerts</span>
+            <span className="block text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">Department Alerts</span>
             <span className="mt-0.5 text-xl font-bold text-[#003135] dark:text-[#55d6dc] block">{unreadCount}</span>
-            <span className="text-[10px] text-[#7a898c] dark:text-[#8ea5a3]">View notifications center</span>
+            <span className="text-[10px] text-[#7a898c] dark:text-[#8ea5a3]">Unread student notices</span>
           </div>
           <Bell size={22} className="text-[#08747c]/50" />
         </button>
@@ -17058,7 +17312,7 @@ function StudentOverviewDeck({
           <div className="min-w-0">
             <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              Running Now (Period P{currentPeriod})
+              Sec {section} Running Now (Period P{currentPeriod})
             </span>
             {activeSlot ? (
               <>
@@ -17071,7 +17325,7 @@ function StudentOverviewDeck({
               </>
             ) : (
               <p className="mt-0.5 text-xs text-[#647376] dark:text-[#8ea5a3]">
-                Free / No scheduled class during Period P{currentPeriod} today.
+                Free / No scheduled class for Section {section} during Period P{currentPeriod} today.
               </p>
             )}
           </div>
@@ -17087,7 +17341,7 @@ function StudentOverviewDeck({
         <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex items-center justify-between gap-3">
           <div className="min-w-0">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#647376] dark:text-[#8ea5a3]">
-              {nextSlot ? `Up Next (Period P${nextSlot.period_index})` : 'Remaining Schedule Today'}
+              {nextSlot ? `Sec ${section} Up Next (Period P${nextSlot.period_index})` : `Remaining Sec ${section} Schedule Today`}
             </span>
             {nextSlot ? (
               <>
@@ -17100,7 +17354,7 @@ function StudentOverviewDeck({
               </>
             ) : (
               <p className="mt-0.5 text-xs text-[#647376] dark:text-[#8ea5a3]">
-                No further periods remaining after P{currentPeriod} today.
+                No further periods remaining after P{currentPeriod} for Section {section}.
               </p>
             )}
           </div>
@@ -17114,12 +17368,59 @@ function StudentOverviewDeck({
         </Panel>
       </div>
 
-      {/* Today's Focused Period Timeline */}
+      {/* All Sections of Selected Year in Department (Live Snapshot) */}
+      <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-[#e8efee] dark:border-[#124349]">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+            All {dept} {yearLabel} Sections · Period P{currentPeriod} Live ({activeDay})
+          </h3>
+          <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
+            Click any section to view its full schedule
+          </span>
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {sectionsForSemester.map((secName) => {
+            const match = yearSectionLiveEntries.find((e) => String(e.section_name || '').toUpperCase() === secName)
+            const isSelected = secName === section
+            return (
+              <button
+                key={secName}
+                type="button"
+                onClick={() => ctx.updateCohort({ section: secName })}
+                className={`text-left p-3 rounded-xl border transition cursor-pointer ${
+                  isSelected
+                    ? 'border-[#08747c] dark:border-[#55d6dc] bg-[#eef7f6] dark:bg-[#063b41] ring-1 ring-[#08747c]/30'
+                    : 'border-[#e3e9e8] dark:border-[#124349] bg-[#fafcfb] dark:bg-[#042024] hover:border-[#08747c]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#08747c] text-white">
+                    Section {secName}
+                  </span>
+                  <span className="text-[10px] font-semibold text-[#647376] dark:text-[#8ea5a3]">
+                    {match ? `Room ${String(match.room_number || '').replace(/\s*\(.*\)/, '')}` : 'Free / Library'}
+                  </span>
+                </div>
+                {match ? (
+                  <>
+                    <p className="mt-1.5 text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{match.subject_name}</p>
+                    <span className="text-[10px] text-[#647376] dark:text-[#8ea5a3] block truncate">{match.faculty_name}</span>
+                  </>
+                ) : (
+                  <p className="mt-1.5 text-[11px] text-[#7a898c] dark:text-[#8ea5a3]">No live class scheduled at P{currentPeriod}</p>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      </Panel>
+
+      {/* Today's Focused Period Timeline for Active Section */}
       <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl">
         <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-[#e8efee] dark:border-[#124349]">
           <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc] flex items-center gap-1.5">
             <Clock size={14} />
-            Today&apos;s Class Timeline ({activeDay})
+            {dept} {yearLabel} · Section {section} Class Timeline ({activeDay})
           </h3>
           <button
             type="button"
@@ -17132,7 +17433,7 @@ function StudentOverviewDeck({
 
         {todaySlots.length === 0 ? (
           <div className="p-6 text-center text-xs text-[#7a898c]">
-            No classes scheduled for {activeDay}. Inspect your full weekly timetable or browse available laboratories.
+            No published classes scheduled for {dept} {yearLabel} Section {section} on {activeDay}. Switch section above or check another day.
           </div>
         ) : (
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -17194,6 +17495,8 @@ function StudentAcademicView({
   clockState: ScheduleState
   onNavigate?: (s: AcademicScreen) => void
 }) {
+  const ctx = useStudentCohortContext(user)
+  const { dept, semester, section, yearLabel } = ctx
   const [selectedDay, setSelectedDay] = useState<string>('ALL_WEEK')
   const [courseFilter, setCourseFilter] = useState<'ALL' | 'THEORY' | 'PRACTICAL'>('ALL')
   const [subjectSearch, setSubjectSearch] = useState('')
@@ -17201,19 +17504,12 @@ function StudentAcademicView({
   const timetableRes = useLiveResource<{
     success: boolean
     data: {
-      department?: string
-      semester?: string
-      section?: string
+      section?: { section_id?: string; department_id?: string; semester_id?: string; section_name?: string }
       slots?: Array<any>
-    }
-  }>('/api/v1/timetables/my-section')
+    } | null
+  }>(`/api/v1/timetables/section?department=${encodeURIComponent(dept)}&semester=${encodeURIComponent(semester)}&section=${encodeURIComponent(section)}`)
 
-  const data = timetableRes.data?.data
-  const rawSlots = data?.slots || []
-  const dept = data?.department || user.departmentId || 'CSE'
-  const semester = data?.semester || (user.sectionId?.split('-')[1] || 'SEM_3')
-  const section = data?.section || (user.sectionId?.split('-')[2] || 'A')
-  const yearNum = getYearNumberForSem(semester)
+  const rawSlots = timetableRes.data?.data?.slots || []
 
   const subjectsMap = useMemo(() => {
     const map = new Map<string, { code: string; name: string; type: string; faculty: string; periodsCount: number }>()
@@ -17279,47 +17575,43 @@ function StudentAcademicView({
 
   return (
     <div className="space-y-4">
-      {/* Compact Weekly Load Summary Header (Enrollment dossier lives exclusively on Profile tab) */}
-      <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
-            Cohort Schedule &amp; Registered Courses
-          </span>
-          <h3 className="text-sm font-bold text-[#003135] dark:text-[#e0f2fe]">
-            {dept} · {ACADEMIC_YEAR_META[yearNum]?.label || `Year ${yearNum}`} · {String(semester).replace('SEM_', 'Semester ')} · Section {section}
-          </h3>
-          <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
-            {rawSlots.length} Weekly Hours ({theoryPeriods} Theory + {practicalPeriods} Practical) · {subjectsMap.length} Courses
-          </p>
-        </div>
-        {onNavigate && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigate('profile')}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] hover:bg-[#f5f7f6] cursor-pointer"
-            >
-              <Pencil size={12} />
-              Change Year / Sec
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('faculty_navigator')}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1.5 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] cursor-pointer"
-            >
-              <UserCheck size={13} />
-              Faculty Navigator
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('labs')}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#024950] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#003135] cursor-pointer"
-            >
-              <FlaskConical size={13} />
-              Book Practical Lab
-            </button>
+      {/* Common Department, Year & Section Schedule Switcher Header */}
+      <Panel className="p-3.5 sm:p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+              Common Department &amp; Year Timetable
+            </span>
+            <h3 className="text-sm font-bold text-[#003135] dark:text-[#e0f2fe]">
+              {dept} · {yearLabel} · {String(semester).replace('SEM_', 'Semester ')} · Section {section}
+            </h3>
+            <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
+              {rawSlots.length} Weekly Hours ({theoryPeriods} Theory + {practicalPeriods} Practical) · {subjectsMap.length} Courses
+            </p>
           </div>
-        )}
+          {onNavigate && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('faculty_navigator')}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1.5 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] cursor-pointer"
+              >
+                <UserCheck size={13} />
+                Faculty Navigator
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('labs')}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#024950] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#003135] cursor-pointer"
+              >
+                <FlaskConical size={13} />
+                Book Practical Lab
+              </button>
+            </div>
+          )}
+        </div>
+
+        <StudentYearSectionSwitcher ctx={ctx} variant="surface" />
       </Panel>
 
       {/* Single Interactive Schedule & Subject Filter Toolbar */}
@@ -17368,7 +17660,7 @@ function StudentAcademicView({
       {filteredSubjects.length > 0 && (
         <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-2.5">
           <h3 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
-            Registered Subjects &amp; Faculty ({filteredSubjects.length})
+            {yearLabel} Section {section} Courses &amp; Faculty ({filteredSubjects.length})
           </h3>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {filteredSubjects.map((sub) => (
@@ -17534,6 +17826,7 @@ function FacultyNavigatorView({
   const [day, setDay] = useState<string>(clockState.day && clockState.day !== 'SUNDAY' ? clockState.day : 'MONDAY')
   const [period, setPeriod] = useState<string>(clockState.period ? String(clockState.period) : 'ALL')
   const [department, setDepartment] = useState<string>(() => (singleDeptMode ? defaultDept : 'ALL'))
+  const [yearFilter, setYearFilter] = useState<string>('ALL')
   const [searchQuery, setSearchQuery] = useState('')
 
   useEffect(() => {
@@ -17593,18 +17886,24 @@ function FacultyNavigatorView({
   const freeFaculty = navRes.data?.data?.availableFaculty || []
   const q = searchQuery.trim().toLowerCase()
   const filteredEntries = useMemo(() => {
-    if (!q) return entries
-    return entries.filter((e) =>
-      `${e.faculty_name} ${e.subject_code} ${e.subject_name} ${e.assigned_laboratory || ''} ${e.room_number} ${e.cohort_label}`
-        .toLowerCase()
-        .includes(q)
-    )
-  }, [entries, q])
+    return entries.filter((e) => {
+      if (yearFilter !== 'ALL' && getYearNumberForSem(`SEM_${e.semester_number || 3}`) !== Number(yearFilter)) return false
+      if (
+        q &&
+        !`${e.faculty_name} ${e.subject_code} ${e.subject_name} ${e.assigned_laboratory || ''} ${e.room_number} ${e.cohort_label}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false
+      }
+      return true
+    })
+  }, [entries, q, yearFilter])
 
   return (
     <div className="space-y-4">
       <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-3 shadow-xs">
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
           <div>
             <label className="block text-[9px] font-bold uppercase text-[#647376] dark:text-[#8ea5a3] mb-1">Academic Date</label>
             <input
@@ -17638,6 +17937,21 @@ function FacultyNavigatorView({
                 const bell = bellSchedule.find((b) => b.period === p && b.type === 'period')
                 return <option key={p} value={String(p)}>Period {p}{bell ? ` (${bell.startsAt}–${bell.endsAt})` : ''}</option>
               })}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[9px] font-bold uppercase text-[#647376] dark:text-[#8ea5a3] mb-1">Academic Year</label>
+            <select
+              aria-label="Filter faculty schedule by academic year"
+              value={yearFilter}
+              onChange={(e) => setYearFilter(e.target.value)}
+              className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+            >
+              <option value="ALL">All Years (1st–4th)</option>
+              <option value="1">1st Year</option>
+              <option value="2">2nd Year</option>
+              <option value="3">3rd Year</option>
+              <option value="4">4th Year</option>
             </select>
           </div>
           <div>
@@ -19788,6 +20102,26 @@ function ResourceScreen({
     const activePeriod = period || clockState.period || 1
     const bookingDate = bookingDateOverride || nextDateForDay(activeDay)
     if (targetScreen === 'labs') {
+      let studentCohortTag = user.sectionId || `${user.departmentId || 'CSE'}-SEM_3-A`
+      if (user.role === 'STUDENT' && typeof window !== 'undefined') {
+        try {
+          const saved = window.sessionStorage.getItem(`gmritdu:student_cohort:${user.userId}`)
+          if (saved) {
+            const c = JSON.parse(saved)
+            if (c?.dept && c?.semester && c?.section) {
+              studentCohortTag = `${c.dept}-${c.semester}-${c.section}`
+            }
+          }
+        } catch {
+          // Ignore
+        }
+      }
+      const defaultRequester =
+        user.role === 'STUDENT'
+          ? user.rollNumber && user.rollNumber !== user.pnr
+            ? `${user.fullName} (${user.rollNumber} · ${studentCohortTag})`
+            : `${studentCohortTag} Student`
+          : user.fullName || ''
       setBookingPrefill({
         screenOverride: 'labs',
         values: {
@@ -19797,6 +20131,7 @@ function ResourceScreen({
           period_index: String(activePeriod),
           duration_periods: String(duration || 1),
           booking_type: 'WORKSHOP',
+          coordinator_name: defaultRequester,
         },
       })
     } else {
@@ -19816,12 +20151,13 @@ function ResourceScreen({
   }
 
   const isStudentView = user.role === 'STUDENT'
+  const stuDept = user.departmentId || 'CSE'
   const headerInfo =
     screen === 'bookings' && isStudentView
       ? {
-          kicker: 'Student Portal · Personal Requests',
-          title: 'My Laboratory Requests & History',
-          subtitle: 'Track your personal laboratory booking requests, HOD approval status, and completed sessions',
+          kicker: `${stuDept} Student Portal · Lab Requests`,
+          title: 'Department Student Lab Requests',
+          subtitle: 'Submit laboratory requests with your Name/Roll No & Section, and track HOD approvals across sessions',
           action: 'Book a Laboratory',
         }
       : screen === 'bookings' && ['TEACHING_STAFF', 'COORDINATOR', 'NON_TEACHING_STAFF'].includes(user.role)
@@ -19833,24 +20169,38 @@ function ResourceScreen({
           }
         : screen === 'labs' && isStudentView
           ? {
-              kicker: 'Student Portal · Laboratory Hub',
-              title: 'Laboratory & Practicals Hub',
-              subtitle: 'Real-time laboratory dashboard, availability finder, booking calendar, and period-wise reservations',
+              kicker: `${stuDept} Student Portal · Laboratory Hub`,
+              title: 'Department Laboratory & Practicals Hub',
+              subtitle: 'Real-time department laboratory availability, schedule finder, and period-wise booking requests',
               action: 'Book a Laboratory',
             }
           : screen === 'overview' && isStudentView
             ? {
-                kicker: 'Student Portal',
-                title: 'Student Academic Dashboard',
-                subtitle: 'Your enrolled cohort schedule, period-wise classes, accessible laboratories, and personal requests',
+                kicker: `${stuDept} Student Portal`,
+                title: 'Department & Year Student Dashboard',
+                subtitle: 'Common Year & Section timetable, live section status, available laboratories, and booking requests',
                 action: screenCopy[screen].action,
               }
-            : {
-                kicker: 'Institutional Operations',
-                title: screenCopy[screen].title,
-                subtitle: screenCopy[screen].subtitle,
-                action: screenCopy[screen].action,
-              }
+            : screen === 'my_timetable' && isStudentView
+              ? {
+                  kicker: `${stuDept} Student Portal · Timetables`,
+                  title: 'Year & Section Timetable',
+                  subtitle: 'View weekly theory & lab classes across all years and sections in your department',
+                  action: screenCopy[screen].action,
+                }
+              : screen === 'faculty_navigator' && isStudentView
+                ? {
+                    kicker: `${stuDept} Student Portal · Faculty Lookup`,
+                    title: 'Department Faculty Navigator',
+                    subtitle: 'Check period-wise faculty teaching assignments, rooms, and free instructors across years',
+                    action: screenCopy[screen].action,
+                  }
+                : {
+                    kicker: 'Institutional Operations',
+                    title: screenCopy[screen].title,
+                    subtitle: screenCopy[screen].subtitle,
+                    action: screenCopy[screen].action,
+                  }
 
   return (
     <div key={screen} className="space-y-3.5 sm:space-y-4 view-enter">
@@ -19870,6 +20220,8 @@ function ResourceScreen({
             onClick={() => {
               if (screen === 'users') {
                 window.dispatchEvent(new Event('gmritdu:open-add-user'))
+              } else if (screen === 'labs' || screen === 'bookings') {
+                openPrefilledBooking('', undefined, undefined, 1, undefined, 'labs')
               } else {
                 setBookingPrefill(null)
                 setModalOpen(true)
@@ -20799,6 +21151,7 @@ function ProfileScreen({
 
   const p = profileRes.data?.data
   const isStudent = user.role === 'STUDENT'
+  const isSharedPortalAccount = isStudent && /^STUDENT-[A-Z0-9]+$/i.test(String(p?.pnr || user.pnr || ''))
   const initParts = String(user.sectionId || `${user.departmentId || 'CSE'}-SEM_3-A`).split('-')
 
   const [fullName, setFullName] = useState(user.fullName || '')
@@ -20910,6 +21263,15 @@ function ProfileScreen({
               ...(isStudent ? { rollNumber: rollNumber.trim().toUpperCase(), departmentId, sectionId: `${departmentId}-${semesterId}-${sectionName}` } : {}),
             },
           })
+        }
+      }
+      if (isStudent && typeof window !== 'undefined') {
+        try {
+          const cohortSync = { dept: departmentId, semester: semesterId, section: sectionName }
+          window.sessionStorage.setItem(`gmritdu:student_cohort:${user.userId}`, JSON.stringify(cohortSync))
+          window.dispatchEvent(new CustomEvent('gmritdu:student-cohort-change', { detail: cohortSync }))
+        } catch {
+          // Ignore storage sync error
         }
       }
       const msg = res?.message || 'Personal profile & academic cohort updated successfully.'
@@ -21123,9 +21485,11 @@ function ProfileScreen({
           <div className="rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-[#f7f9f9] dark:bg-[#031d21] p-3.5 flex items-start gap-2.5">
             <ShieldCheck size={16} className="text-[#08747c] dark:text-[#55d6dc] shrink-0 mt-0.5" />
             <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3] leading-relaxed">
-              {isStudent
-                ? 'Department Student login ID and Role are centrally locked. Update your personal Roll No, Department, Year, Semester & Section anytime using the editor.'
-                : 'Institutional identifiers (Role, ID, Official Email, and Department) are governed centrally and cannot be self-altered.'}
+              {isSharedPortalAccount
+                ? 'Common Department Student Login: Portal ID and Role are locked for all classmates. Choose your Year, Semester, Section & Roll No below for your browser session without affecting others.'
+                : isStudent
+                  ? 'Department Student login ID and Role are centrally locked. Update your personal Roll No, Department, Year, Semester & Section anytime using the editor.'
+                  : 'Institutional identifiers (Role, ID, Official Email, and Department) are governed centrally and cannot be self-altered.'}
             </p>
           </div>
         </Panel>
@@ -21361,10 +21725,17 @@ function ProfileScreen({
                 Account Security &amp; Password Rotation
               </h3>
               <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3] mt-0.5">
-                Passwords require at least 8 characters. Updating invalidates older credentials immediately.
+                {isSharedPortalAccount
+                  ? 'Shared department portal passwords are locked to prevent accidental lockout of classmates.'
+                  : 'Passwords require at least 8 characters. Updating invalidates older credentials immediately.'}
               </p>
             </div>
 
+            {isSharedPortalAccount ? (
+              <div className="mt-4 rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-[#f7f9f9] dark:bg-[#031d21] p-3.5 text-xs text-[#526164] dark:text-[#9cb8b5]">
+                This credential (<span className="font-mono font-bold text-[#003135] dark:text-[#55d6dc]">{p?.pnr || user.pnr}</span>) is shared by students in the department. Password rotation is managed exclusively by Department Administration / HOD.
+              </div>
+            ) : (
             <form onSubmit={handlePasswordChange} className="mt-4 space-y-4">
               <div className="grid gap-3.5 sm:grid-cols-3">
                 <div>
@@ -21477,6 +21848,7 @@ function ProfileScreen({
                 </div>
               )}
             </form>
+            )}
           </Panel>
         </div>
       </div>
