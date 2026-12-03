@@ -21222,7 +21222,7 @@ function ProfileScreen({
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault()
     const trimmedName = fullName.replace(/\s+/g, ' ').trim()
-    if (trimmedName.length < 2) {
+    if (!isStudent && trimmedName.length < 2) {
       setProfileSaveMsg({ type: 'error', text: 'Full name must be at least 2 characters.' })
       return
     }
@@ -21230,9 +21230,6 @@ function ProfileScreen({
     setProfileSaveMsg(null)
     try {
       const bodyPayload: Record<string, unknown> = {
-        fullName: trimmedName,
-        mobileNumber: mobileNumber.trim(),
-        bio: bio.trim(),
         scheduleAlerts,
         labBookingAlerts,
       }
@@ -21241,6 +21238,10 @@ function ProfileScreen({
         bodyPayload.departmentId = departmentId
         bodyPayload.semesterId = semesterId
         bodyPayload.sectionName = sectionName
+      } else {
+        bodyPayload.fullName = trimmedName
+        bodyPayload.mobileNumber = mobileNumber.trim()
+        bodyPayload.bio = bio.trim()
       }
       const raw = await backendFetch('/api/v1/auth/profile', {
         method: 'PATCH',
@@ -21336,9 +21337,11 @@ function ProfileScreen({
     ? ACADEMIC_YEAR_META[getYearNumberForSem(semesterId)]?.label
     : (p?.yearLabel || 'Current Academic Year')
   const hasUnsavedChanges =
-    fullName.replace(/\s+/g, ' ').trim() !== (p?.fullName || user.fullName || '').trim() ||
-    mobileNumber.trim() !== (p?.mobileNumber || '').trim() ||
-    bio.trim() !== (p?.bio || '').trim() ||
+    (!isStudent && (
+      fullName.replace(/\s+/g, ' ').trim() !== (p?.fullName || user.fullName || '').trim() ||
+      mobileNumber.trim() !== (p?.mobileNumber || '').trim() ||
+      bio.trim() !== (p?.bio || '').trim()
+    )) ||
     scheduleAlerts !== (p?.preferences?.scheduleAlerts ?? true) ||
     labBookingAlerts !== (p?.preferences?.labBookingAlerts ?? true) ||
     (isStudent && (
@@ -21501,11 +21504,11 @@ function ProfileScreen({
               <div>
                 <h3 className="text-sm font-bold text-[#003135] dark:text-[#55d6dc] flex items-center gap-2">
                   <Pencil size={15} />
-                  {isStudent ? 'Edit Academic Cohort & Personal Profile' : 'Edit Personal Profile & Alert Preferences'}
+                  {isStudent ? 'Academic Cohort & Alert Preferences' : 'Edit Personal Profile & Alert Preferences'}
                 </h3>
                 <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3] mt-0.5">
                   {isStudent
-                    ? 'Configure your Department, Year, Semester, Section, Roll No, Name, and alert preferences for this workspace.'
+                    ? 'Select your Department, Year, Semester, Section, Roll No, and notification alert preferences.'
                     : 'Update your display name, contact number, academic summary, and in-app notification preferences.'}
                 </p>
               </div>
@@ -21538,7 +21541,7 @@ function ProfileScreen({
                         maxLength={30}
                         value={rollNumber}
                         onChange={(e) => setRollNumber(e.target.value.toUpperCase())}
-                        placeholder="e.g. 24341A0502"
+                        placeholder="e.g. 23341A0501"
                         className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] px-2.5 font-mono text-xs outline-none focus:border-[#08747c]"
                       />
                     </div>
@@ -21594,62 +21597,66 @@ function ProfileScreen({
                   </div>
                 </div>
               )}
-              <div className="grid gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
-                    Full Name *
-                  </label>
-                  <div className="relative">
-                    <User size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-[#758386]" />
-                    <input
-                      name="fullName"
-                      type="text"
-                      required
-                      minLength={2}
-                      maxLength={100}
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Enter your full name"
-                      className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-9 pr-3 text-xs outline-none focus:border-[#08747c]"
+              {!isStudent && (
+                <>
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
+                        Full Name *
+                      </label>
+                      <div className="relative">
+                        <User size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-[#758386]" />
+                        <input
+                          name="fullName"
+                          type="text"
+                          required
+                          minLength={2}
+                          maxLength={100}
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          placeholder="Enter your full name"
+                          className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-9 pr-3 text-xs outline-none focus:border-[#08747c]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
+                        Contact Mobile Number
+                      </label>
+                      <div className="relative">
+                        <Phone size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-[#758386]" />
+                        <input
+                          name="mobileNumber"
+                          type="tel"
+                          value={mobileNumber}
+                          onChange={(e) => setMobileNumber(e.target.value)}
+                          placeholder="+91 9876543210"
+                          className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-9 pr-3 text-xs outline-none focus:border-[#08747c]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3]">
+                        Academic Bio / Specialization
+                      </label>
+                      <span className="font-mono text-[10px] text-[#7a898c]">{bio.length}/300</span>
+                    </div>
+                    <textarea
+                      name="bio"
+                      rows={2}
+                      maxLength={300}
+                      value={bio}
+                      onChange={(e) => setBio(e.target.value)}
+                      placeholder="e.g. Specialization, lab focus, or office hours note"
+                      className="w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] p-2.5 text-xs outline-none focus:border-[#08747c]"
                     />
                   </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] mb-1">
-                    Contact Mobile Number
-                  </label>
-                  <div className="relative">
-                    <Phone size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-[#758386]" />
-                    <input
-                      name="mobileNumber"
-                      type="tel"
-                      value={mobileNumber}
-                      onChange={(e) => setMobileNumber(e.target.value)}
-                      placeholder="+91 9876543210"
-                      className="h-9 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] pl-9 pr-3 text-xs outline-none focus:border-[#08747c]"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3]">
-                    {isStudent ? 'Academic Interests / Project Focus' : 'Academic Bio / Specialization'}
-                  </label>
-                  <span className="font-mono text-[10px] text-[#7a898c]">{bio.length}/300</span>
-                </div>
-                <textarea
-                  name="bio"
-                  rows={2}
-                  maxLength={300}
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                  placeholder={isStudent ? 'e.g. Full-stack development, AI & Machine Learning practical track' : 'e.g. Specialization, lab focus, or office hours note'}
-                  className="w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-white dark:bg-[#072a2f] p-2.5 text-xs outline-none focus:border-[#08747c]"
-                />
-              </div>
+                </>
+              )}
 
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <label className="flex items-center justify-between p-3 rounded-lg border border-[#e8efee] dark:border-[#124349] bg-[#f9fbfa] dark:bg-[#072428] cursor-pointer">
