@@ -34,7 +34,7 @@ router.get('/my-section', requireAuth, async (req, res) => {
     }
     if (!enrolled) {
       enrolled = resolveStudentEnrolledSection(user.pnr || user.pnrno, user.email);
-      if (user.departmentId && (!user.pnr || !String(user.pnr).startsWith('24341A0502'))) {
+      if (user.departmentId) {
         // Honour registered department when no explicit section override exists
         if (!enrolled.departmentExplicit && user.departmentId !== 'CSE' && !String(user.email || '').includes('cse')) {
           enrolled = {

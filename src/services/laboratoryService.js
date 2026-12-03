@@ -658,7 +658,7 @@ async function getUserSpecificLaboratories({
   if (userRole === 'STUDENT') {
     let resolvedSection = sectionId;
     if (!resolvedSection) {
-      if (userEmail.includes('cse3a') || userEmail.includes('sem3a') || userEmail.includes('24341a0502') || userEmail.includes('student')) {
+      if (userEmail.includes('cse3a') || userEmail.includes('sem3a') || userEmail.includes('student')) {
         resolvedSection = 'CSE-SEM_3-A';
       } else if (userEmail.includes('3b')) resolvedSection = 'CSE-SEM_3-B';
       else if (userEmail.includes('3c')) resolvedSection = 'CSE-SEM_3-C';

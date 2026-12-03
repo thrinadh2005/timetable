@@ -75,7 +75,7 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
     tokens.deanSoae = (await loginAs('DEAN002', ADMIN_PASS)).token;
     tokens.facultyCse = (await loginAs('52171', FACULTY_PASS)).token;
     tokens.labStaffCse = (await loginAs('50008', FACULTY_PASS)).token;
-    tokens.studentCse = (await loginAs('24341A0502', STUDENT_PASS)).token;
+    tokens.studentCse = (await loginAs('STUDENT-CSE', STUDENT_PASS)).token;
   });
 
   after(async () => {
@@ -210,7 +210,7 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
         process.env.NODE_ENV = 'production';
         process.env.SANDBOX_DISCLOSE_OTP = 'true';
         const prodReset = await initiateRecovery(
-          { variant: 'EMAIL_OTP', identifier: '24341A0502' },
+          { variant: 'EMAIL_OTP', identifier: '24341A0598' },
           '127.0.0.1'
         );
         assert.equal(prodReset.demoOtp, undefined, 'demoOtp MUST NOT be exposed in production');
@@ -223,7 +223,7 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       process.env.SANDBOX_DISCLOSE_OTP = 'true';
       try {
         const devReset = await initiateRecovery(
-          { variant: 'EMAIL_OTP', identifier: '24341A0502' },
+          { variant: 'EMAIL_OTP', identifier: '24341A0598' },
           '127.0.0.1'
         );
         assert.ok(devReset.demoOtp && /^\d{6}$/.test(devReset.demoOtp));
@@ -898,8 +898,10 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
         { id: 'COORD-ECE', pass: ADMIN_PASS, role: 'COORDINATOR', dept: 'ECE' },
         { id: '52171', pass: FACULTY_PASS, role: 'TEACHING_STAFF', dept: 'CSE' },
         { id: '50008', pass: FACULTY_PASS, role: 'NON_TEACHING_STAFF', dept: 'CSE' },
-        { id: '24341A0502', pass: STUDENT_PASS, role: 'STUDENT', dept: 'CSE', sectionId: 'CSE-SEM_3-A' },
-        { id: '24341a0502@gmrit.edu.in', pass: STUDENT_PASS, role: 'STUDENT', dept: 'CSE', sectionId: 'CSE-SEM_3-A' }
+        { id: 'STUDENT-CSE', pass: STUDENT_PASS, role: 'STUDENT', dept: 'CSE', sectionId: 'CSE-SEM_3-A' },
+        { id: 'student.cse@gmrit.edu.in', pass: STUDENT_PASS, role: 'STUDENT', dept: 'CSE', sectionId: 'CSE-SEM_3-A' },
+        { id: 'STUDENT-ECE', pass: STUDENT_PASS, role: 'STUDENT', dept: 'ECE', sectionId: 'ECE-SEM_3-A' },
+        { id: 'STUDENT-BSH', pass: STUDENT_PASS, role: 'STUDENT', dept: 'BSH', sectionId: 'BSH-SEM_1-A' }
       ];
 
       for (const c of checks) {
@@ -1350,24 +1352,32 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       }
     });
 
-    it('reads & updates authenticated personal profile, student self-enrollment cohort & faculty personal endpoints cleanly', async () => {
+    it('reads & updates authenticated personal profile, verifies zero legacy student rows seeded, & keeps faculty endpoints scoped cleanly', async () => {
       // Unauthenticated profile access is rejected
       const unauthProf = await api('/api/v1/auth/profile');
       assert.equal(unauthProf.status, 401);
 
-      // Student profile returns enriched academic & cohort metadata
+      // Database seed contains ONLY the 10 common department student logins (STUDENT-CSE .. STUDENT-BSH), zero legacy CSV students
+      const seededStudents = await db.all(
+        "SELECT pnrno FROM users WHERE role = 'STUDENT' AND pnrno <> '24341A0598' ORDER BY pnrno"
+      );
+      assert.equal(seededStudents.length, 10, `Expected exactly 10 common student logins, got ${seededStudents.length}`);
+      assert.equal(seededStudents.every((u) => /^STUDENT-[A-Z0-9]+$/.test(u.pnrno)), true);
+
+      // Common Student profile returns enriched academic & cohort metadata
       const stuProfBefore = await api('/api/v1/auth/profile', { token: tokens.studentCse });
       assert.equal(stuProfBefore.status, 200);
       assert.equal(stuProfBefore.json.data.role, 'STUDENT');
-      assert.equal(stuProfBefore.json.data.pnr, '24341A0502');
+      assert.equal(stuProfBefore.json.data.pnr, 'STUDENT-CSE');
+      assert.equal(stuProfBefore.json.data.isSharedPortalAccount, true);
       assert.ok(stuProfBefore.json.data.departmentName);
       assert.ok(stuProfBefore.json.data.sectionId);
-      const originalName = stuProfBefore.json.data.fullName;
 
-      // Update display name, mobile, bio, alert preferences, student enrollment fields + attempt privilege escalation fields (role/pnr must stay locked)
+      // Registered individual student can persist personal profile & cohort updates while keeping role/pnr immutable
+      const regStuLogin = await loginAs('24341A0598', 'Spec<2026>Pass!');
       const stuProfEdit = await api('/api/v1/auth/profile', {
         method: 'PATCH',
-        token: tokens.studentCse,
+        token: regStuLogin.token,
         body: {
           fullName: 'Updated Student Profile Name',
           mobileNumber: '+91 9876543211',
@@ -1393,7 +1403,7 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       assert.equal(stuProfEdit.json.data.preferences.labBookingAlerts, true);
       // Immutable governance claims must never change
       assert.equal(stuProfEdit.json.data.role, 'STUDENT');
-      assert.equal(stuProfEdit.json.data.pnr, '24341A0502');
+      assert.equal(stuProfEdit.json.data.pnr, '24341A0598');
       assert.ok(stuProfEdit.json.token, 'Expected refreshed JWT token on profile update');
 
       // Refreshed JWT reflects updated fullName & cohort cleanly on /me
@@ -1471,21 +1481,6 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
 
       const facMyReqs = await api('/api/v1/laboratories/my-requests', { token: tokens.facultyCse });
       assert.equal(facMyReqs.status, 200);
-
-      const restoreStu = await api('/api/v1/auth/profile', {
-        method: 'PATCH',
-        token: tokens.studentCse,
-        body: {
-          fullName: originalName,
-          bio: '',
-          rollNumber: '24341A0502',
-          departmentId: 'CSE',
-          semesterId: 'SEM_3',
-          sectionName: 'A',
-          scheduleAlerts: true
-        }
-      });
-      assert.equal(restoreStu.status, 200);
     });
   });
 });

@@ -335,14 +335,14 @@ const DEMO_ACCOUNTS = {
   },
   STUDENT: {
     key: 'STUDENT',
-    pnr: '24341A0502',
-    email: '24341a0502@gmrit.edu.in',
-    name: 'Adabala Venkata Thrinadh',
+    pnr: 'STUDENT-CSE',
+    email: 'student.cse@gmrit.edu.in',
+    name: 'CSE Student Portal',
     role: 'STUDENT',
-    roleLabel: 'Undergraduate Student (CSE Sec 3A)',
+    roleLabel: 'Common Department Student Portal (CSE)',
     dept: 'CSE',
     cohort: 'CSE-SEM_3-A',
-    description: 'Authentic enrolled student profile from institutional CampX registry'
+    description: 'Common CSE department student login with per-session Year & Section selection'
   }
 };
 

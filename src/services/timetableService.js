@@ -429,7 +429,8 @@ function resolveStudentEnrolledSection(pnrno, email = '') {
   const cleanEmail = (email || '').trim().toLowerCase();
 
   const exactMap = {
-    '24341A0502': { department: 'CSE', semester: 'SEM_3', section: 'A', sectionId: 'CSE-SEM_3-A', label: '3rd Semester Section A' },
+    'STUDENT-CSE': { department: 'CSE', semester: 'SEM_3', section: 'A', sectionId: 'CSE-SEM_3-A', label: '3rd Semester Section A' },
+    'STUDENT-BSH': { department: 'BSH', semester: 'SEM_1', section: 'A', sectionId: 'BSH-SEM_1-A', label: '1st Semester Section A' },
     '2301A0501': { department: 'CSE', semester: 'SEM_3', section: 'A', sectionId: 'CSE-SEM_3-A', label: '3rd Semester Section A' },
     '2301A05001': { department: 'CSE', semester: 'SEM_3', section: 'A', sectionId: 'CSE-SEM_3-A', label: '3rd Semester Section A' },
     '2301A05065': { department: 'CSE', semester: 'SEM_3', section: 'B', sectionId: 'CSE-SEM_3-B', label: '3rd Semester Section B' },

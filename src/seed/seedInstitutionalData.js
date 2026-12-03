@@ -499,40 +499,18 @@ async function seedInstitutionalData(tx) {
     25
   );
 
-  // 10. Admitted 1st-Year Students (1,273 Verified Records)
-  const studentsCsv = parseCsv(path.join(dataDir, '04_btech_1st_year_admitted_list_2026.csv'));
+  // 10. Purge any legacy individual student rows and seed ONLY Unified Department Common Student Logins (STUDENT-<DEPT>)
+  await tx.run(
+    `DELETE FROM lab_incidents WHERE reporter_user_id IN (SELECT user_id FROM users WHERE role = 'STUDENT' AND pnrno NOT LIKE 'STUDENT-%')`
+  );
+  await tx.run(
+    `DELETE FROM user_section_assignments WHERE user_id IN (SELECT user_id FROM users WHERE role = 'STUDENT' AND pnrno NOT LIKE 'STUDENT-%')`
+  );
+  await tx.run(`DELETE FROM users WHERE role = 'STUDENT' AND pnrno NOT LIKE 'STUDENT-%'`);
+
   const studentUserRows = [];
   const studentAssignRows = [];
-  const branchSectionCounters = {};
 
-  for (const st of studentsCsv) {
-    const adminNo = (st.admin_no || '').trim();
-    if (!adminNo) continue;
-    const dept = mapDepartment(st.branch);
-    const email = allocateEmail(`${adminNo}@gmrit.edu.in`, adminNo);
-    const userId = `USR-${adminNo}`;
-
-    const count = branchSectionCounters[dept] || 0;
-    branchSectionCounters[dept] = count + 1;
-    const secLetter = count < 66 ? 'A' : count < 132 ? 'B' : count < 198 ? 'C' : 'D';
-    const sectionId = `${dept}-SEM_1-${secLetter}`;
-
-    studentUserRows.push([
-      userId,
-      adminNo,
-      email,
-      studentPasswordHash,
-      (st.student_and_father_name || `Student ${adminNo}`).trim(),
-      '',
-      'STUDENT',
-      dept,
-      'ACTIVE'
-    ]);
-
-    studentAssignRows.push([userId, sectionId]);
-  }
-
-  // Unified Single Student Portal Login per Department (allows every student in a dept to sign in and customize Year/Sem/Section/Roll)
   for (const deptItem of departments) {
     const deptCode = deptItem.id;
     const deptLoginId = `STUDENT-${deptCode}`;
@@ -551,11 +529,6 @@ async function seedInstitutionalData(tx) {
     ]);
     studentAssignRows.push([`USR-${deptLoginId}`, `${deptCode}-${defaultSem}-A`]);
   }
-
-  // Demo individual student (kept for backward compatibility)
-  const demoStudentEmail = allocateEmail('24341a0502@gmrit.edu.in', '24341A0502');
-  studentUserRows.push(['USR-24341A0502', '24341A0502', demoStudentEmail, studentPasswordHash, 'Bannu (Enrolled Student)', '', 'STUDENT', 'CSE', 'ACTIVE']);
-  studentAssignRows.push(['USR-24341A0502', 'CSE-SEM_3-A']);
 
   await multiRowUpsert(tx, 'users', userColumns, 'pnrno', userUpdateColumns, studentUserRows, 25);
   await multiRowUpsert(tx, 'user_section_assignments', ['user_id', 'section_id'], 'user_id', ['section_id'], studentAssignRows, 25);
@@ -637,7 +610,7 @@ async function seedInstitutionalData(tx) {
   console.log(`  - ${facultyCsv.length} Real Faculty Directory Profiles`);
   console.log(`  - ${roomsCsv.length} Campus Rooms, Lecture Halls & Laboratories`);
   console.log(`  - ${subjectsCsv.length} Curriculum Subjects (AR26 & AR23)`);
-  console.log(`  - ${studentsCsv.length} Admitted 1st-Year Students with Section Assignments`);
+  console.log(`  - ${studentUserRows.length} Common Department Student Logins (STUDENT-CSE .. STUDENT-BSH)`);
   console.log(`  - ${holidaysCsv.length} Official Holidays & Academic Calendar Milestones`);
 }
 
