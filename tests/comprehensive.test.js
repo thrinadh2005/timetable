@@ -1482,5 +1482,109 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       const facMyReqs = await api('/api/v1/laboratories/my-requests', { token: tokens.facultyCse });
       assert.equal(facMyReqs.status, 200);
     });
+
+    it('synchronizes Coordinator & HOD timetable add/alter/delete across Student Section, Faculty, Workload & Particular Lab timetables', async () => {
+      // Find a free period on SATURDAY for Section CSE-SEM_7-D (clean 4th-year cohort), faculty 52171, and a CSE custody lab
+      const myLabsRes = await api('/api/v1/laboratories?scope=MY_LABS', { token: tokens.labStaffCse });
+      assert.equal(myLabsRes.status, 200);
+      const labsAllRes = await api('/api/v1/laboratories?scope=ALL&department=CSE', { token: tokens.labStaffCse });
+      assert.equal(labsAllRes.status, 200);
+      const targetLab = (myLabsRes.json.data && myLabsRes.json.data[0]) || (labsAllRes.json.data && labsAllRes.json.data[0]);
+      assert.ok(targetLab, 'Expected at least one CSE laboratory');
+
+      const subjRes = await api('/api/v1/timetables/subjects?department=CSE', { token: tokens.coordCse });
+      const targetSubj = (subjRes.json.data || [])[0];
+      assert.ok(targetSubj, 'Expected CSE subject');
+
+      const facSlotsBefore = await api('/api/v1/staff/faculty/52171/timetable', { token: tokens.facultyCse });
+      assert.equal(facSlotsBefore.status, 200);
+      const labSchedBefore = await api(`/api/v1/laboratories/${encodeURIComponent(targetLab.lab_id)}/schedule`, {
+        token: tokens.labStaffCse
+      });
+      assert.equal(labSchedBefore.status, 200);
+      assert.ok(Array.isArray(labSchedBefore.json.data.slots));
+      assert.ok(Array.isArray(labSchedBefore.json.data.bookings));
+
+      // Pick a period (1..7) on SATURDAY that is completely free in targetLab & faculty 52171
+      const busyPeriods = new Set([
+        ...(facSlotsBefore.json.data.slots || []).filter((s) => s.day_of_week === 'SATURDAY').map((s) => Number(s.period_index)),
+        ...(labSchedBefore.json.data.slots || []).filter((s) => s.day_of_week === 'SATURDAY').map((s) => Number(s.period_index))
+      ]);
+      const p1 = [7, 6, 5, 4, 3, 2, 1].find((p) => !busyPeriods.has(p));
+      const p2 = [7, 6, 5, 4, 3, 2, 1].find((p) => p !== p1 && !busyPeriods.has(p));
+      assert.ok(p1 && p2, 'Expected at least two free periods on SATURDAY for test slot sync');
+
+      // Coordinator creates a lab class slot specifying room_id (auto-linking lab_id & is_laboratory = 1)
+      const createRes = await api('/api/v1/admin/slots', {
+        method: 'POST',
+        token: tokens.coordCse,
+        body: {
+          section_id: 'CSE-SEM_7-D',
+          day_of_week: 'SATURDAY',
+          period_index: p1,
+          subject_id: targetSubj.subject_id,
+          faculty_id: '52171',
+          room_id: targetLab.room_id
+        }
+      });
+      assert.equal(createRes.status, 201, `Coordinator slot add failed: ${createRes.text}`);
+      const slotId = createRes.json.data.slot_id;
+      assert.equal(createRes.json.data.lab_id, targetLab.lab_id);
+      assert.equal(createRes.json.data.is_laboratory, 1);
+
+      // Verify immediate reflection across Student Section Timetable, Faculty Timetable & NON_TEACHING_STAFF Lab Timetable
+      const secAfterAdd = await api('/api/v1/timetables/section?department=CSE&semester=SEM_7&section=D', {
+        token: tokens.studentCse
+      });
+      assert.equal(secAfterAdd.status, 200);
+      const secSlot = (secAfterAdd.json.data.slots || []).find((s) => s.slot_id === slotId);
+      assert.ok(secSlot, 'Added slot must appear on Student Section Timetable');
+      assert.equal(secSlot.faculty_id, '52171');
+      assert.equal(secSlot.lab_id, targetLab.lab_id);
+
+      const facAfterAdd = await api('/api/v1/staff/faculty/52171/timetable', { token: tokens.facultyCse });
+      assert.equal((facAfterAdd.json.data.slots || []).some((s) => s.slot_id === slotId), true);
+
+      const labAfterAdd = await api(`/api/v1/laboratories/${encodeURIComponent(targetLab.lab_id)}/schedule`, {
+        token: tokens.labStaffCse
+      });
+      const labSlot = (labAfterAdd.json.data.slots || []).find((s) => s.slot_id === slotId);
+      assert.ok(labSlot, 'Added lab slot must appear on Non-Teaching Lab In-Charge Timetable');
+      assert.equal(labSlot.section_id, 'CSE-SEM_7-D');
+
+      // HOD alters period_index of the slot -> all 3 views stay synchronized immediately
+      const alterRes = await api(`/api/v1/admin/slots/${encodeURIComponent(slotId)}`, {
+        method: 'PUT',
+        token: tokens.hodCse,
+        body: { period_index: p2, lab_id: targetLab.lab_id }
+      });
+      assert.equal(alterRes.status, 200, `HOD alter slot failed: ${alterRes.text}`);
+      assert.equal(Number(alterRes.json.data.period_index), p2);
+
+      const secAfterAlter = await api('/api/v1/timetables/section?department=CSE&semester=SEM_7&section=D', {
+        token: tokens.studentCse
+      });
+      assert.equal((secAfterAlter.json.data.slots || []).find((s) => s.slot_id === slotId)?.period_index, p2);
+
+      const facAfterAlter = await api('/api/v1/staff/faculty/52171/timetable', { token: tokens.facultyCse });
+      assert.equal((facAfterAlter.json.data.slots || []).find((s) => s.slot_id === slotId)?.period_index, p2);
+
+      const labAfterAlter = await api(`/api/v1/laboratories/${encodeURIComponent(targetLab.lab_id)}/schedule`, {
+        token: tokens.labStaffCse
+      });
+      assert.equal((labAfterAlter.json.data.slots || []).find((s) => s.slot_id === slotId)?.period_index, p2);
+
+      // Coordinator cleans up the slot -> removed cleanly from all 3 views
+      const delRes = await api(`/api/v1/admin/slots/${encodeURIComponent(slotId)}`, {
+        method: 'DELETE',
+        token: tokens.coordCse
+      });
+      assert.equal(delRes.status, 200);
+
+      const labAfterDel = await api(`/api/v1/laboratories/${encodeURIComponent(targetLab.lab_id)}/schedule`, {
+        token: tokens.labStaffCse
+      });
+      assert.equal((labAfterDel.json.data.slots || []).some((s) => s.slot_id === slotId), false);
+    });
   });
 });

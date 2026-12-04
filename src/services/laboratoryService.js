@@ -184,27 +184,48 @@ async function getLaboratorySchedule(labId) {
   const query = `
     SELECT 
       s.slot_id,
+      s.version_id,
+      s.section_id,
+      s.subject_id,
+      s.faculty_id,
+      s.room_id,
+      COALESCE(s.lab_id, $1) as lab_id,
+      1 as is_laboratory,
       s.day_of_week,
       s.start_time,
       s.end_time,
       s.period_index,
       sub.subject_code,
       sub.subject_name,
+      st.full_name as faculty_name,
       st.full_name as faculty_incharge_name,
       st.designation as faculty_designation,
       sec.section_name,
+      sec.department_id,
       sec.department_id as section_dept,
+      sem.semester_id,
       sem.semester_number,
       ay.year_label,
-      r.room_number
+      r.room_number,
+      $3::text as lab_name
     FROM timetable_slots s
+    JOIN timetable_versions tv ON s.version_id = tv.version_id
     JOIN subjects sub ON s.subject_id = sub.subject_id
     JOIN staff st ON s.faculty_id = st.staff_id
     JOIN sections sec ON s.section_id = sec.section_id
     JOIN semesters sem ON sec.semester_id = sem.semester_id
     JOIN academic_years ay ON sem.year_id = ay.year_id
     JOIN rooms r ON s.room_id = r.room_id
-    WHERE s.lab_id = $1
+    WHERE (s.lab_id = $1 OR ($2::text IS NOT NULL AND s.room_id = $2))
+      AND tv.status = 'PUBLISHED'
+      AND s.version_id = (
+        SELECT tv2.version_id
+        FROM timetable_versions tv2
+        WHERE tv2.department_id = tv.department_id
+          AND tv2.status = 'PUBLISHED'
+        ORDER BY tv2.published_at DESC NULLS LAST, tv2.version_number DESC
+        LIMIT 1
+      )
     ORDER BY 
       CASE s.day_of_week
         WHEN 'MONDAY' THEN 1
@@ -218,7 +239,35 @@ async function getLaboratorySchedule(labId) {
       s.period_index ASC
   `;
 
-  const slots = await db.all(query, [labId]);
+  const slots = await db.all(query, [lab.lab_id, lab.room_id || null, lab.name]);
+
+  const slotIds = slots.map((s) => s.slot_id);
+  if (slotIds.length > 0) {
+    const placeholders = slotIds.map((_, i) => `$${i + 1}`).join(',');
+    const substs = await db.all(
+      `
+        SELECT cs.*, st.full_name as substitute_faculty_name, st.designation as substitute_faculty_designation
+        FROM class_substitutions cs
+        JOIN staff st ON cs.substitute_faculty_id = st.staff_id
+        WHERE cs.slot_id IN (${placeholders})
+          AND cs.status = 'APPROVED'
+      `,
+      slotIds
+    ).catch(() => []);
+    const substMap = new Map();
+    substs.forEach((sub) => substMap.set(sub.slot_id, sub));
+    slots.forEach((slot) => {
+      const sub = substMap.get(slot.slot_id);
+      if (sub) {
+        slot.is_substituted = true;
+        slot.original_faculty_name = slot.faculty_name;
+        slot.substitute_faculty_name = sub.substitute_faculty_name;
+        slot.faculty_name = `${sub.substitute_faculty_name} (Sub for ${slot.original_faculty_name})`;
+      } else {
+        slot.is_substituted = false;
+      }
+    });
+  }
 
   const dayGroups = {};
   slots.forEach((s) => {
@@ -262,9 +311,22 @@ async function getLaboratorySchedule(labId) {
     }
   });
 
+  const bookings = await db.all(
+    `
+      SELECT booking_id, lab_id, title, description, booking_type, booking_date, day_of_week,
+             period_index, start_time, end_time, coordinator_name, status
+      FROM lab_bookings
+      WHERE lab_id = $1
+        AND status IN ('CONFIRMED', 'APPROVED', 'PENDING')
+      ORDER BY booking_date ASC, period_index ASC
+    `,
+    [lab.lab_id]
+  ).catch(() => []);
+
   return {
     laboratory: lab,
-    slots
+    slots,
+    bookings
   };
 }
 

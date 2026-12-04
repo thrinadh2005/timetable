@@ -551,6 +551,14 @@ async function getFacilityWeeklySchedule(facilityId) {
       JOIN timetable_versions tv ON ts.version_id = tv.version_id
       WHERE (ts.room_id = $1 OR ts.lab_id = $2)
         AND tv.status = 'PUBLISHED'
+        AND ts.version_id = (
+          SELECT tv2.version_id
+          FROM timetable_versions tv2
+          WHERE tv2.department_id = tv.department_id
+            AND tv2.status = 'PUBLISHED'
+          ORDER BY tv2.published_at DESC NULLS LAST, tv2.version_number DESC
+          LIMIT 1
+        )
       ORDER BY ts.day_of_week, ts.period_index
     `,
     [roomId, labId || '']

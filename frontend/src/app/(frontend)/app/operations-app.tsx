@@ -545,7 +545,7 @@ const navCatalog: Record<AcademicScreen, NavItem> = {
   my_timetable: { id: 'my_timetable', label: 'My Timetable & Info', mobileLabel: 'Timetable', icon: CalendarDays },
   faculty_navigator: { id: 'faculty_navigator', label: 'Faculty Navigator', mobileLabel: 'Faculty', icon: UserCheck },
   departments: { id: 'departments', label: 'Academic Departments', mobileLabel: 'Depts', icon: Building2 },
-  timetable: { id: 'overview', label: 'Campus Overview', mobileLabel: 'Overview', icon: Grid2X2 },
+  timetable: { id: 'timetable', label: 'Timetable Manager', mobileLabel: 'Timetable', icon: CalendarDays },
   ingestion: { id: 'ingestion', label: 'Timetable Upload & Publishing', mobileLabel: 'Upload', icon: FileUp },
   calendar: { id: 'calendar', label: 'Calendar & Exams', mobileLabel: 'Calendar', icon: BookOpen },
   labs: { id: 'labs', label: 'Laboratories & Practicals', mobileLabel: 'Labs', icon: FlaskConical },
@@ -566,6 +566,7 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
   SUPER_ADMIN: [
     'overview',
     'departments',
+    'timetable',
     'ingestion',
     'faculty_navigator',
     'calendar',
@@ -583,6 +584,7 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
   DEAN: [
     'overview',
     'departments',
+    'timetable',
     'faculty_navigator',
     'calendar',
     'labs',
@@ -599,6 +601,7 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
   DEPT_ADMIN: [
     'overview',
     'departments',
+    'timetable',
     'ingestion',
     'faculty_navigator',
     'calendar',
@@ -615,6 +618,7 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
   ],
   COORDINATOR: [
     'overview',
+    'timetable',
     'ingestion',
     'faculty_navigator',
     'substitutions',
@@ -643,6 +647,7 @@ const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
   NON_TEACHING_STAFF: [
     'overview',
     'labs',
+    'my_timetable',
     'bookings',
     'notifications',
     'profile',
@@ -679,11 +684,13 @@ function getRoleNavItemLabel(id: AcademicScreen, role: BackendRole, fallback: st
   if (role === 'NON_TEACHING_STAFF') {
     if (id === 'overview') return 'Lab In-Charge Dashboard'
     if (id === 'labs') return 'Assigned Labs & Maintenance'
+    if (id === 'my_timetable') return 'Lab Timetable'
     if (id === 'bookings') return 'Upcoming Lab Reservations'
     if (id === 'profile') return 'My Profile & Settings'
   }
   if (role === 'COORDINATOR') {
     if (id === 'overview') return 'Coordinator Dashboard'
+    if (id === 'timetable') return 'Timetable Editor'
     if (id === 'bookings') return 'Department Lab Schedule'
     if (id === 'users') return 'Student & Staff Onboarding'
     if (id === 'people') return 'Faculty Roster & Workload'
@@ -691,6 +698,7 @@ function getRoleNavItemLabel(id: AcademicScreen, role: BackendRole, fallback: st
   }
   if (role === 'DEPT_ADMIN') {
     if (id === 'overview') return 'Department Dashboard'
+    if (id === 'timetable') return 'Timetable Editor'
     if (id === 'bookings') return 'Lab Requests & Approvals'
     if (id === 'feedback') return 'Issue & Feedback Triage'
     if (id === 'users') return 'Department Users'
@@ -701,6 +709,7 @@ function getRoleNavItemLabel(id: AcademicScreen, role: BackendRole, fallback: st
   if (role === 'DEAN') {
     if (id === 'overview') return 'School Dashboard'
     if (id === 'departments') return 'School Departments'
+    if (id === 'timetable') return 'School Timetable Manager'
     if (id === 'availability') return 'School Vacancy Matrix'
     if (id === 'bookings') return 'School Approvals'
     if (id === 'feedback') return 'School Feedback Queue'
@@ -708,6 +717,7 @@ function getRoleNavItemLabel(id: AcademicScreen, role: BackendRole, fallback: st
     if (id === 'profile') return 'My Profile & Settings'
   }
   if (role === 'SUPER_ADMIN') {
+    if (id === 'timetable') return 'Master Timetable Editor'
     if (id === 'profile') return 'My Profile & Settings'
   }
   return fallback
@@ -738,7 +748,7 @@ function getRoleNavGroups(role: BackendRole, items: NavItem[]): Array<{ key: str
   if (role === 'NON_TEACHING_STAFF') {
     return [
       { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
-      { key: 'labops', title: 'LABORATORY OPERATIONS', items: pick(['labs', 'bookings']) },
+      { key: 'labops', title: 'LABORATORY OPERATIONS', items: pick(['labs', 'my_timetable', 'bookings']) },
       { key: 'personal', title: 'PERSONAL', items: pick(['notifications', 'profile']) },
     ].filter((g) => g.items.length > 0)
   }
@@ -746,7 +756,7 @@ function getRoleNavGroups(role: BackendRole, items: NavItem[]): Array<{ key: str
   if (role === 'COORDINATOR') {
     return [
       { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
-      { key: 'scheduling', title: 'SCHEDULING', items: pick(['ingestion', 'faculty_navigator', 'substitutions', 'calendar']) },
+      { key: 'scheduling', title: 'SCHEDULING', items: pick(['timetable', 'ingestion', 'faculty_navigator', 'substitutions', 'calendar']) },
       { key: 'resources', title: 'RESOURCES & DIRECTORY', items: pick(['availability', 'labs', 'bookings', 'people', 'users', 'departments']) },
       { key: 'personal', title: 'PERSONAL', items: pick(['notifications', 'profile']) },
     ].filter((g) => g.items.length > 0)
@@ -756,7 +766,7 @@ function getRoleNavGroups(role: BackendRole, items: NavItem[]): Array<{ key: str
     return [
       { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
       { key: 'approvals', title: 'APPROVALS & OPERATIONS', items: pick(['bookings', 'substitutions', 'feedback']) },
-      { key: 'academics', title: 'ACADEMICS & TIMETABLES', items: pick(['ingestion', 'faculty_navigator', 'people', 'calendar']) },
+      { key: 'academics', title: 'ACADEMICS & TIMETABLES', items: pick(['timetable', 'ingestion', 'faculty_navigator', 'people', 'calendar']) },
       { key: 'infra', title: 'INFRASTRUCTURE & GOVERNANCE', items: pick(['availability', 'labs', 'users', 'departments', 'telemetry']) },
       { key: 'personal', title: 'PERSONAL', items: pick(['notifications', 'profile']) },
     ].filter((g) => g.items.length > 0)
@@ -765,7 +775,7 @@ function getRoleNavGroups(role: BackendRole, items: NavItem[]): Array<{ key: str
   return [
     { key: 'dashboard', title: 'DASHBOARD', items: pick(['overview']) },
     { key: 'labs', title: 'LABORATORY & SPACES', items: pick(['labs', 'availability', 'bookings']) },
-    { key: 'academics', title: 'ACADEMICS & SCHEDULING', items: pick(['departments', 'ingestion', 'faculty_navigator', 'people', 'substitutions', 'calendar']) },
+    { key: 'academics', title: 'ACADEMICS & SCHEDULING', items: pick(['departments', 'timetable', 'ingestion', 'faculty_navigator', 'people', 'substitutions', 'calendar']) },
     { key: 'governance', title: 'ADMINISTRATION & SECURITY', items: pick(['users', 'feedback', 'telemetry']) },
     { key: 'personal', title: 'PERSONAL', items: pick(['notifications', 'profile']) },
   ].filter((g) => g.items.length > 0)
@@ -897,7 +907,7 @@ const screenCopy: Record<
 }
 
 const mutateRoles: Partial<Record<AcademicScreen, BackendRole[]>> = {
-  timetable: ['SUPER_ADMIN', 'DEPT_ADMIN', 'COORDINATOR'],
+  timetable: ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR'],
   calendar: ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR'],
   availability: [
     'SUPER_ADMIN',
@@ -1522,7 +1532,9 @@ function GridCell({
         </div>
 
         <div className="mt-1 border-t border-black/5 dark:border-white/5 pt-0.5 text-[9px] text-[#647376] dark:text-[#8ea5a3]">
-          <p className="truncate font-medium">{String(slot.meta?.faculty_name || slot.subtitle || '')}</p>
+          <p className="truncate font-medium" title={slot.subtitle || String(slot.meta?.faculty_name || '')}>
+            {slot.subtitle || String(slot.meta?.faculty_name || '')}
+          </p>
           <div className="flex items-center justify-between mt-0.5">
             <span className="truncate font-mono text-[8px] text-[#7a898c] dark:text-[#7ba09d]">
               {String(slot.meta?.room_id || slot.meta?.room_number || '')}
@@ -1638,41 +1650,58 @@ function DayByDayListView({
 function EditSlotButton({ slot }: { slot: AcademicRecord }) {
   const [open, setOpen] = useState(false)
   const meta = slot.meta || {}
+  const slotDept = String(meta.department_id || meta.section_dept || '').toUpperCase()
+  const [sectionId, setSectionId] = useState(String(meta.section_id || ''))
   const [dayOfWeek, setDayOfWeek] = useState(String(meta.day_of_week || meta.day || 'MONDAY').toUpperCase())
   const [periodIndex, setPeriodIndex] = useState(String(meta.period_index || '1'))
-  const [facultyId, setFacultyId] = useState(String(meta.faculty_id || ''))
+  const [facultyId, setFacultyId] = useState(String(meta.faculty_id || meta.staff_id || ''))
   const [roomId, setRoomId] = useState(String(meta.room_id || ''))
   const [subjectId, setSubjectId] = useState(String(meta.subject_id || ''))
+  const [isLaboratory, setIsLaboratory] = useState(Boolean(meta.is_laboratory || meta.lab_id))
+  const [labId, setLabId] = useState(String(meta.lab_id || ''))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const staffRes = useLiveResource<{ data?: Array<{ staff_id: string; full_name: string; department_id?: string }> }>(
-    open ? '/api/v1/staff?category=TEACHING' : null
+    open ? `/api/v1/staff?category=TEACHING${slotDept ? `&department=${encodeURIComponent(slotDept)}` : ''}` : null
   )
-  const roomsRes = useLiveResource<{ data?: { facilities?: Array<{ room_id?: string; id?: string; room_number?: string; name?: string }> } }>(
-    open ? '/api/v1/availability' : null
+  const roomsRes = useLiveResource<{ data?: { facilities?: Array<{ room_id?: string; id?: string; room_number?: string; name?: string; department_id?: string }> } }>(
+    open ? `/api/v1/availability${slotDept ? `?department=${encodeURIComponent(slotDept)}` : ''}` : null
   )
-  const subjectsRes = useLiveResource<{ data?: Array<{ subject_id: string; subject_code: string; subject_name: string }> }>(
-    open ? '/api/v1/timetables/subjects' : null
+  const subjectsRes = useLiveResource<{ data?: Array<{ subject_id: string; subject_code: string; subject_name: string; department_id?: string }> }>(
+    open ? `/api/v1/timetables/subjects${slotDept ? `?department=${encodeURIComponent(slotDept)}` : ''}` : null
+  )
+  const sectionsRes = useLiveResource<{ data?: Array<{ section_id: string; department_id: string; semester_id: string; section_name: string }> }>(
+    open ? `/api/v1/timetables/sections${slotDept ? `?department=${encodeURIComponent(slotDept)}` : ''}` : null
+  )
+  const labsRes = useLiveResource<{ data?: Array<{ lab_id: string; name: string; room_id: string; department_id?: string }> }>(
+    open ? `/api/v1/laboratories?scope=ALL${slotDept ? `&department=${encodeURIComponent(slotDept)}` : ''}` : null
   )
 
   const staffList = Array.isArray(staffRes.data?.data) ? staffRes.data!.data : []
   const roomList = Array.isArray(roomsRes.data?.data?.facilities) ? roomsRes.data!.data!.facilities : []
   const subjectList = Array.isArray(subjectsRes.data?.data) ? subjectsRes.data!.data : []
+  const sectionList = Array.isArray(sectionsRes.data?.data) ? sectionsRes.data!.data : []
+  const labsList = Array.isArray(labsRes.data?.data) ? labsRes.data!.data : []
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault()
     setSaving(true)
     setError(null)
     try {
+      const selectedLab = isLaboratory && labId ? labsList.find((l) => l.lab_id === labId) : null
+      const effectiveRoomId = selectedLab?.room_id || roomId || undefined
       const raw = await backendFetch(`/api/v1/admin/slots/${encodeURIComponent(slot.id)}`, {
         method: 'PUT',
         body: JSON.stringify({
+          section_id: sectionId || undefined,
           day_of_week: dayOfWeek,
           period_index: Number(periodIndex),
           faculty_id: facultyId || undefined,
-          room_id: roomId || undefined,
+          room_id: effectiveRoomId,
           subject_id: subjectId || undefined,
+          is_laboratory: isLaboratory,
+          lab_id: isLaboratory ? (labId || null) : null,
         }),
       })
       const res = (await raw.json().catch(() => ({}))) as any
@@ -1695,11 +1724,14 @@ function EditSlotButton({ slot }: { slot: AcademicRecord }) {
         type="button"
         onClick={() => {
           setError(null)
+          setSectionId(String(meta.section_id || ''))
           setDayOfWeek(String(meta.day_of_week || meta.day || 'MONDAY').toUpperCase())
           setPeriodIndex(String(meta.period_index || '1'))
-          setFacultyId(String(meta.faculty_id || ''))
+          setFacultyId(String(meta.faculty_id || meta.staff_id || ''))
           setRoomId(String(meta.room_id || ''))
           setSubjectId(String(meta.subject_id || ''))
+          setIsLaboratory(Boolean(meta.is_laboratory || meta.lab_id))
+          setLabId(String(meta.lab_id || ''))
           setOpen(true)
         }}
         className="text-[10px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline cursor-pointer"
@@ -1731,6 +1763,22 @@ function EditSlotButton({ slot }: { slot: AcademicRecord }) {
               {error && (
                 <div className="rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 p-2.5 text-xs text-red-700 dark:text-red-300">
                   {error}
+                </div>
+              )}
+              {sectionList.length > 0 && (
+                <div>
+                  <label className={FORM_LABEL_CLASS}>Class Cohort (Year · Sem · Section)</label>
+                  <select
+                    value={sectionId}
+                    onChange={(e) => setSectionId(e.target.value)}
+                    className={FORM_INPUT_CLASS}
+                  >
+                    {sectionList.map((sec) => (
+                      <option key={sec.section_id} value={sec.section_id}>
+                        {sec.department_id} · {sec.semester_id.replace('SEM_', 'Sem ')} · Section {sec.section_name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3">
@@ -1783,6 +1831,43 @@ function EditSlotButton({ slot }: { slot: AcademicRecord }) {
                   </select>
                 </div>
               )}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className={FORM_LABEL_CLASS}>Session Type</label>
+                  <select
+                    value={isLaboratory ? 'true' : 'false'}
+                    onChange={(e) => {
+                      const nextIsLab = e.target.value === 'true'
+                      setIsLaboratory(nextIsLab)
+                      if (!nextIsLab) setLabId('')
+                    }}
+                    className={FORM_INPUT_CLASS}
+                  >
+                    <option value="false">Theory / Classroom</option>
+                    <option value="true">Practical / Laboratory</option>
+                  </select>
+                </div>
+                {isLaboratory && labsList.length > 0 && (
+                  <div>
+                    <label className={FORM_LABEL_CLASS}>Particular Lab</label>
+                    <select
+                      value={labId}
+                      onChange={(e) => {
+                        const nextLabId = e.target.value
+                        setLabId(nextLabId)
+                        const matched = labsList.find((l) => l.lab_id === nextLabId)
+                        if (matched?.room_id) setRoomId(matched.room_id)
+                      }}
+                      className={FORM_INPUT_CLASS}
+                    >
+                      <option value="">Select Lab…</option>
+                      {labsList.map((l) => (
+                        <option key={l.lab_id} value={l.lab_id}>{l.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
               {roomList.length > 0 && (
                 <div>
                   <label className={FORM_LABEL_CLASS}>Room / Facility</label>
@@ -17813,6 +17898,541 @@ function FacultyScheduleView({
   )
 }
 
+function LabTimetableView({
+  user,
+  clockState,
+  allowEdit = false,
+  forcedDept,
+  onAddSlot,
+  onNavigate,
+}: {
+  user: BackendUser
+  clockState: ScheduleState
+  allowEdit?: boolean
+  forcedDept?: string
+  onAddSlot?: (prefill: Record<string, string>) => void
+  onNavigate?: (s: AcademicScreen) => void
+}) {
+  const dept = (forcedDept || user.departmentId || 'CSE').toUpperCase()
+  const isCustodian = user.role === 'NON_TEACHING_STAFF'
+  const [labScope, setLabScope] = useState<'MY_LABS' | 'ALL'>(() => (isCustodian ? 'MY_LABS' : 'ALL'))
+  const [selectedLabId, setSelectedLabId] = useState<string>('')
+
+  const myLabsRes = useLiveResource<{
+    success?: boolean
+    data?: Array<{ lab_id: string; name: string; room_id?: string; room_number?: string; department_id?: string; incharge_name?: string; capacity?: number }>
+  }>(isCustodian ? '/api/v1/laboratories?scope=MY_LABS' : null)
+
+  const allLabsRes = useLiveResource<{
+    success?: boolean
+    data?: Array<{ lab_id: string; name: string; room_id?: string; room_number?: string; department_id?: string; incharge_name?: string; capacity?: number }>
+  }>(`/api/v1/laboratories?scope=ALL&department=${encodeURIComponent(dept)}`)
+
+  const myLabs = myLabsRes.data?.data || []
+  const deptLabs = allLabsRes.data?.data || []
+  const activeLabList = useMemo(() => {
+    if (isCustodian && labScope === 'MY_LABS' && myLabs.length > 0) return myLabs
+    return deptLabs.length > 0 ? deptLabs : myLabs
+  }, [isCustodian, labScope, myLabs, deptLabs])
+
+  useEffect(() => {
+    if (activeLabList.length === 0) {
+      setSelectedLabId('')
+      return
+    }
+    if (!selectedLabId || !activeLabList.some((l) => l.lab_id === selectedLabId)) {
+      setSelectedLabId(activeLabList[0].lab_id)
+    }
+  }, [activeLabList, selectedLabId])
+
+  const scheduleRes = useLiveResource<{
+    success?: boolean
+    data?: {
+      laboratory?: {
+        lab_id: string
+        name: string
+        room_id?: string
+        room_number?: string
+        department_id?: string
+        capacity?: number
+        incharge_name?: string
+        equipment_details?: string
+      }
+      slots?: Array<any>
+      bookings?: Array<{
+        booking_id: string
+        title: string
+        booking_type?: string
+        booking_date: string
+        day_of_week: string
+        period_index: number
+        start_time?: string
+        end_time?: string
+        coordinator_name?: string
+        status: string
+      }>
+    }
+  }>(selectedLabId ? `/api/v1/laboratories/${encodeURIComponent(selectedLabId)}/schedule` : null)
+
+  const activeLab = scheduleRes.data?.data?.laboratory || activeLabList.find((l) => l.lab_id === selectedLabId) || null
+  const rawSlots = scheduleRes.data?.data?.slots || []
+  const labBookings = scheduleRes.data?.data?.bookings || []
+
+  const slotRecords: AcademicRecord[] = useMemo(
+    () =>
+      rawSlots.map((s: any, idx: number) => ({
+        id: String(s.slot_id || idx),
+        title: String(s.subject_name || s.subject_code || 'Assigned Lab Class'),
+        subtitle: `${s.department_id || s.section_dept || dept} · Sem ${s.semester_number || ''} Sec ${s.section_name || ''} · ${s.faculty_name || s.faculty_incharge_name || 'Faculty'}`,
+        status: 'LAB',
+        meta: {
+          ...s,
+          is_laboratory: 1,
+          lab_id: s.lab_id || selectedLabId,
+          lab_name: activeLab?.name || s.lab_name,
+          room_id: s.room_id || activeLab?.room_id || '',
+          department_id: s.department_id || s.section_dept || dept,
+        },
+      })),
+    [rawSlots, dept, selectedLabId, activeLab]
+  )
+
+  return (
+    <div className="space-y-4">
+      <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-3 shadow-xs">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc]">
+                {activeLab?.department_id || dept} · {activeLab?.room_number || activeLab?.room_id || 'Laboratory'}
+              </span>
+              <span className="text-[11px] font-semibold text-[#647376] dark:text-[#8ea5a3]">
+                Custodian: {activeLab?.incharge_name || 'Department Lab In-Charge'} · {activeLab?.capacity || 60} Seats
+              </span>
+            </div>
+            <h3 className="mt-1 text-base font-bold text-[#003135] dark:text-[#e0f2fe]">
+              {activeLab?.name || 'Select a Laboratory'} — Assigned Classes Timetable
+            </h3>
+            <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
+              {rawSlots.length} Regular Weekly Lab Periods Assigned · {labBookings.length} Active / Pending Extra Reservations
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isCustodian && (
+              <div className="flex rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setLabScope('MY_LABS')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                    labScope === 'MY_LABS' ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs' : 'text-[#647376] dark:text-[#8ea5a3]'
+                  }`}
+                >
+                  My Custody Labs ({myLabs.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLabScope('ALL')}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                    labScope === 'ALL' ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs' : 'text-[#647376] dark:text-[#8ea5a3]'
+                  }`}
+                >
+                  All {dept} Labs ({deptLabs.length})
+                </button>
+              </div>
+            )}
+
+            <select
+              aria-label="Select particular laboratory"
+              value={selectedLabId}
+              onChange={(e) => setSelectedLabId(e.target.value)}
+              className="h-9 min-w-[220px] rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+            >
+              {activeLabList.length === 0 ? (
+                <option value="">No laboratories available</option>
+              ) : (
+                activeLabList.map((l) => (
+                  <option key={l.lab_id} value={l.lab_id}>
+                    {l.name} ({l.room_number || l.room_id || l.department_id})
+                  </option>
+                ))
+              )}
+            </select>
+
+            {allowEdit && onAddSlot && selectedLabId && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAddSlot({
+                    is_laboratory: 'true',
+                    lab_id: selectedLabId,
+                    room_id: activeLab?.room_id || '',
+                  })
+                }
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#024950] px-3 text-xs font-semibold text-white hover:bg-[#003135] cursor-pointer"
+              >
+                <Plus size={14} />
+                Add Lab Class Slot
+              </button>
+            )}
+
+            {isCustodian && onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('labs')}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] px-2.5 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#f5f7f6] cursor-pointer"
+              >
+                <AlertTriangle size={13} />
+                Maintenance &amp; Faults
+              </button>
+            )}
+          </div>
+        </div>
+      </Panel>
+
+      {scheduleRes.loading && !scheduleRes.data ? (
+        <LoadingSkeleton />
+      ) : (
+        <TimetableMasterView
+          records={slotRecords}
+          canDelete={allowEdit}
+          activePeriod={clockState.period}
+          department={activeLab?.department_id || dept}
+        />
+      )}
+
+      {/* Booked / Extra Practical Reservations in this Lab */}
+      <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-2.5">
+        <div className="flex items-center justify-between border-b border-[#edf2f1] dark:border-[#124349] pb-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-[#08747c] dark:text-[#55d6dc]">
+            Scheduled Extra Bookings &amp; Workshops for {activeLab?.name || 'Selected Lab'} ({labBookings.length})
+          </h4>
+        </div>
+        {labBookings.length === 0 ? (
+          <p className="text-xs text-[#7a898c] py-2">
+            No extra workshops, seminars, or special practical bookings currently scheduled in this laboratory.
+          </p>
+        ) : (
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {labBookings.map((b) => (
+              <div
+                key={b.booking_id}
+                className="p-3 rounded-xl border border-[#e3e9e8] dark:border-[#124349] bg-[#fafcfb] dark:bg-[#042024] flex flex-col justify-between gap-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc]">
+                    {b.booking_date} ({String(b.day_of_week || '').slice(0, 3)}) · P{b.period_index}
+                  </span>
+                  <span
+                    className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                      String(b.status).toUpperCase() === 'PENDING'
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                        : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                    }`}
+                  >
+                    {b.status}
+                  </span>
+                </div>
+                <p className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe] truncate">{b.title}</p>
+                <span className="text-[11px] text-[#647376] dark:text-[#8ea5a3] truncate">
+                  {b.coordinator_name || 'Department Coordinator'} · {b.booking_type || 'PRACTICAL'}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Panel>
+    </div>
+  )
+}
+
+function LiveTimetableStudioView({
+  user,
+  clockState,
+  onAddSlot,
+  onNavigate,
+}: {
+  user: BackendUser
+  clockState: ScheduleState
+  onAddSlot: (prefill: Record<string, string>) => void
+  onNavigate: (s: AcademicScreen) => void
+}) {
+  const { isGlobal, allowedDepts, defaultDept, canGovernDept } = useRoleScopeDepts(user)
+  const singleDeptMode = !isGlobal && user.role !== 'DEAN'
+  const [studioMode, setStudioMode] = useState<'section' | 'faculty' | 'lab'>('section')
+  const [department, setDepartment] = useState<string>(() => defaultDept || 'CSE')
+  const [semester, setSemester] = useState<string>('SEM_3')
+  const [section, setSection] = useState<string>('A')
+  const [selectedStaffId, setSelectedStaffId] = useState<string>('')
+
+  useEffect(() => {
+    if (singleDeptMode && defaultDept && department !== defaultDept) {
+      setDepartment(defaultDept)
+    } else if (!isGlobal && allowedDepts && !allowedDepts.has(department) && defaultDept) {
+      setDepartment(defaultDept)
+    }
+  }, [singleDeptMode, isGlobal, allowedDepts, defaultDept, department])
+
+  const canEdit =
+    ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR'].includes(user.role) && canGovernDept(department)
+
+  // Section schedule
+  const sectionRes = useLiveResource<{
+    success?: boolean
+    data?: {
+      section?: { section_id?: string }
+      version?: { version_id?: string; version_number?: number; academic_session?: string } | null
+      slots?: Array<any>
+    } | null
+  }>(
+    studioMode === 'section'
+      ? `/api/v1/timetables/section?department=${encodeURIComponent(department)}&semester=${encodeURIComponent(semester)}&section=${encodeURIComponent(section)}`
+      : null
+  )
+
+  // Department faculty directory for Faculty Timetable mode
+  const facultyRes = useLiveResource<{
+    success?: boolean
+    data?: Array<{ staff_id: string; full_name: string; designation?: string; department_id?: string }>
+  }>(
+    studioMode === 'faculty'
+      ? `/api/v1/staff?category=TEACHING&department=${encodeURIComponent(department)}`
+      : null
+  )
+
+  const facultyList = useMemo(() => facultyRes.data?.data || [], [facultyRes.data])
+  useEffect(() => {
+    if (studioMode !== 'faculty') return
+    if (facultyList.length === 0) {
+      setSelectedStaffId('')
+      return
+    }
+    if (!selectedStaffId || !facultyList.some((f) => f.staff_id === selectedStaffId)) {
+      setSelectedStaffId(facultyList[0].staff_id)
+    }
+  }, [studioMode, facultyList, selectedStaffId])
+
+  const facultyTimetableRes = useLiveResource<{
+    success?: boolean
+    data?: {
+      faculty?: { staff_id: string; full_name: string; designation?: string; department_id?: string }
+      slots?: Array<any>
+    }
+  }>(
+    studioMode === 'faculty' && selectedStaffId
+      ? `/api/v1/staff/faculty/${encodeURIComponent(selectedStaffId)}/timetable`
+      : null
+  )
+
+  const sectionRecords: AcademicRecord[] = useMemo(() => {
+    const raw = sectionRes.data?.data?.slots || []
+    return raw.map((s: any, idx: number) => ({
+      id: String(s.slot_id || idx),
+      title: String(s.subject_name || s.subject_code || 'Scheduled Class'),
+      subtitle: `${s.faculty_name || 'Faculty'} · ${s.is_laboratory && s.lab_name ? s.lab_name : `Room ${s.room_number || s.room_id || '-'}`}`,
+      status: s.is_laboratory ? 'LAB' : 'THEORY',
+      meta: {
+        ...s,
+        faculty_id: s.faculty_id || s.staff_id,
+        department_id: s.department_id || department,
+        semester_id: s.semester_id || semester,
+        section_name: s.section_name || section,
+      },
+    }))
+  }, [sectionRes.data, department, semester, section])
+
+  const facultyRecords: AcademicRecord[] = useMemo(() => {
+    const raw = facultyTimetableRes.data?.data?.slots || []
+    return raw.map((s: any, idx: number) => ({
+      id: String(s.slot_id || idx),
+      title: String(s.subject_name || s.subject_code || 'Assigned Class'),
+      subtitle: `${s.department_id || s.section_dept || department} · Sem ${s.semester_number || ''} Sec ${s.section_name || ''} · Room ${s.room_number || s.room_id || '-'}`,
+      status: s.is_laboratory ? 'LAB' : 'THEORY',
+      meta: {
+        ...s,
+        faculty_id: s.faculty_id || selectedStaffId,
+        department_id: s.department_id || s.section_dept || department,
+      },
+    }))
+  }, [facultyTimetableRes.data, selectedStaffId, department])
+
+  return (
+    <div className="space-y-4">
+      <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-3.5 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="flex flex-wrap rounded-xl border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-1 w-fit">
+            {[
+              { id: 'section' as const, label: 'Class / Section Timetable' },
+              { id: 'faculty' as const, label: 'Faculty Timetable' },
+              { id: 'lab' as const, label: 'Particular Lab Timetable' },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setStudioMode(t.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  studioMode === t.id
+                    ? 'bg-white dark:bg-[#062327] text-[#003135] dark:text-[#55d6dc] shadow-xs'
+                    : 'text-[#647376] dark:text-[#8ea5a3] hover:text-[#003135]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Timetable target department"
+              value={department}
+              disabled={singleDeptMode}
+              onChange={(e) => setDepartment(e.target.value)}
+              className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none disabled:opacity-75"
+            >
+              <DepartmentOptions includeValue={department} allowedDepts={allowedDepts} />
+            </select>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('ingestion')}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-3 text-xs font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] cursor-pointer"
+            >
+              <FileUp size={13} />
+              Upload Spreadsheet / PDF
+            </button>
+          </div>
+        </div>
+
+        {studioMode === 'section' && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-[#edf2f1] dark:border-[#124349]">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Select year and semester"
+                value={semester}
+                onChange={(e) => setSemester(e.target.value)}
+                className="h-9 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+              >
+                {['SEM_1', 'SEM_2', 'SEM_3', 'SEM_4', 'SEM_5', 'SEM_6', 'SEM_7', 'SEM_8'].map((sem) => (
+                  <option key={sem} value={sem}>
+                    {ACADEMIC_YEAR_META[getYearNumberForSem(sem)]?.label || ''} · {sem.replace('SEM_', 'Sem ')}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-0.5">
+                {['A', 'B', 'C', 'D'].map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => setSection(sec)}
+                    className={`rounded-md px-2.5 py-1 font-mono text-xs font-bold transition cursor-pointer ${
+                      section === sec
+                        ? 'bg-[#08747c] text-white shadow-xs'
+                        : 'text-[#526164] dark:text-[#8ea5a3] hover:text-[#003135]'
+                    }`}
+                  >
+                    Sec {sec}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAddSlot({
+                    section_id: `${department}-${semester}-${section}`,
+                    version_id: sectionRes.data?.data?.version?.version_id || '',
+                  })
+                }
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#024950] px-3.5 text-xs font-semibold text-white hover:bg-[#003135] cursor-pointer"
+              >
+                <Plus size={14} />
+                Add Class Slot
+              </button>
+            )}
+          </div>
+        )}
+
+        {studioMode === 'faculty' && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-[#edf2f1] dark:border-[#124349]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3]">Faculty Member:</span>
+              <select
+                aria-label="Select faculty member timetable"
+                value={selectedStaffId}
+                onChange={(e) => setSelectedStaffId(e.target.value)}
+                className="h-9 min-w-[260px] rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+              >
+                {facultyList.length === 0 ? (
+                  <option value="">No faculty found in {department}</option>
+                ) : (
+                  facultyList.map((f) => (
+                    <option key={f.staff_id} value={f.staff_id}>
+                      {f.full_name} ({f.staff_id}) {f.designation ? `· ${f.designation}` : ''}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            {canEdit && selectedStaffId && (
+              <button
+                type="button"
+                onClick={() => onAddSlot({ faculty_id: selectedStaffId })}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#024950] px-3.5 text-xs font-semibold text-white hover:bg-[#003135] cursor-pointer"
+              >
+                <Plus size={14} />
+                Add Slot for Faculty
+              </button>
+            )}
+          </div>
+        )}
+      </Panel>
+
+      {studioMode === 'section' && (
+        sectionRes.loading && !sectionRes.data ? (
+          <LoadingSkeleton />
+        ) : (
+          <TimetableMasterView
+            records={sectionRecords}
+            canDelete={canEdit}
+            activePeriod={clockState.period}
+            department={department}
+            semester={semester}
+            section={section}
+          />
+        )
+      )}
+
+      {studioMode === 'faculty' && (
+        facultyTimetableRes.loading && !facultyTimetableRes.data ? (
+          <LoadingSkeleton />
+        ) : (
+          <TimetableMasterView
+            records={facultyRecords}
+            canDelete={canEdit}
+            activePeriod={clockState.period}
+            department={department}
+          />
+        )
+      )}
+
+      {studioMode === 'lab' && (
+        <LabTimetableView
+          user={user}
+          clockState={clockState}
+          allowEdit={canEdit}
+          forcedDept={department}
+          onAddSlot={onAddSlot}
+          onNavigate={onNavigate}
+        />
+      )}
+    </div>
+  )
+}
+
 function FacultyNavigatorView({
   user,
   clockState,
@@ -19150,8 +19770,16 @@ function CoordinatorOverviewDeck({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => onNavigate('ingestion')}
+              onClick={() => onNavigate('timetable')}
               className="px-3.5 py-2 rounded-lg bg-white text-[#003135] text-xs font-bold hover:bg-[#eaf5f4] transition shadow-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <CalendarDays size={14} />
+              Timetable Editor
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('ingestion')}
+              className="px-3.5 py-2 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs flex items-center gap-1.5 cursor-pointer"
             >
               <FileUp size={14} />
               Upload Timetable
@@ -19295,8 +19923,16 @@ function LabTechOverviewDeck({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => onNavigate('labs')}
+              onClick={() => onNavigate('my_timetable')}
               className="px-3.5 py-2 rounded-lg bg-white text-[#003135] text-xs font-bold hover:bg-[#eaf5f4] transition shadow-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <CalendarDays size={14} />
+              Lab Timetable
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('labs')}
+              className="px-3.5 py-2 rounded-lg bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition backdrop-blur-xs flex items-center gap-1.5 cursor-pointer"
             >
               <FlaskConical size={14} />
               Custody Labs &amp; Faults
@@ -20195,12 +20831,26 @@ function ResourceScreen({
                     subtitle: 'Check period-wise faculty teaching assignments, rooms, and free instructors across years',
                     action: screenCopy[screen].action,
                   }
-                : {
-                    kicker: 'Institutional Operations',
-                    title: screenCopy[screen].title,
-                    subtitle: screenCopy[screen].subtitle,
-                    action: screenCopy[screen].action,
-                  }
+                : screen === 'my_timetable' && user.role === 'NON_TEACHING_STAFF'
+                  ? {
+                      kicker: `${user.departmentId || 'Department'} Lab In-Charge`,
+                      title: 'Assigned Laboratory Timetable',
+                      subtitle: 'Weekly practical classes, assigned faculty & sections, and booked lab sessions per laboratory',
+                      action: 'Refresh',
+                    }
+                  : screen === 'timetable'
+                    ? {
+                        kicker: 'Academic Timetable Governance',
+                        title: 'Timetable Editor (Section · Faculty · Lab)',
+                        subtitle: 'Add, alter, or remove timetable slots cleanly by Class Section, Faculty Member, or Particular Laboratory',
+                        action: 'Assign Timetable Slot',
+                      }
+                    : {
+                        kicker: 'Institutional Operations',
+                        title: screenCopy[screen].title,
+                        subtitle: screenCopy[screen].subtitle,
+                        action: screenCopy[screen].action,
+                      }
 
   return (
     <div key={screen} className="space-y-3.5 sm:space-y-4 view-enter">
@@ -20281,9 +20931,21 @@ function ResourceScreen({
       ) : screen === 'my_timetable' ? (
         user.role === 'STUDENT' ? (
           <StudentAcademicView user={user} clockState={clockState} onNavigate={onNavigate} />
+        ) : user.role === 'NON_TEACHING_STAFF' ? (
+          <LabTimetableView user={user} clockState={clockState} onNavigate={onNavigate} />
         ) : (
           <FacultyScheduleView user={user} clockState={clockState} />
         )
+      ) : screen === 'timetable' ? (
+        <LiveTimetableStudioView
+          user={user}
+          clockState={clockState}
+          onNavigate={onNavigate}
+          onAddSlot={(prefill) => {
+            setBookingPrefill({ screenOverride: 'timetable', values: prefill })
+            setModalOpen(true)
+          }}
+        />
       ) : screen === 'faculty_navigator' ? (
         <FacultyNavigatorView user={user} clockState={clockState} />
       ) : screen === 'notifications' ? (
@@ -20777,6 +21439,17 @@ function ContinuousLabBookingDialog({
           if (fields.some((f) => f.name === 'day_of_week')) next.day_of_week = safeDay
           if (fields.some((f) => f.name === 'dayOfWeek')) next.dayOfWeek = safeDay
         }
+      }
+      // Auto-sync laboratory selection with room_id & is_laboratory on Timetable Slot Authoring
+      if (screen === 'timetable' && name === 'lab_id' && value) {
+        next.is_laboratory = 'true'
+        const matchedLab = (labsRes.data?.data ?? []).find((l) => l.lab_id === value)
+        if (matchedLab?.room_id) {
+          next.room_id = matchedLab.room_id
+        }
+      }
+      if (screen === 'timetable' && name === 'is_laboratory' && value === 'false') {
+        delete next.lab_id
       }
       // Any dependent field must be re-selected when its parent changes.
       for (const f of fields) {
@@ -21872,7 +22545,7 @@ const pathToScreen: Record<string, AcademicScreen | 'profile'> = {
   '/overview': 'overview',
   '/my-timetable': 'my_timetable',
   '/faculty-navigator': 'faculty_navigator',
-  '/timetable': 'overview',
+  '/timetable': 'timetable',
   '/availability': 'availability',
   '/labs': 'labs',
   '/departments': 'departments',
@@ -21895,7 +22568,7 @@ const screenToPath: Record<string, string> = {
   overview: '/overview',
   my_timetable: '/my-timetable',
   faculty_navigator: '/faculty-navigator',
-  timetable: '/overview',
+  timetable: '/timetable',
   availability: '/availability',
   labs: '/labs',
   departments: '/departments',

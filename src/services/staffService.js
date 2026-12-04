@@ -101,6 +101,11 @@ async function getFacultyTimetable(staffId) {
   const query = `
     SELECT 
       s.slot_id,
+      s.version_id,
+      s.section_id,
+      s.subject_id,
+      s.faculty_id,
+      s.lab_id,
       s.day_of_week,
       s.start_time,
       s.end_time,
@@ -110,6 +115,7 @@ async function getFacultyTimetable(staffId) {
       sub.subject_name,
       sub.course_type,
       sec.section_name,
+      sec.department_id,
       sec.department_id as section_dept,
       sem.semester_number,
       ay.year_label,
@@ -117,6 +123,7 @@ async function getFacultyTimetable(staffId) {
       r.room_id,
       l.name as lab_name
     FROM timetable_slots s
+    JOIN timetable_versions tv ON s.version_id = tv.version_id
     JOIN subjects sub ON s.subject_id = sub.subject_id
     JOIN sections sec ON s.section_id = sec.section_id
     JOIN semesters sem ON sec.semester_id = sem.semester_id
@@ -124,6 +131,15 @@ async function getFacultyTimetable(staffId) {
     JOIN rooms r ON s.room_id = r.room_id
     LEFT JOIN laboratories l ON s.lab_id = l.lab_id
     WHERE s.faculty_id = $1
+      AND tv.status = 'PUBLISHED'
+      AND s.version_id = (
+        SELECT tv2.version_id
+        FROM timetable_versions tv2
+        WHERE tv2.department_id = tv.department_id
+          AND tv2.status = 'PUBLISHED'
+        ORDER BY tv2.published_at DESC NULLS LAST, tv2.version_number DESC
+        LIMIT 1
+      )
     ORDER BY 
       CASE s.day_of_week
         WHEN 'MONDAY' THEN 1
@@ -174,6 +190,11 @@ async function getFacultyTimetable(staffId) {
     `
       SELECT 
         s.slot_id,
+        s.version_id,
+        s.section_id,
+        s.subject_id,
+        s.faculty_id,
+        s.lab_id,
         s.day_of_week,
         s.start_time,
         s.end_time,
@@ -183,6 +204,7 @@ async function getFacultyTimetable(staffId) {
         sub.subject_name,
         sub.course_type,
         sec.section_name,
+        sec.department_id,
         sec.department_id as section_dept,
         sem.semester_number,
         ay.year_label,
@@ -194,6 +216,7 @@ async function getFacultyTimetable(staffId) {
         cs.substitution_id
       FROM class_substitutions cs
       JOIN timetable_slots s ON cs.slot_id = s.slot_id
+      JOIN timetable_versions tv ON s.version_id = tv.version_id
       JOIN subjects sub ON s.subject_id = sub.subject_id
       JOIN sections sec ON s.section_id = sec.section_id
       JOIN semesters sem ON sec.semester_id = sem.semester_id
@@ -203,6 +226,15 @@ async function getFacultyTimetable(staffId) {
       JOIN staff orig_st ON cs.original_faculty_id = orig_st.staff_id
       WHERE cs.substitute_faculty_id = $1
         AND cs.status = 'APPROVED'
+        AND tv.status = 'PUBLISHED'
+        AND s.version_id = (
+          SELECT tv2.version_id
+          FROM timetable_versions tv2
+          WHERE tv2.department_id = tv.department_id
+            AND tv2.status = 'PUBLISHED'
+          ORDER BY tv2.published_at DESC NULLS LAST, tv2.version_number DESC
+          LIMIT 1
+        )
     `,
     [resolvedStaffId]
   );

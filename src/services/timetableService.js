@@ -170,7 +170,7 @@ async function getSectionTimetable(departmentId, semesterId, sectionName) {
     `
       SELECT * FROM timetable_versions
       WHERE department_id = $1 AND status = 'PUBLISHED'
-      ORDER BY version_number DESC
+      ORDER BY published_at DESC NULLS LAST, version_number DESC
       LIMIT 1
     `,
     [departmentId.toUpperCase()]
@@ -201,8 +201,13 @@ async function getSectionTimetable(departmentId, semesterId, sectionName) {
         sub.subject_name,
         sub.course_type,
         st.staff_id,
+        st.staff_id as faculty_id,
         st.full_name as faculty_name,
         st.designation as faculty_designation,
+        sec.section_name,
+        sec.department_id,
+        sem.semester_id,
+        sem.semester_number,
         r.room_id,
         r.room_number,
         l.lab_id,
@@ -210,6 +215,8 @@ async function getSectionTimetable(departmentId, semesterId, sectionName) {
       FROM timetable_slots s
       JOIN subjects sub ON s.subject_id = sub.subject_id
       JOIN staff st ON s.faculty_id = st.staff_id
+      JOIN sections sec ON s.section_id = sec.section_id
+      JOIN semesters sem ON sec.semester_id = sem.semester_id
       JOIN rooms r ON s.room_id = r.room_id
       LEFT JOIN laboratories l ON s.lab_id = l.lab_id
       WHERE s.section_id = $1 AND s.version_id = $2
@@ -274,9 +281,35 @@ async function getSectionTimetable(departmentId, semesterId, sectionName) {
   };
 }
 
+async function resolveSlotLabLink(roomId, labId, explicitIsLab) {
+  let finalRoomId = roomId || null;
+  let finalLabId = labId || null;
+  let finalIsLab = Boolean(explicitIsLab);
+
+  if (finalLabId) {
+    const labRow = await db.get('SELECT lab_id, room_id FROM laboratories WHERE lab_id = $1', [finalLabId]);
+    if (labRow) {
+      finalRoomId = labRow.room_id || finalRoomId;
+      finalIsLab = true;
+    }
+  } else if (finalRoomId) {
+    const labByRoom = await db.get('SELECT lab_id, room_id FROM laboratories WHERE room_id = $1 LIMIT 1', [finalRoomId]);
+    if (labByRoom) {
+      finalLabId = labByRoom.lab_id;
+      finalIsLab = true;
+    }
+  }
+
+  if (!finalIsLab) {
+    finalLabId = null;
+  }
+
+  return { room_id: finalRoomId, lab_id: finalLabId, isLaboratory: finalIsLab };
+}
+
 async function addTimetableSlot(slotData, adminUser, ipAddress = '127.0.0.1') {
   let { version_id } = slotData;
-  const { section_id, day_of_week, subject_id, faculty_id, room_id, lab_id } = slotData;
+  const { section_id, day_of_week, subject_id, faculty_id } = slotData;
 
   if (!version_id && section_id) {
     const deptRow = await db.get('SELECT department_id FROM sections WHERE section_id = $1', [section_id]);
@@ -310,11 +343,16 @@ async function addTimetableSlot(slotData, adminUser, ipAddress = '127.0.0.1') {
   const end_time = slotData.end_time || timing.end;
 
   // Clients may send the laboratory flag as a boolean or its string form.
-  const isLaboratory =
+  const explicitIsLab =
     slotData.is_laboratory === true ||
     slotData.is_laboratory === 1 ||
     slotData.is_laboratory === '1' ||
     String(slotData.is_laboratory).toLowerCase() === 'true';
+
+  const resolvedLab = await resolveSlotLabLink(slotData.room_id, slotData.lab_id, explicitIsLab);
+  const room_id = resolvedLab.room_id;
+  const lab_id = resolvedLab.lab_id;
+  const isLaboratory = resolvedLab.isLaboratory;
 
   const validation = await validateSlotConflict({
     version_id,
@@ -371,7 +409,7 @@ async function addTimetableSlot(slotData, adminUser, ipAddress = '127.0.0.1') {
         'TIMETABLE_SLOT',
         slotId,
         null,
-        JSON.stringify(slotData),
+        JSON.stringify({ ...slotData, room_id, lab_id, is_laboratory: isLaboratory ? 1 : 0 }),
         ipAddress
       ]
     );
@@ -384,7 +422,7 @@ async function addTimetableSlot(slotData, adminUser, ipAddress = '127.0.0.1') {
     slotId
   );
 
-  return { slot_id: slotId, ...slotData };
+  return { slot_id: slotId, ...slotData, room_id, lab_id, is_laboratory: isLaboratory ? 1 : 0 };
 }
 
 async function deleteTimetableSlot(slotId, adminUser, ipAddress = '127.0.0.1') {
@@ -492,6 +530,12 @@ async function getFacultyWorkloadMatrix(departmentId = 'CSE') {
       STRING_AGG(DISTINCT sub.subject_code || ' (' || sub.subject_name || ')', ',') as subjects_taught
     FROM staff st
     LEFT JOIN timetable_slots ts ON st.staff_id = ts.faculty_id
+      AND ts.version_id IN (
+        SELECT DISTINCT ON (tv.department_id) tv.version_id
+        FROM timetable_versions tv
+        WHERE tv.status = 'PUBLISHED'
+        ORDER BY tv.department_id, tv.published_at DESC NULLS LAST, tv.version_number DESC
+      )
     LEFT JOIN subjects sub ON ts.subject_id = sub.subject_id
     WHERE st.department_id = $1 AND st.category = 'TEACHING'
     GROUP BY st.staff_id, st.full_name, st.designation, st.official_email, st.photo_url, st.department_id
@@ -529,12 +573,21 @@ async function updateTimetableSlot(slotId, slotData, adminUser, ipAddress = '127
   const end_time = slotData.end_time || timing.end;
   const subject_id = slotData.subject_id || existing.subject_id;
   const faculty_id = slotData.faculty_id || existing.faculty_id;
-  const room_id = slotData.room_id || existing.room_id;
-  const lab_id = slotData.lab_id !== undefined ? (slotData.lab_id || null) : existing.lab_id;
-  const isLaboratory =
+
+  const candidateRoomId = slotData.room_id || existing.room_id;
+  const explicitIsLab =
     slotData.is_laboratory === undefined
-      ? existing.is_laboratory === 1
+      ? (slotData.lab_id ? true : (slotData.room_id && slotData.room_id !== existing.room_id ? false : existing.is_laboratory === 1))
       : (slotData.is_laboratory === true || slotData.is_laboratory === 1 || slotData.is_laboratory === '1' || String(slotData.is_laboratory).toLowerCase() === 'true');
+  const candidateLabId =
+    slotData.lab_id !== undefined
+      ? (slotData.lab_id || null)
+      : (slotData.room_id && slotData.room_id !== existing.room_id ? null : existing.lab_id);
+
+  const resolvedLab = await resolveSlotLabLink(candidateRoomId, candidateLabId, explicitIsLab);
+  const room_id = resolvedLab.room_id;
+  const lab_id = resolvedLab.lab_id;
+  const isLaboratory = resolvedLab.isLaboratory;
 
   const validation = await validateSlotConflict(
     { version_id, section_id, day_of_week, period_index, faculty_id, room_id, lab_id },

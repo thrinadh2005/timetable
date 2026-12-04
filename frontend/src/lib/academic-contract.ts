@@ -161,6 +161,9 @@ export function getAcademicEndpoint(
       return `/api/v1/availability/live-classes${query({ day: activeDay, period: activePeriod, ...scopeParams })}`
     case 'my_timetable':
       if (user.role === 'STUDENT') return '/api/v1/timetables/my-section'
+      if (user.role === 'NON_TEACHING_STAFF') {
+        return `/api/v1/laboratories${query({ scope: 'MY_LABS', department: dept })}`
+      }
       if (user.role === 'TEACHING_STAFF') {
         return `/api/v1/timetables/faculty-workload${query({ department: dept })}`
       }
@@ -233,10 +236,10 @@ export const mutationContracts: Partial<Record<AcademicScreen, MutationContract>
       },
       {
         name: 'version_id',
-        label: 'Timetable Version',
+        label: 'Timetable Version (auto-resolves active if left blank)',
         source: 'versions',
         dependsOn: 'section_id',
-        required: true,
+        required: false,
       },
       {
         name: 'day_of_week',
