@@ -5,9 +5,9 @@ const MASTER_STAFF_ROSTER = [];
 
 async function seedDatabase() {
   await initializeSchema();
-  console.log('Synchronizing GMRITDU institutional database with official verified data...');
+  console.log('Synchronizing GMRITDU institutional database with verified structural configuration...');
   await seedInstitutionalData(db);
-  console.log('Institutional synchronization complete: schools, departments, faculty, rooms, labs, subjects, and students active.');
+  console.log('Institutional synchronization complete: schools, departments, rooms, labs, subjects, leadership, and student portals active (0 pre-loaded faculty or sample timetables).');
 }
 
 if (require.main === module) {

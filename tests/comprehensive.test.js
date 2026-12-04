@@ -4,6 +4,7 @@ process.env.DATABASE_URL = 'pglite://memory';
 process.env.JWT_SECRET = 'gmritdu-test-suite-high-entropy-secret-2026!';
 process.env.ALLOWED_ORIGIN = 'http://localhost:3000';
 
+const bcrypt = require('bcryptjs');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -56,8 +57,45 @@ async function loginAs(identifier, password) {
 }
 
 describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () => {
+  let seededStaffCountBeforeTests = -1;
+  let seededDocsCountBeforeTests = -1;
+  let seededSlotsCountBeforeTests = -1;
+
   before(async () => {
     await app.bootstrap();
+
+    const [stCnt, docCnt, slotCnt] = await Promise.all([
+      db.get('SELECT COUNT(*)::int as c FROM staff'),
+      db.get('SELECT COUNT(*)::int as c FROM timetable_documents'),
+      db.get('SELECT COUNT(*)::int as c FROM timetable_slots')
+    ]);
+    seededStaffCountBeforeTests = stCnt?.c ?? -1;
+    seededDocsCountBeforeTests = docCnt?.c ?? -1;
+    seededSlotsCountBeforeTests = slotCnt?.c ?? -1;
+
+    // Seed isolated in-memory test fixtures ONLY for API/workflow tests (real app boots with 0 faculty & 0 timetables)
+    const adminHash = bcrypt.hashSync(ADMIN_PASS, 8);
+    const facHash = bcrypt.hashSync(FACULTY_PASS, 8);
+    await db.run(
+      `INSERT INTO users (user_id, pnrno, email, password_hash, full_name, role, department_id, status)
+       VALUES
+         ('USR-COORD001', 'COORD001', 'cse.admin@gmrit.edu.in', $1, 'Dr. K. Lakshmana Rao (HOD CSE)', 'DEPT_ADMIN', 'CSE', 'ACTIVE'),
+         ('USR-COORD002', 'COORD002', 'timetable.coord@gmrit.edu.in', $1, 'Timetable Coordinator (CSE)', 'COORDINATOR', 'CSE', 'ACTIVE'),
+         ('USR-52171', '52171', 'sravani.m@gmritdu.edu.in', $2, 'M. Sravani (Faculty Instructor)', 'TEACHING_STAFF', 'CSE', 'ACTIVE'),
+         ('USR-52172', '52172', 'faculty2.cse@gmritdu.edu.in', $2, 'Test Substitute Faculty (CSE)', 'TEACHING_STAFF', 'CSE', 'ACTIVE'),
+         ('USR-50008', '50008', 'raghu.m@gmrit.edu.in', $2, 'M. Raghu (Technical Lab Staff)', 'NON_TEACHING_STAFF', 'CSE', 'ACTIVE')
+       ON CONFLICT (pnrno) DO NOTHING`,
+      [adminHash, facHash]
+    );
+    await db.run(
+      `INSERT INTO staff (staff_id, user_id, department_id, full_name, category, designation, official_email, display_approved)
+       VALUES
+         ('52171', 'USR-52171', 'CSE', 'M. Sravani', 'TEACHING', 'Assistant Professor', 'sravani.m@gmritdu.edu.in', 1),
+         ('52172', 'USR-52172', 'CSE', 'Test Substitute Faculty', 'TEACHING', 'Assistant Professor', 'faculty2.cse@gmritdu.edu.in', 1),
+         ('50008', 'USR-50008', 'CSE', 'M. Raghu', 'NON_TEACHING', 'Technical Assistant', 'raghu.m@gmrit.edu.in', 1)
+       ON CONFLICT (staff_id) DO NOTHING`
+    );
+
     await new Promise((resolve) => {
       server = http.createServer(app);
       server.listen(0, '127.0.0.1', () => {
@@ -1745,6 +1783,10 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       assert.equal(gridCellEvent?.status, 'EVENT');
       assert.equal(gridCellEvent?.booking?.title, 'IEEE Robotics Workshop');
 
+      assert.equal(seededStaffCountBeforeTests, 0, 'Production bootstrap must start with 0 pre-loaded faculty');
+      assert.equal(seededDocsCountBeforeTests, 0, 'Production bootstrap must start with 0 uploaded timetable documents');
+      assert.equal(seededSlotsCountBeforeTests, 0, 'Production bootstrap must start with 0 pre-loaded timetable slots');
+
       // Clean up test booking & slot
       await api(`/api/v1/laboratories/bookings/${encodeURIComponent(confirmedBookingId)}`, {
         method: 'DELETE',
@@ -1754,6 +1796,15 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
         method: 'DELETE',
         token: tokens.coordCse
       });
+    });
+
+    it('supports section=ALL aggregation across all sections in a semester', async () => {
+      const resAll = await api('/api/v1/timetables/section?department=CSE&semester=SEM_7&section=ALL', {
+        token: tokens.coordCse
+      });
+      assert.equal(resAll.status, 200);
+      assert.equal(resAll.json.success, true);
+      assert.ok(Array.isArray(resAll.json.data.slots));
     });
   });
 });

@@ -556,10 +556,10 @@ const navCatalog: Record<AcademicScreen, NavItem> = {
   substitutions: { id: 'substitutions', label: 'Leave & Substitutions', mobileLabel: 'Subs', icon: UserCheck },
   recommendations: { id: 'availability', label: 'Facility Availability', mobileLabel: 'Spaces', icon: Sliders },
   users: { id: 'users', label: 'Users & Roles', mobileLabel: 'Users', icon: UserRoundCog },
-  feedback: { id: 'feedback', label: 'System Feedback', mobileLabel: 'Feedback', icon: MessageSquareText },
+  feedback: { id: 'feedback', label: 'Issue & Feedback', mobileLabel: 'Feedback', icon: MessageSquareText },
   notifications: { id: 'notifications', label: 'My Notifications', mobileLabel: 'Alerts', icon: Bell },
   profile: { id: 'profile', label: 'My Profile & Settings', mobileLabel: 'Profile', icon: Settings },
-  telemetry: { id: 'telemetry', label: 'System Health', mobileLabel: 'Health', icon: HeartPulse },
+  telemetry: { id: 'telemetry', label: 'Activity & Status', mobileLabel: 'Status', icon: HeartPulse },
 }
 
 const roleNavigation: Record<BackendRole, AcademicScreen[]> = {
@@ -713,7 +713,7 @@ function getRoleNavItemLabel(id: AcademicScreen, role: BackendRole, fallback: st
     if (id === 'availability') return 'School Vacancy Matrix'
     if (id === 'bookings') return 'School Approvals'
     if (id === 'feedback') return 'School Feedback Queue'
-    if (id === 'telemetry') return 'School Audit & Telemetry'
+    if (id === 'telemetry') return 'School Activity Logs'
     if (id === 'profile') return 'My Profile & Settings'
   }
   if (role === 'SUPER_ADMIN') {
@@ -899,10 +899,10 @@ const screenCopy: Record<
     empty: '',
   },
   telemetry: {
-    title: 'Institutional System Health & Audit',
-    subtitle: 'Service availability, storage connectivity, capacity readiness, and schedule integrity verification',
-    action: 'Run Health Check',
-    empty: 'System health verification pending.',
+    title: 'Institutional Status & Activity Logs',
+    subtitle: 'Service availability, capacity readiness, and schedule change verification',
+    action: 'Refresh Status',
+    empty: 'Institutional status check pending.',
   },
 }
 
@@ -1212,6 +1212,187 @@ function LoadingSkeleton() {
    TIMETABLE VIEWS (Weekly Matrix Grid + Day List + Continuous Lab Highlighting)
    ========================================================================= */
 
+function useBulkSelection(validIds: string[]) {
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const validKey = validIds.join('|')
+
+  useEffect(() => {
+    const allowed = new Set(validIds)
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev
+      const next = new Set<string>()
+      prev.forEach((id) => {
+        if (allowed.has(id)) next.add(id)
+      })
+      return next.size === prev.size ? prev : next
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [validKey])
+
+  const allSelected = validIds.length > 0 && validIds.every((id) => selectedIds.has(id))
+  const someSelected = selectedIds.size > 0 && !allSelected
+
+  const toggle = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const toggleAll = () => {
+    if (allSelected) setSelectedIds(new Set())
+    else setSelectedIds(new Set(validIds))
+  }
+
+  const clear = () => setSelectedIds(new Set())
+
+  return {
+    selectedIds,
+    selectedList: Array.from(selectedIds),
+    selectedCount: selectedIds.size,
+    allSelected,
+    someSelected,
+    isSelected: (id: string) => selectedIds.has(id),
+    toggle,
+    toggleAll,
+    clear,
+  }
+}
+
+async function runBulkRequests(
+  ids: string[],
+  buildUrl: (id: string) => string,
+  options: { method?: 'DELETE' | 'PUT' | 'PATCH' | 'POST'; body?: unknown; label?: string } = {}
+): Promise<{ succeeded: number; failed: number; firstError: string | null }> {
+  const method = options.method || 'DELETE'
+  let succeeded = 0
+  let failed = 0
+  let firstError: string | null = null
+
+  const chunkSize = 5
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const batch = ids.slice(i, i + chunkSize)
+    await Promise.all(
+      batch.map(async (id) => {
+        try {
+          const raw = await backendFetch(buildUrl(id), {
+            method,
+            ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+          })
+          const res = (await raw.json().catch(() => ({}))) as { success?: boolean; status?: string; message?: string }
+          if (!raw.ok || res?.success === false || res?.status === 'error') {
+            failed++
+            if (!firstError) firstError = res?.message || 'Operation could not be completed.'
+          } else {
+            succeeded++
+          }
+        } catch (err: any) {
+          failed++
+          if (!firstError) firstError = err?.message || 'Network or permission error.'
+        }
+      })
+    )
+  }
+
+  const itemText = options.label || 'items'
+  if (succeeded > 0) {
+    window.dispatchEvent(
+      new CustomEvent('gmritdu:toast', {
+        detail: {
+          message:
+            failed > 0
+              ? `Updated ${succeeded} ${itemText}; ${failed} could not be processed (${firstError}).`
+              : `Completed action on ${succeeded} selected ${itemText}.`,
+          type: failed > 0 ? 'info' : 'success',
+        },
+      })
+    )
+    window.dispatchEvent(new Event('gmritdu:data-change'))
+  } else if (failed > 0) {
+    window.dispatchEvent(
+      new CustomEvent('gmritdu:toast', {
+        detail: { message: firstError || `Failed to process selected ${itemText}.`, type: 'error' },
+      })
+    )
+  }
+
+  return { succeeded, failed, firstError }
+}
+
+function BulkActionBar({
+  totalCount,
+  selectedCount,
+  allSelected,
+  onToggleAll,
+  onClear,
+  onDeleteSelected,
+  deleting,
+  itemLabel = 'records',
+  deleteLabel = 'Delete Selected',
+  extraActions,
+}: {
+  totalCount: number
+  selectedCount: number
+  allSelected: boolean
+  onToggleAll: () => void
+  onClear: () => void
+  onDeleteSelected?: () => void
+  deleting?: boolean
+  itemLabel?: string
+  deleteLabel?: string
+  extraActions?: React.ReactNode
+}) {
+  if (totalCount === 0) return null
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-[#f8fbfa] dark:bg-[#042024] px-3.5 py-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-[#003135] dark:text-[#55d6dc]">
+          <input
+            type="checkbox"
+            checked={allSelected}
+            onChange={onToggleAll}
+            className="h-3.5 w-3.5 rounded border-[#9cb4b2] text-[#08747c] accent-[#08747c] cursor-pointer"
+          />
+          <span>
+            {allSelected ? `All ${totalCount} ${itemLabel} selected` : `Select All (${totalCount})`}
+          </span>
+        </label>
+        {selectedCount > 0 && (
+          <span className="rounded-full bg-[#08747c]/15 dark:bg-[#08747c]/35 px-2 py-0.5 text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc]">
+            {selectedCount} selected
+          </span>
+        )}
+      </div>
+
+      {selectedCount > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {extraActions}
+          {onDeleteSelected && (
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={onDeleteSelected}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-[#331114] px-3 py-1.5 text-[11px] font-bold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-[#41171b] disabled:opacity-50 cursor-pointer"
+            >
+              <Trash2 size={12} />
+              {deleting ? 'Removing...' : `${deleteLabel} (${selectedCount})`}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClear}
+            className="rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 py-1.5 text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3] hover:text-[#003135] cursor-pointer"
+          >
+            Clear
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function mapBookingsToTimetableRecords(
   bookings: Array<any>,
   context?: { roomLabel?: string; labId?: string; labName?: string; isLab?: boolean }
@@ -1272,6 +1453,8 @@ function TimetableMasterView({
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'list' : 'matrix'
   )
   const [searchFilter, setSearchFilter] = useState('')
+  const [bulkDeletingSlots, setBulkDeletingSlots] = useState(false)
+  const [confirmBulkDeleteOpen, setConfirmBulkDeleteOpen] = useState(false)
 
   const filteredRecords = useMemo(() => {
     if (!searchFilter.trim()) return records
@@ -1282,9 +1465,34 @@ function TimetableMasterView({
         (r.subtitle && r.subtitle.toLowerCase().includes(q)) ||
         String(r.meta?.room_id || '').toLowerCase().includes(q) ||
         String(r.meta?.subject_code || '').toLowerCase().includes(q) ||
-        String(r.meta?.faculty_name || '').toLowerCase().includes(q)
+        String(r.meta?.faculty_name || '').toLowerCase().includes(q) ||
+        String(r.meta?.section_name || '').toLowerCase().includes(q)
     )
   }, [records, searchFilter])
+
+  const selectableSlotIds = useMemo(
+    () =>
+      canDelete
+        ? filteredRecords.filter((r) => !r.meta?.is_extra_booking).map((r) => r.id)
+        : [],
+    [canDelete, filteredRecords]
+  )
+  const slotSelection = useBulkSelection(selectableSlotIds)
+
+  const handleBulkDeleteSlots = async () => {
+    setBulkDeletingSlots(true)
+    try {
+      await runBulkRequests(
+        slotSelection.selectedList,
+        (id) => `/api/v1/admin/slots/${encodeURIComponent(id)}`,
+        { method: 'DELETE', label: 'timetable slots' }
+      )
+      slotSelection.clear()
+      setConfirmBulkDeleteOpen(false)
+    } finally {
+      setBulkDeletingSlots(false)
+    }
+  }
 
   const slotsByDay = useMemo(() => {
     const map: Record<string, AcademicRecord[]> = {
@@ -1337,7 +1545,7 @@ function TimetableMasterView({
           )}
           {section && (
             <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-              Sec {section}
+              {section === 'ALL' ? 'All Sections' : `Sec ${section}`}
             </span>
           )}
           <span className="text-xs text-[#7a898c] dark:text-[#7ba09d] font-medium">
@@ -1352,7 +1560,7 @@ function TimetableMasterView({
             <input
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
-              placeholder="Search subject, faculty, room..."
+              placeholder="Search subject, faculty, section, room..."
               className="h-8 w-full rounded-lg border border-[#d6dfde] dark:border-[#175259] bg-[#fafcfb] dark:bg-[#072a2f] pl-7 pr-2.5 text-xs outline-none focus:border-[#08747c]"
             />
           </div>
@@ -1391,18 +1599,48 @@ function TimetableMasterView({
         </div>
       </div>
 
+      {canDelete && selectableSlotIds.length > 0 && (
+        <BulkActionBar
+          totalCount={selectableSlotIds.length}
+          selectedCount={slotSelection.selectedCount}
+          allSelected={slotSelection.allSelected}
+          onToggleAll={slotSelection.toggleAll}
+          onClear={slotSelection.clear}
+          onDeleteSelected={() => setConfirmBulkDeleteOpen(true)}
+          deleting={bulkDeletingSlots}
+          itemLabel="timetable slots"
+          deleteLabel="Delete Selected Slots"
+        />
+      )}
+
       {viewMode === 'matrix' ? (
         <WeeklyMatrixGrid
           slotsByDay={slotsByDay}
           activePeriod={activePeriod}
           canDelete={canDelete}
           onAddSlot={onAddSlot}
+          isSelected={canDelete ? slotSelection.isSelected : undefined}
+          onToggleSelect={canDelete ? slotSelection.toggle : undefined}
         />
       ) : (
         <DayByDayListView
           records={filteredRecords}
           canDelete={canDelete}
           onAddSlot={onAddSlot}
+          isSelected={canDelete ? slotSelection.isSelected : undefined}
+          onToggleSelect={canDelete ? slotSelection.toggle : undefined}
+        />
+      )}
+
+      {confirmBulkDeleteOpen && (
+        <ConfirmActionModal
+          title="Delete Selected Timetable Slots?"
+          subject={`${slotSelection.selectedCount} scheduled class period(s)`}
+          description="Removes all selected classes from the active published timetable across student, faculty, classroom, and laboratory views."
+          confirmLabel={`Delete ${slotSelection.selectedCount} Slots`}
+          loading={bulkDeletingSlots}
+          onClose={() => setConfirmBulkDeleteOpen(false)}
+          onConfirm={handleBulkDeleteSlots}
         />
       )}
     </div>
@@ -1414,11 +1652,15 @@ function WeeklyMatrixGrid({
   activePeriod,
   canDelete,
   onAddSlot,
+  isSelected,
+  onToggleSelect,
 }: {
   slotsByDay: Record<string, AcademicRecord[]>
   activePeriod: number | null
   canDelete: boolean
   onAddSlot?: (prefill: { day_of_week: string; period_index: string }) => void
+  isSelected?: (id: string) => boolean
+  onToggleSelect?: (id: string) => void
 }) {
   return (
     <Panel className="overflow-hidden">
@@ -1489,11 +1731,18 @@ function WeeklyMatrixGrid({
           <tbody>
             {ACADEMIC_DAYS.map((day) => {
               const daySlots = slotsByDay[day] || []
-              const slotByPeriod: Record<number, AcademicRecord> = {}
+              const slotsByPeriod: Record<number, AcademicRecord[]> = {}
               daySlots.forEach((s) => {
                 const idx = Number(s.meta?.period_index)
-                if (idx && (!slotByPeriod[idx] || (slotByPeriod[idx].meta?.is_extra_booking && !s.meta?.is_extra_booking))) {
-                  slotByPeriod[idx] = s
+                if (idx) {
+                  if (!slotsByPeriod[idx]) slotsByPeriod[idx] = []
+                  if (s.meta?.is_extra_booking && slotsByPeriod[idx].some((x) => !x.meta?.is_extra_booking)) {
+                    return
+                  }
+                  if (!s.meta?.is_extra_booking) {
+                    slotsByPeriod[idx] = slotsByPeriod[idx].filter((x) => !x.meta?.is_extra_booking)
+                  }
+                  slotsByPeriod[idx].push(s)
                 }
               })
 
@@ -1504,23 +1753,23 @@ function WeeklyMatrixGrid({
                     <span className="hidden sm:inline">{day.slice(3)}</span>
                   </td>
 
-                  <GridCell slot={slotByPeriod[1]} day={day} period={1} canDelete={canDelete} isLive={activePeriod === 1} onAddSlot={onAddSlot} />
-                  <GridCell slot={slotByPeriod[2]} day={day} period={2} canDelete={canDelete} isLive={activePeriod === 2} onAddSlot={onAddSlot} />
+                  <GridCell slots={slotsByPeriod[1]} day={day} period={1} canDelete={canDelete} isLive={activePeriod === 1} onAddSlot={onAddSlot} isSelected={isSelected} onToggleSelect={onToggleSelect} />
+                  <GridCell slots={slotsByPeriod[2]} day={day} period={2} canDelete={canDelete} isLive={activePeriod === 2} onAddSlot={onAddSlot} isSelected={isSelected} onToggleSelect={onToggleSelect} />
 
                   <td className="border-l border-r border-[#dce4e3] dark:border-[#124349] bg-[#f0f4f3]/60 dark:bg-[#02181b] text-center text-[10px] font-semibold text-[#92a1a0]">
                     ·
                   </td>
 
-                  <GridCell slot={slotByPeriod[3]} day={day} period={3} canDelete={canDelete} isLive={activePeriod === 3} onAddSlot={onAddSlot} />
-                  <GridCell slot={slotByPeriod[4]} day={day} period={4} canDelete={canDelete} isLive={activePeriod === 4} onAddSlot={onAddSlot} />
+                  <GridCell slots={slotsByPeriod[3]} day={day} period={3} canDelete={canDelete} isLive={activePeriod === 3} onAddSlot={onAddSlot} isSelected={isSelected} onToggleSelect={onToggleSelect} />
+                  <GridCell slots={slotsByPeriod[4]} day={day} period={4} canDelete={canDelete} isLive={activePeriod === 4} onAddSlot={onAddSlot} isSelected={isSelected} onToggleSelect={onToggleSelect} />
 
                   <td className="border-l border-r border-[#dce4e3] dark:border-[#124349] bg-[#e8efee]/60 dark:bg-[#02181b] text-center text-[10px] font-semibold text-[#076970]/60 dark:text-[#55d6dc]/60">
                     ·
                   </td>
 
-                  <GridCell slot={slotByPeriod[5]} day={day} period={5} canDelete={canDelete} isLive={activePeriod === 5} onAddSlot={onAddSlot} />
-                  <GridCell slot={slotByPeriod[6]} day={day} period={6} canDelete={canDelete} isLive={activePeriod === 6} onAddSlot={onAddSlot} />
-                  <GridCell slot={slotByPeriod[7]} day={day} period={7} canDelete={canDelete} isLive={activePeriod === 7} onAddSlot={onAddSlot} />
+                  <GridCell slots={slotsByPeriod[5]} day={day} period={5} canDelete={canDelete} isLive={activePeriod === 5} onAddSlot={onAddSlot} isSelected={isSelected} onToggleSelect={onToggleSelect} />
+                  <GridCell slots={slotsByPeriod[6]} day={day} period={6} canDelete={canDelete} isLive={activePeriod === 6} onAddSlot={onAddSlot} isSelected={isSelected} onToggleSelect={onToggleSelect} />
+                  <GridCell slots={slotsByPeriod[7]} day={day} period={7} canDelete={canDelete} isLive={activePeriod === 7} onAddSlot={onAddSlot} isSelected={isSelected} onToggleSelect={onToggleSelect} />
                 </tr>
               )
             })}
@@ -1532,21 +1781,25 @@ function WeeklyMatrixGrid({
 }
 
 function GridCell({
-  slot,
+  slots,
   day,
   period,
   canDelete,
   isLive,
   onAddSlot,
+  isSelected,
+  onToggleSelect,
 }: {
-  slot?: AcademicRecord
+  slots?: AcademicRecord[]
   day: string
   period: number
   canDelete: boolean
   isLive: boolean
   onAddSlot?: (prefill: { day_of_week: string; period_index: string }) => void
+  isSelected?: (id: string) => boolean
+  onToggleSelect?: (id: string) => void
 }) {
-  if (!slot) {
+  if (!slots || slots.length === 0) {
     return (
       <td
         className={`border-l border-[#e8efee] dark:border-[#124349] p-1 text-center text-[10px] text-[#9ba8a9] ${isLive ? 'bg-[#f4faf9] dark:bg-[#063137]' : ''
@@ -1569,71 +1822,96 @@ function GridCell({
     )
   }
 
-  const isExtraBooking = Boolean(slot.meta?.is_extra_booking)
-  const isContinuous = Boolean(slot.meta?.is_continuous)
-  const isLab = !isExtraBooking && Boolean(slot.meta?.is_laboratory || slot.meta?.lab_name)
-  const continuousLabel = slot.meta?.continuous_label ? String(slot.meta.continuous_label) : null
-
   return (
     <td
       className={`border-l border-[#e8efee] dark:border-[#124349] p-1 align-top transition-colors ${isLive ? 'bg-[#f0faf9] dark:bg-[#08383e]' : ''
         }`}
     >
-      <div
-        className={`flex flex-col justify-between rounded-md border p-1.5 text-left h-full min-h-[58px] ${
-          isExtraBooking
-            ? 'border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-[#2a1f0b]'
-            : isContinuous
-              ? 'border-[#08747c]/30 dark:border-[#0fa4af]/40 bg-[#ebf7f6] dark:bg-[#06343a]'
-              : isLab
-                ? 'border-[#c9e3d9] dark:border-[#13493b] bg-[#f2f9f6] dark:bg-[#052924]'
-                : 'border-[#e0e7e6] dark:border-[#124349] bg-white dark:bg-[#082a2f]'
-          }`}
-      >
-        <div>
-          <div className="flex items-center justify-between gap-1">
-            <span className={`font-mono text-[9px] font-bold truncate ${isExtraBooking ? 'text-amber-800 dark:text-amber-300' : 'text-[#08747c] dark:text-[#55d6dc]'}`}>
-              {String(slot.meta?.subject_code || slot.id.split('-').slice(-2).join('-'))}
-            </span>
-            {isExtraBooking ? (
-              <span className="rounded bg-amber-200/80 dark:bg-amber-900/60 px-1 py-0.2 text-[8px] font-bold text-amber-900 dark:text-amber-200 shrink-0">
-                BOOKED
-              </span>
-            ) : isLab ? (
-              <span className="rounded bg-[#08747c]/10 dark:bg-[#08747c]/30 px-1 py-0.2 text-[8px] font-bold text-[#08747c] dark:text-[#55d6dc]">
-                LAB
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-0.5 line-clamp-1 text-[10px] font-semibold text-[#172326] dark:text-[#e2f0ef] leading-tight" title={slot.title}>
-            {slot.title}
-          </p>
-        </div>
+      <div className="space-y-1">
+        {slots.map((slot) => {
+          const isExtraBooking = Boolean(slot.meta?.is_extra_booking)
+          const isContinuous = Boolean(slot.meta?.is_continuous)
+          const isLab = !isExtraBooking && Boolean(slot.meta?.is_laboratory || slot.meta?.lab_name)
+          const continuousLabel = slot.meta?.continuous_label ? String(slot.meta.continuous_label) : null
+          const checked = isSelected ? isSelected(slot.id) : false
 
-        <div className="mt-1 border-t border-black/5 dark:border-white/5 pt-0.5 text-[9px] text-[#647376] dark:text-[#8ea5a3]">
-          <p className="truncate font-medium" title={slot.subtitle || String(slot.meta?.faculty_name || '')}>
-            {slot.subtitle || String(slot.meta?.faculty_name || '')}
-          </p>
-          <div className="flex items-center justify-between mt-0.5">
-            <span className="truncate font-mono text-[8px] text-[#7a898c] dark:text-[#7ba09d]">
-              {isExtraBooking
-                ? String(slot.meta?.booking_date || slot.meta?.room_id || 'CONFIRMED')
-                : String(slot.meta?.room_id || slot.meta?.room_number || '')}
-            </span>
-            {continuousLabel && (
-              <span className="text-[8px] font-semibold text-[#08747c] dark:text-[#55d6dc]" title={continuousLabel}>
-                Continuous
-              </span>
-            )}
-          </div>
-        </div>
+          return (
+            <div
+              key={slot.id}
+              className={`flex flex-col justify-between rounded-md border p-1.5 text-left ${slots.length === 1 ? 'h-full min-h-[58px]' : ''} ${
+                checked
+                  ? 'border-[#08747c] ring-1 ring-[#08747c] bg-[#e6f6f5] dark:bg-[#083b41]'
+                  : isExtraBooking
+                    ? 'border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-[#2a1f0b]'
+                    : isContinuous
+                      ? 'border-[#08747c]/30 dark:border-[#0fa4af]/40 bg-[#ebf7f6] dark:bg-[#06343a]'
+                      : isLab
+                        ? 'border-[#c9e3d9] dark:border-[#13493b] bg-[#f2f9f6] dark:bg-[#052924]'
+                        : 'border-[#e0e7e6] dark:border-[#124349] bg-white dark:bg-[#082a2f]'
+                }`}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1 min-w-0">
+                    {canDelete && !isExtraBooking && onToggleSelect && (
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => onToggleSelect(slot.id)}
+                        aria-label={`Select slot ${slot.title}`}
+                        className="h-3 w-3 shrink-0 rounded accent-[#08747c] cursor-pointer"
+                      />
+                    )}
+                    <span className={`font-mono text-[9px] font-bold truncate ${isExtraBooking ? 'text-amber-800 dark:text-amber-300' : 'text-[#08747c] dark:text-[#55d6dc]'}`}>
+                      {String(slot.meta?.subject_code || slot.id.split('-').slice(-2).join('-'))}
+                    </span>
+                  </div>
+                  {isExtraBooking ? (
+                    <span className="rounded bg-amber-200/80 dark:bg-amber-900/60 px-1 py-0.2 text-[8px] font-bold text-amber-900 dark:text-amber-200 shrink-0">
+                      BOOKED
+                    </span>
+                  ) : isLab ? (
+                    <span className="rounded bg-[#08747c]/10 dark:bg-[#08747c]/30 px-1 py-0.2 text-[8px] font-bold text-[#08747c] dark:text-[#55d6dc]">
+                      LAB
+                    </span>
+                  ) : slot.meta?.section_name ? (
+                    <span className="rounded bg-slate-100 dark:bg-slate-800 px-1 py-0.2 text-[8px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                      Sec {String(slot.meta.section_name)}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-0.5 line-clamp-1 text-[10px] font-semibold text-[#172326] dark:text-[#e2f0ef] leading-tight" title={slot.title}>
+                  {slot.title}
+                </p>
+              </div>
 
-        {canDelete && !isExtraBooking && (
-          <div className="mt-0.5 flex items-center justify-end gap-2">
-            <EditSlotButton slot={slot} />
-            <DeleteSlotButton slotId={slot.id} />
-          </div>
-        )}
+              <div className="mt-1 border-t border-black/5 dark:border-white/5 pt-0.5 text-[9px] text-[#647376] dark:text-[#8ea5a3]">
+                <p className="truncate font-medium" title={slot.subtitle || String(slot.meta?.faculty_name || '')}>
+                  {slot.subtitle || String(slot.meta?.faculty_name || '')}
+                </p>
+                <div className="flex items-center justify-between mt-0.5">
+                  <span className="truncate font-mono text-[8px] text-[#7a898c] dark:text-[#7ba09d]">
+                    {isExtraBooking
+                      ? String(slot.meta?.booking_date || slot.meta?.room_id || 'CONFIRMED')
+                      : String(slot.meta?.room_id || slot.meta?.room_number || '')}
+                  </span>
+                  {continuousLabel && (
+                    <span className="text-[8px] font-semibold text-[#08747c] dark:text-[#55d6dc]" title={continuousLabel}>
+                      Continuous
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {canDelete && !isExtraBooking && (
+                <div className="mt-0.5 flex items-center justify-end gap-2">
+                  <EditSlotButton slot={slot} />
+                  <DeleteSlotButton slotId={slot.id} />
+                </div>
+              )}
+            </div>
+          )
+        })}
       </div>
     </td>
   )
@@ -1643,10 +1921,14 @@ function DayByDayListView({
   records,
   canDelete,
   onAddSlot,
+  isSelected,
+  onToggleSelect,
 }: {
   records: AcademicRecord[]
   canDelete: boolean
   onAddSlot?: (prefill: { day_of_week: string; period_index: string }) => void
+  isSelected?: (id: string) => boolean
+  onToggleSelect?: (id: string) => void
 }) {
   const groups = useMemo(() => {
     return records.reduce<Record<string, AcademicRecord[]>>((res, r) => {
@@ -1697,23 +1979,37 @@ function DayByDayListView({
                   const isExtraBooking = Boolean(slot.meta?.is_extra_booking)
                   const isContinuous = Boolean(slot.meta?.is_continuous)
                   const isLab = !isExtraBooking && Boolean(slot.meta?.is_laboratory || slot.meta?.lab_name)
+                  const checked = isSelected ? isSelected(slot.id) : false
                   return (
                     <div
                       key={slot.id}
                       className={`rounded-lg border p-3.5 transition ${
-                        isExtraBooking
-                          ? 'border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-[#2a1f0b]'
-                          : isContinuous
-                            ? 'border-[#08747c]/30 dark:border-[#0fa4af]/40 bg-[#ebf7f6] dark:bg-[#06343a]'
-                            : isLab
-                              ? 'border-[#c9e3d9] dark:border-[#13493b] bg-[#f2f9f6] dark:bg-[#052924]'
-                              : 'border-[#e0e7e6] dark:border-[#124349] bg-white dark:bg-[#082a2f]'
+                        checked
+                          ? 'border-[#08747c] ring-1 ring-[#08747c] bg-[#e6f6f5] dark:bg-[#083b41]'
+                          : isExtraBooking
+                            ? 'border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-[#2a1f0b]'
+                            : isContinuous
+                              ? 'border-[#08747c]/30 dark:border-[#0fa4af]/40 bg-[#ebf7f6] dark:bg-[#06343a]'
+                              : isLab
+                                ? 'border-[#c9e3d9] dark:border-[#13493b] bg-[#f2f9f6] dark:bg-[#052924]'
+                                : 'border-[#e0e7e6] dark:border-[#124349] bg-white dark:bg-[#082a2f]'
                         }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className={`font-mono text-[10px] font-semibold ${isExtraBooking ? 'text-amber-800 dark:text-amber-300' : 'text-[#08747c] dark:text-[#55d6dc]'}`}>
-                          {String(slot.meta?.period || `Period ${slot.meta?.period_index}`)}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {canDelete && !isExtraBooking && onToggleSelect && (
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => onToggleSelect(slot.id)}
+                              aria-label={`Select slot ${slot.title}`}
+                              className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                            />
+                          )}
+                          <span className={`font-mono text-[10px] font-semibold ${isExtraBooking ? 'text-amber-800 dark:text-amber-300' : 'text-[#08747c] dark:text-[#55d6dc]'}`}>
+                            {String(slot.meta?.period || `Period ${slot.meta?.period_index}`)}
+                          </span>
+                        </div>
                         {isExtraBooking ? (
                           <span className="rounded bg-amber-200/80 dark:bg-amber-900/60 px-1.5 py-0.5 text-[9px] font-bold text-amber-900 dark:text-amber-200">
                             BOOKED ({String(slot.meta?.booking_type || 'EVENT')})
@@ -7622,8 +7918,60 @@ function FacultyDirectoryTableView({
     [records, busyMap]
   )
 
+  const deletableStaffIds = useMemo(
+    () =>
+      canDeleteStaff
+        ? filtered
+            .filter((r) => canGovernDept(String(r.meta?.department_id || 'CSE')))
+            .map((r) => String(r.meta?.staff_id || r.id))
+        : [],
+    [canDeleteStaff, filtered, canGovernDept]
+  )
+  const staffSel = useBulkSelection(deletableStaffIds)
+  const [bulkDeletingStaff, setBulkDeletingStaff] = useState(false)
+  const [confirmBulkDeleteStaff, setConfirmBulkDeleteStaff] = useState(false)
+
+  const handleBulkDeleteStaff = async () => {
+    setBulkDeletingStaff(true)
+    try {
+      await runBulkRequests(
+        staffSel.selectedList,
+        (id) => `/api/v1/staff/${encodeURIComponent(id)}`,
+        { method: 'DELETE', label: 'faculty / staff profiles' }
+      )
+      staffSel.clear()
+      setConfirmBulkDeleteStaff(false)
+    } finally {
+      setBulkDeletingStaff(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
+      {canDeleteStaff && deletableStaffIds.length > 0 && (
+        <BulkActionBar
+          totalCount={deletableStaffIds.length}
+          selectedCount={staffSel.selectedCount}
+          allSelected={staffSel.allSelected}
+          onToggleAll={staffSel.toggleAll}
+          onClear={staffSel.clear}
+          onDeleteSelected={() => setConfirmBulkDeleteStaff(true)}
+          deleting={bulkDeletingStaff}
+          itemLabel="staff records"
+          deleteLabel="Delete Selected"
+        />
+      )}
+      {confirmBulkDeleteStaff && (
+        <ConfirmActionModal
+          title="Delete Selected Faculty & Staff?"
+          subject={`${staffSel.selectedCount} selected profile(s)`}
+          description="Removes all selected faculty and technical staff profiles from the directory and releases assigned slots."
+          confirmLabel={`Delete ${staffSel.selectedCount} Profiles`}
+          loading={bulkDeletingStaff}
+          onClose={() => setConfirmBulkDeleteStaff(false)}
+          onConfirm={handleBulkDeleteStaff}
+        />
+      )}
       {/* Category Pills & Filters */}
       <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-3 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
@@ -7828,6 +8176,15 @@ function FacultyDirectoryTableView({
               <Panel key={`card-${record.id}`} className="p-3.5 space-y-2.5 border border-[#dce4e3] dark:border-[#124349]">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
+                    {canDeleteStaff && canGovernDept(dept) && (
+                      <input
+                        type="checkbox"
+                        checked={staffSel.isSelected(staffId)}
+                        onChange={() => staffSel.toggle(staffId)}
+                        aria-label={`Select ${record.title}`}
+                        className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer shrink-0"
+                      />
+                    )}
                     <FacultyAvatar name={record.title} photo={meta.photo_url ? String(meta.photo_url) : null} size="sm" />
                     <div className="min-w-0">
                       <span className="font-semibold text-[#003135] dark:text-[#e0f2fe] text-xs block truncate">{record.title}</span>
@@ -7898,6 +8255,17 @@ function FacultyDirectoryTableView({
         <table className="w-full min-w-[960px] border-collapse text-left text-xs stagger-table">
           <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#031d21]">
             <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
+              {canDeleteStaff && (
+                <th className="w-9 p-3">
+                  <input
+                    type="checkbox"
+                    checked={staffSel.allSelected}
+                    onChange={staffSel.toggleAll}
+                    aria-label="Select all staff"
+                    className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                  />
+                </th>
+              )}
               <th className="p-3 font-semibold text-[#003135] dark:text-[#55d6dc]">Staff Member &amp; ID</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Cadre & Designation</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Department</th>
@@ -10740,6 +11108,72 @@ function LabBookingsTableView({
   const pendingCount = records.filter((r) => String(r.meta?.status || r.status || '').toUpperCase() === 'PENDING').length
   const confirmedCount = records.filter((r) => ['APPROVED', 'CONFIRMED'].includes(String(r.meta?.status || r.status || '').toUpperCase())).length
 
+  const selectableBookingEntries = useMemo(
+    () =>
+      groupedBookings.filter((grp) => {
+        const meta = grp.record.meta || {}
+        const date = String(meta.booking_date || '')
+        const displayStatus = resolveBookingDisplayStatus(String(meta.status || grp.record.status || 'PENDING'), date)
+        const isOwner = String(meta.booked_by_user_id || '') === user.userId
+        const isTerminal = ['CANCELLED', 'REJECTED', 'COMPLETED'].includes(displayStatus)
+        return (isOwner || canApprove) && !isTerminal
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [groupedBookings, user.userId, canApprove]
+  )
+  const bookingSel = useBulkSelection(selectableBookingEntries.map((g) => g.primaryId))
+  const [bulkBookingWorking, setBulkBookingWorking] = useState(false)
+  const [confirmBulkCancelBookings, setConfirmBulkCancelBookings] = useState(false)
+
+  const resolveSelectedBookingIds = () => {
+    const out: string[] = []
+    selectableBookingEntries.forEach((g) => {
+      if (bookingSel.isSelected(g.primaryId)) out.push(...g.bookingIds)
+    })
+    return out
+  }
+
+  const handleBulkCancelBookings = async () => {
+    const ids = resolveSelectedBookingIds()
+    if (!ids.length) return
+    setBulkBookingWorking(true)
+    try {
+      await runBulkRequests(
+        ids,
+        (id) => `/api/v1/laboratories/bookings/${encodeURIComponent(id)}`,
+        { method: 'DELETE', label: 'laboratory bookings' }
+      )
+      bookingSel.clear()
+      setConfirmBulkCancelBookings(false)
+      if (onRefresh) onRefresh()
+    } finally {
+      setBulkBookingWorking(false)
+    }
+  }
+
+  const handleBulkApproveBookings = async () => {
+    const pendingIds: string[] = []
+    selectableBookingEntries.forEach((g) => {
+      if (bookingSel.isSelected(g.primaryId)) {
+        const st = String(g.record.meta?.status || g.record.status || '').toUpperCase()
+        if (st === 'PENDING') pendingIds.push(...g.bookingIds)
+      }
+    })
+    if (!pendingIds.length) return
+    setBulkBookingWorking(true)
+    try {
+      await runBulkRequests(
+        pendingIds,
+        (id) => `/api/v1/laboratories/bookings/${encodeURIComponent(id)}/approval`,
+        { method: 'PUT', body: { action: 'APPROVE' }, label: 'pending bookings' }
+      )
+      bookingSel.clear()
+      if (onRefresh) onRefresh()
+    } finally {
+      setBulkBookingWorking(false)
+    }
+  }
+
   const renderStatusPill = (displaySt: string, compact = false) => {
     const cls =
       displaySt === 'CONFIRMED'
@@ -10932,10 +11366,56 @@ function LabBookingsTableView({
       </div>
 
       {/* Desktop Table (md+) */}
+      {selectableBookingEntries.length > 0 && (
+        <BulkActionBar
+          totalCount={selectableBookingEntries.length}
+          selectedCount={bookingSel.selectedCount}
+          allSelected={bookingSel.allSelected}
+          onToggleAll={bookingSel.toggleAll}
+          onClear={bookingSel.clear}
+          onDeleteSelected={() => setConfirmBulkCancelBookings(true)}
+          deleting={bulkBookingWorking}
+          itemLabel="bookings"
+          deleteLabel="Cancel / Remove Selected"
+          extraActions={
+            canApprove ? (
+              <button
+                type="button"
+                disabled={bulkBookingWorking}
+                onClick={handleBulkApproveBookings}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                <CheckCircle2 size={12} />
+                Confirm Pending
+              </button>
+            ) : null
+          }
+        />
+      )}
+      {confirmBulkCancelBookings && (
+        <ConfirmActionModal
+          title="Cancel Selected Laboratory Bookings?"
+          subject={`${bookingSel.selectedCount} selected booking group(s)`}
+          description="Cancels all selected pending or upcoming laboratory reservations and releases their time slots."
+          confirmLabel={`Cancel ${bookingSel.selectedCount} Bookings`}
+          loading={bulkBookingWorking}
+          onClose={() => setConfirmBulkCancelBookings(false)}
+          onConfirm={handleBulkCancelBookings}
+        />
+      )}
       <div className="hidden md:block overflow-auto max-h-[calc(100vh-350px)] rounded-xl border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] shadow-xs">
         <table className="w-full min-w-[950px] border-collapse text-left text-xs">
           <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#031d21]">
             <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
+              <th className="w-9 p-3">
+                <input
+                  type="checkbox"
+                  checked={bookingSel.allSelected}
+                  onChange={bookingSel.toggleAll}
+                  aria-label="Select all bookings"
+                  className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                />
+              </th>
               <th className="p-3 font-semibold text-[#003135] dark:text-[#55d6dc]">Booking Ref & Date</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Laboratory Venue</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Purpose / Academic Context</th>
@@ -10978,6 +11458,17 @@ function LabBookingsTableView({
 
                 return (
                   <tr key={grp.primaryId} className="border-b border-[#e8efee] dark:border-[#124349] last:border-0 hover:bg-[#fafcfc] dark:hover:bg-[#082e34] transition-colors">
+                    <td className="p-3">
+                      {canCancel && (
+                        <input
+                          type="checkbox"
+                          checked={bookingSel.isSelected(grp.primaryId)}
+                          onChange={() => bookingSel.toggle(grp.primaryId)}
+                          aria-label={`Select booking ${bookingId}`}
+                          className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                        />
+                      )}
+                    </td>
                     <td className="p-3">
                       <span className="font-mono text-xs font-bold text-[#003135] dark:text-[#55d6dc] block">
                         {bookingId}
@@ -11310,8 +11801,60 @@ function AcademicCalendarTableView({
     return list
   }, [records, eventTypeFilter, searchTerm, sortBy])
 
+  const deletableEventIds = useMemo(
+    () =>
+      canManageEvents
+        ? filtered
+            .filter((r) => canGovernDept(r.meta?.department_id ? String(r.meta.department_id) : null))
+            .map((r) => String(r.meta?.event_id || r.id))
+        : [],
+    [canManageEvents, filtered, canGovernDept]
+  )
+  const eventSel = useBulkSelection(deletableEventIds)
+  const [bulkDeletingEvents, setBulkDeletingEvents] = useState(false)
+  const [confirmBulkDeleteEvents, setConfirmBulkDeleteEvents] = useState(false)
+
+  const handleBulkDeleteEvents = async () => {
+    setBulkDeletingEvents(true)
+    try {
+      await runBulkRequests(
+        eventSel.selectedList,
+        (id) => `/api/v1/events/${encodeURIComponent(id)}`,
+        { method: 'DELETE', label: 'academic calendar events' }
+      )
+      eventSel.clear()
+      setConfirmBulkDeleteEvents(false)
+    } finally {
+      setBulkDeletingEvents(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
+      {canManageEvents && deletableEventIds.length > 0 && (
+        <BulkActionBar
+          totalCount={deletableEventIds.length}
+          selectedCount={eventSel.selectedCount}
+          allSelected={eventSel.allSelected}
+          onToggleAll={eventSel.toggleAll}
+          onClear={eventSel.clear}
+          onDeleteSelected={() => setConfirmBulkDeleteEvents(true)}
+          deleting={bulkDeletingEvents}
+          itemLabel="calendar events"
+          deleteLabel="Delete Selected"
+        />
+      )}
+      {confirmBulkDeleteEvents && (
+        <ConfirmActionModal
+          title="Delete Selected Calendar Events?"
+          subject={`${eventSel.selectedCount} selected event(s)`}
+          description="Removes all selected holidays, exam notices, and academic events from the calendar."
+          confirmLabel={`Delete ${eventSel.selectedCount} Events`}
+          loading={bulkDeletingEvents}
+          onClose={() => setConfirmBulkDeleteEvents(false)}
+          onConfirm={handleBulkDeleteEvents}
+        />
+      )}
       {/* Control Suite */}
       <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
         <div className="relative w-full sm:w-80">
@@ -11464,6 +12007,17 @@ function AcademicCalendarTableView({
           <table className="w-full min-w-[900px] border-collapse text-left text-xs stagger-table">
             <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#031d21]">
               <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
+                {canManageEvents && (
+                  <th className="w-9 p-3">
+                    <input
+                      type="checkbox"
+                      checked={eventSel.allSelected}
+                      onChange={eventSel.toggleAll}
+                      aria-label="Select all calendar events"
+                      className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="p-3 font-semibold text-[#003135] dark:text-[#55d6dc]">Event Date & Duration</th>
                 <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Event Designation & Subject</th>
                 <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Classification</th>
@@ -11493,8 +12047,23 @@ function AcademicCalendarTableView({
                   const dept = String(meta.department_id || 'All Autonomous Depts')
                   const description = String(meta.description || r.subtitle || '')
 
+                  const evtId = String(meta.event_id || r.id)
+                  const canGovRow = canGovernDept(meta.department_id ? String(meta.department_id) : null)
                   return (
                     <tr key={r.id} className="border-b border-[#e8efee] dark:border-[#124349] last:border-0 hover:bg-[#fafcfc] dark:hover:bg-[#082e34] transition-colors">
+                      {canManageEvents && (
+                        <td className="p-3">
+                          {canGovRow && (
+                            <input
+                              type="checkbox"
+                              checked={eventSel.isSelected(evtId)}
+                              onChange={() => eventSel.toggle(evtId)}
+                              aria-label={`Select ${r.title}`}
+                              className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                            />
+                          )}
+                        </td>
+                      )}
                       <td className="p-3">
                         <span className="font-mono text-xs font-bold text-[#003135] dark:text-[#55d6dc] block">
                           {eventDate}
@@ -12250,8 +12819,64 @@ function UsersDirectoryTableView({
   const statusIcon = (s: string) =>
     s === 'ACTIVE' ? <CheckCircle2 size={12} /> : s === 'SUSPENDED' ? <XCircle size={12} /> : <Clock size={12} />
 
+  const deletableUserIds = useMemo(
+    () =>
+      filtered
+        .filter((r) => {
+          const meta = r.meta || {}
+          const role = String(meta.role || 'STUDENT').toUpperCase()
+          const dept = String(meta.department_id || 'CSE')
+          return user.userId !== r.id && canManageRow(role, dept)
+        })
+        .map((r) => String(r.meta?.user_id || r.id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filtered, user.userId, canManageUsers, creatableRoles]
+  )
+  const userSel = useBulkSelection(deletableUserIds)
+  const [bulkDeletingUsers, setBulkDeletingUsers] = useState(false)
+  const [confirmBulkDeleteUsers, setConfirmBulkDeleteUsers] = useState(false)
+
+  async function handleBulkDeleteUsers() {
+    setBulkDeletingUsers(true)
+    try {
+      await runBulkRequests(
+        userSel.selectedList,
+        (id) => `/api/v1/admin/users/${encodeURIComponent(id)}`,
+        { method: 'DELETE', label: 'user accounts' }
+      )
+      userSel.clear()
+      setConfirmBulkDeleteUsers(false)
+    } finally {
+      setBulkDeletingUsers(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
+      {canManageUsers && deletableUserIds.length > 0 && (
+        <BulkActionBar
+          totalCount={deletableUserIds.length}
+          selectedCount={userSel.selectedCount}
+          allSelected={userSel.allSelected}
+          onToggleAll={userSel.toggleAll}
+          onClear={userSel.clear}
+          onDeleteSelected={() => setConfirmBulkDeleteUsers(true)}
+          deleting={bulkDeletingUsers}
+          itemLabel="user accounts"
+          deleteLabel="Delete Selected"
+        />
+      )}
+      {confirmBulkDeleteUsers && (
+        <ConfirmActionModal
+          title="Delete Selected User Accounts?"
+          subject={`${userSel.selectedCount} selected user account(s)`}
+          description="Permanently removes all selected accounts from portal access and directory listings."
+          confirmLabel={`Delete ${userSel.selectedCount} Users`}
+          loading={bulkDeletingUsers}
+          onClose={() => setConfirmBulkDeleteUsers(false)}
+          onConfirm={handleBulkDeleteUsers}
+        />
+      )}
       {user.role !== 'SUPER_ADMIN' && (
         <div className="rounded-xl border border-[#c3e2df] dark:border-[#2e4656] bg-[#eef8f7] dark:bg-[#182732] px-4 py-2.5 text-xs text-[#003135] dark:text-[#d0e0ea] flex flex-wrap items-center justify-between gap-2">
           <span>
@@ -12386,6 +13011,17 @@ function UsersDirectoryTableView({
         <table className="w-full min-w-[1000px] border-collapse text-left text-xs">
           <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#1f3240]">
             <tr className="border-b border-[#dce4e3] dark:border-[#2e4656]">
+              {canManageUsers && (
+                <th className="w-9 p-3">
+                  <input
+                    type="checkbox"
+                    checked={userSel.allSelected}
+                    onChange={userSel.toggleAll}
+                    aria-label="Select all users"
+                    className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                  />
+                </th>
+              )}
               <th className="p-3 font-semibold text-[#003135] dark:text-[#38e0d2]">User &amp; Staff ID / Student No</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#a6bcc9]">Assigned Role</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#a6bcc9]">Department Scope</th>
@@ -12413,11 +13049,25 @@ function UsersDirectoryTableView({
                 const accStatus = String(r.status || meta.status || 'ACTIVE')
                 const isSelf = user.userId === r.id
                 const canEditThisRow = canManageRow(role, dept)
+                const targetUid = String(meta.user_id || r.id)
                 return (
                   <tr
                     key={r.id}
                     className="border-b border-[#e8efee] dark:border-[#2e4656] last:border-0 hover:bg-[#fafcfc] dark:hover:bg-[#1f3240]/60 transition-colors"
                   >
+                    {canManageUsers && (
+                      <td className="p-3">
+                        {canEditThisRow && !isSelf && (
+                          <input
+                            type="checkbox"
+                            checked={userSel.isSelected(targetUid)}
+                            onChange={() => userSel.toggle(targetUid)}
+                            aria-label={`Select user ${r.title}`}
+                            className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                          />
+                        )}
+                      </td>
+                    )}
                     <td className="p-3">
                       <div className="flex items-center gap-2.5">
                         <FacultyAvatar name={r.title} size="sm" />
@@ -12950,8 +13600,55 @@ function FeedbackLogsTableView({
     })
   }, [records, categoryFilter, statusFilter, deptFilter, searchTerm])
 
+  const deletableFeedbackIds = useMemo(
+    () => (canUpdateStatus ? filtered.map((r) => String(r.meta?.feedback_id || r.id)) : []),
+    [canUpdateStatus, filtered]
+  )
+  const feedbackSel = useBulkSelection(deletableFeedbackIds)
+  const [bulkDeletingFeedback, setBulkDeletingFeedback] = useState(false)
+  const [confirmBulkDeleteFeedback, setConfirmBulkDeleteFeedback] = useState(false)
+
+  const handleBulkDeleteFeedback = async () => {
+    setBulkDeletingFeedback(true)
+    try {
+      await runBulkRequests(
+        feedbackSel.selectedList,
+        (id) => `/api/v1/feedback/${encodeURIComponent(id)}`,
+        { method: 'DELETE', label: 'feedback reports' }
+      )
+      feedbackSel.clear()
+      setConfirmBulkDeleteFeedback(false)
+    } finally {
+      setBulkDeletingFeedback(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
+      {canUpdateStatus && deletableFeedbackIds.length > 0 && (
+        <BulkActionBar
+          totalCount={deletableFeedbackIds.length}
+          selectedCount={feedbackSel.selectedCount}
+          allSelected={feedbackSel.allSelected}
+          onToggleAll={feedbackSel.toggleAll}
+          onClear={feedbackSel.clear}
+          onDeleteSelected={() => setConfirmBulkDeleteFeedback(true)}
+          deleting={bulkDeletingFeedback}
+          itemLabel="reports"
+          deleteLabel="Delete Selected"
+        />
+      )}
+      {confirmBulkDeleteFeedback && (
+        <ConfirmActionModal
+          title="Delete Selected Feedback Reports?"
+          subject={`${feedbackSel.selectedCount} selected report(s)`}
+          description="Removes all selected issue and feedback entries permanently."
+          confirmLabel={`Delete ${feedbackSel.selectedCount} Reports`}
+          loading={bulkDeletingFeedback}
+          onClose={() => setConfirmBulkDeleteFeedback(false)}
+          onConfirm={handleBulkDeleteFeedback}
+        />
+      )}
       {/* Control Suite */}
       <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex flex-col gap-3 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -13098,6 +13795,17 @@ function FeedbackLogsTableView({
         <table className="w-full min-w-[980px] border-collapse text-left text-xs">
           <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#031d21]">
             <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
+              {canUpdateStatus && (
+                <th className="w-9 p-3">
+                  <input
+                    type="checkbox"
+                    checked={feedbackSel.allSelected}
+                    onChange={feedbackSel.toggleAll}
+                    aria-label="Select all feedback reports"
+                    className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                  />
+                </th>
+              )}
               <th className="p-3 font-semibold text-[#003135] dark:text-[#55d6dc]">Ticket ID</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Category & Department</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Subject & Observation</th>
@@ -13130,6 +13838,17 @@ function FeedbackLogsTableView({
 
                 return (
                   <tr key={r.id} className="border-b border-[#e8efee] dark:border-[#124349] last:border-0 hover:bg-[#fafcfc] dark:hover:bg-[#082e34] transition-colors">
+                    {canUpdateStatus && (
+                      <td className="p-3">
+                        <input
+                          type="checkbox"
+                          checked={feedbackSel.isSelected(feedbackId)}
+                          onChange={() => feedbackSel.toggle(feedbackId)}
+                          aria-label={`Select report ${feedbackId}`}
+                          className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     <td className="p-3 font-mono text-xs font-bold text-[#003135] dark:text-[#55d6dc]">
                       {feedbackId}
                     </td>
@@ -13886,19 +14605,19 @@ function IngestionProgressModal({
   if (!open) return null
 
   const uploadSteps = [
-    { min: 0, max: 20, label: 'Reading & validating document binary buffer' },
-    { min: 20, max: 45, label: 'Scanning sheets & extracting weekly period cells' },
-    { min: 45, max: 70, label: 'Resolving courses, 233 faculty & 168 campus venues' },
-    { min: 70, max: 90, label: 'Cross-checking collision matrix & staging slots' },
-    { min: 90, max: 100, label: 'Document Staged & Verified Ready for Review' },
+    { min: 0, max: 20, label: 'Reading & checking uploaded timetable file' },
+    { min: 20, max: 45, label: 'Scanning sheets & reading weekly period cells' },
+    { min: 45, max: 70, label: 'Matching courses, instructors & campus rooms' },
+    { min: 70, max: 90, label: 'Checking schedule conflicts & preparing draft' },
+    { min: 90, max: 100, label: 'Timetable Draft Verified & Ready for Review' },
   ]
 
   const publishSteps = [
-    { min: 0, max: 25, label: 'Initiating schedule sanity & constraint validation' },
-    { min: 25, max: 50, label: 'Locking classroom reservations & lab allocations' },
-    { min: 50, max: 75, label: 'Committing timetable slots into live database' },
-    { min: 75, max: 95, label: 'Generating version snapshot & syncing student cohorts' },
-    { min: 95, max: 100, label: 'Live Schedule Published & Broadcast Active' },
+    { min: 0, max: 25, label: 'Verifying schedule & institutional rules' },
+    { min: 25, max: 50, label: 'Allocating classrooms & laboratory sessions' },
+    { min: 50, max: 75, label: 'Saving timetable classes to live schedule' },
+    { min: 75, max: 95, label: 'Updating class, faculty & student timetables' },
+    { min: 95, max: 100, label: 'Live Schedule Published & Active' },
   ]
 
   const steps = type === 'upload' ? uploadSteps : publishSteps
@@ -15094,8 +15813,56 @@ function IngestionAuditStagingTableView({
     })
   }, [records, statusFilter, deptFilter, searchTerm])
 
+  const filteredDocIds = useMemo(
+    () => filtered.map((r) => String(r.meta?.doc_id || r.id)),
+    [filtered]
+  )
+  const docSel = useBulkSelection(filteredDocIds)
+  const [bulkDeletingDocs, setBulkDeletingDocs] = useState(false)
+  const [confirmBulkDeleteDocs, setConfirmBulkDeleteDocs] = useState(false)
+
+  const handleBulkDeleteDocs = async () => {
+    setBulkDeletingDocs(true)
+    try {
+      await runBulkRequests(
+        docSel.selectedList,
+        (id) => `/api/v1/timetables/ingest/staged/${encodeURIComponent(id)}`,
+        { method: 'DELETE', label: 'uploaded timetables' }
+      )
+      docSel.clear()
+      setConfirmBulkDeleteDocs(false)
+      if (onRefresh) onRefresh()
+    } finally {
+      setBulkDeletingDocs(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
+      {filteredDocIds.length > 0 && (
+        <BulkActionBar
+          totalCount={filteredDocIds.length}
+          selectedCount={docSel.selectedCount}
+          allSelected={docSel.allSelected}
+          onToggleAll={docSel.toggleAll}
+          onClear={docSel.clear}
+          onDeleteSelected={() => setConfirmBulkDeleteDocs(true)}
+          deleting={bulkDeletingDocs}
+          itemLabel="uploaded schedules"
+          deleteLabel="Delete Selected"
+        />
+      )}
+      {confirmBulkDeleteDocs && (
+        <ConfirmActionModal
+          title="Delete Selected Uploaded Timetables?"
+          subject={`${docSel.selectedCount} selected timetable upload(s)`}
+          description="Removes all selected uploaded schedule files from the draft and publishing queue."
+          confirmLabel={`Delete ${docSel.selectedCount} Files`}
+          loading={bulkDeletingDocs}
+          onClose={() => setConfirmBulkDeleteDocs(false)}
+          onConfirm={handleBulkDeleteDocs}
+        />
+      )}
       {/* Control Suite */}
       <Panel className="p-3.5 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
         <div className="relative w-full sm:w-80">
@@ -15214,6 +15981,15 @@ function IngestionAuditStagingTableView({
         <table className="w-full min-w-[900px] border-collapse text-left text-xs">
           <thead className="sticky top-0 z-10 bg-[#f7f9f9] dark:bg-[#031d21]">
             <tr className="border-b border-[#dce4e3] dark:border-[#124349]">
+              <th className="w-9 p-3">
+                <input
+                  type="checkbox"
+                  checked={docSel.allSelected}
+                  onChange={docSel.toggleAll}
+                  aria-label="Select all uploaded timetables"
+                  className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                />
+              </th>
               <th className="p-3 font-semibold text-[#003135] dark:text-[#55d6dc]">Doc ID &amp; Upload Date</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Source File &amp; Coordinator</th>
               <th className="p-3 font-semibold text-[#526164] dark:text-[#8ea5a3]">Department &amp; Academic Scope</th>
@@ -15245,6 +16021,15 @@ function IngestionAuditStagingTableView({
 
                 return (
                   <tr key={r.id} className="border-b border-[#e8efee] dark:border-[#124349] last:border-0 hover:bg-[#fafcfc] dark:hover:bg-[#082e34] transition-colors">
+                    <td className="p-3">
+                      <input
+                        type="checkbox"
+                        checked={docSel.isSelected(docId)}
+                        onChange={() => docSel.toggle(docId)}
+                        aria-label={`Select ${filename}`}
+                        className="h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer"
+                      />
+                    </td>
                     <td className="p-3">
                       <button
                         type="button"
@@ -15355,7 +16140,7 @@ function IngestionAuditStagingTableView({
         <ConfirmActionModal
           title="Delete Uploaded Timetable Record?"
           subject={`${deletingDoc.id} — ${deletingDoc.filename}`}
-          description="Removes this staged or historical timetable upload file from the ingestion audit queue."
+          description="Removes this uploaded timetable record from the schedule review queue."
           confirmLabel="Delete Record"
           loading={deletingDocLoading}
           error={deletingDocError}
@@ -15561,7 +16346,7 @@ function ContinuousActivityLogMonitor() {
             )}
           </div>
           <h3 className="mt-1.5 text-sm font-bold text-[#003135] dark:text-[#f4f9fb]">
-            Continuous Institutional Activity &amp; Security Telemetry Stream
+            Live Institutional Activity &amp; Security Log
           </h3>
           <p className="text-xs text-[#647376] dark:text-[#a6bcc9]">
             Automatic live monitoring across governance changes, sign-in security notices, and institutional workspace actions.
@@ -15739,10 +16524,10 @@ function ContinuousActivityLogMonitor() {
                           : 'bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-300'
                       }`}
                     >
-                      {ok ? `Completed (${code})` : `Notice (${code})`}
+                      {ok ? 'Completed' : 'Attention'}
                     </span>
                     <span className="font-mono text-[#647376] dark:text-[#a6bcc9]">
-                      {typeof row.duration_ms === 'number' ? `${row.duration_ms} ms` : '—'}
+                      {typeof row.duration_ms === 'number' ? 'Processed' : '—'}
                     </span>
                   </div>
                 </div>
@@ -15896,11 +16681,11 @@ function ContinuousActivityLogMonitor() {
                               : 'bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-300'
                           }`}
                         >
-                          {ok ? `Completed (${code})` : `Notice (${code})`}
+                          {ok ? 'Completed' : 'Attention'}
                         </span>
                       </td>
                       <td className="p-2.5 text-right font-mono text-[11px] text-[#647376] dark:text-[#a6bcc9]">
-                        {typeof row.duration_ms === 'number' ? `${row.duration_ms} ms` : '—'}
+                        {typeof row.duration_ms === 'number' ? 'Processed' : '—'}
                       </td>
                     </tr>
                   )
@@ -15969,7 +16754,7 @@ function SystemHealthAuditTableView({
             telemetryTab === 'probes' ? 'bg-[#08747c] text-white' : 'text-[#526164] dark:text-[#8ea5a3]'
           }`}
         >
-          Service Health Probes
+          Service Readiness
         </button>
         {canAudit && (
           <button
@@ -15979,7 +16764,7 @@ function SystemHealthAuditTableView({
               telemetryTab === 'activity' ? 'bg-[#08747c] text-white' : 'text-[#526164] dark:text-[#8ea5a3]'
             }`}
           >
-            Activity &amp; Security Audit
+            Activity &amp; Security Log
           </button>
         )}
         <button
@@ -15989,7 +16774,7 @@ function SystemHealthAuditTableView({
             telemetryTab === 'blockchain' ? 'bg-[#08747c] text-white' : 'text-[#526164] dark:text-[#8ea5a3]'
           }`}
         >
-          Blockchain Integrity Ledger
+          Verified Change Ledger
         </button>
       </div>
 
@@ -16003,7 +16788,7 @@ function SystemHealthAuditTableView({
       <div className="md:hidden space-y-2.5 stagger-grid">
         {records.length === 0 ? (
           <Panel className="p-6 text-center text-xs text-[#7a898c]">
-            Probing institutional telemetry...
+            Checking institutional service readiness...
           </Panel>
         ) : (
           records.map((r) => {
@@ -16162,13 +16947,13 @@ function TimetableIngestionHeader({
     const progressInterval = setInterval(() => {
       curPercent += Math.floor(Math.random() * 10) + 5
       if (curPercent > 91) curPercent = 91
-      let stage = 'Reading & validating document binary buffer...'
+      let stage = 'Reading & checking uploaded timetable file...'
       if (curPercent >= 20 && curPercent < 45) {
-        stage = 'Scanning sheets & extracting weekly period cells...'
+        stage = 'Scanning sheets & reading weekly period cells...'
       } else if (curPercent >= 45 && curPercent < 70) {
-        stage = 'Resolving courses, 233 faculty & 168 campus venues...'
+        stage = 'Matching courses, instructors & campus rooms...'
       } else if (curPercent >= 70) {
-        stage = 'Cross-checking collision matrix & staging slots...'
+        stage = 'Checking schedule conflicts & preparing draft...'
       }
       setUploadProgress((prev) => ({
         ...prev,
@@ -18555,7 +19340,7 @@ function LiveTimetableStudioView({
               </select>
 
               <div className="flex items-center gap-1 rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] p-0.5">
-                {['A', 'B', 'C', 'D'].map((sec) => (
+                {['ALL', 'A', 'B', 'C', 'D'].map((sec) => (
                   <button
                     key={sec}
                     type="button"
@@ -18566,7 +19351,7 @@ function LiveTimetableStudioView({
                         : 'text-[#526164] dark:text-[#8ea5a3] hover:text-[#003135]'
                     }`}
                   >
-                    Sec {sec}
+                    {sec === 'ALL' ? 'All Sections' : `Sec ${sec}`}
                   </button>
                 ))}
               </div>
@@ -18577,7 +19362,7 @@ function LiveTimetableStudioView({
                 type="button"
                 onClick={() =>
                   onAddSlot({
-                    section_id: `${department}-${semester}-${section}`,
+                    section_id: `${department}-${semester}-${section === 'ALL' ? 'A' : section}`,
                     version_id: sectionRes.data?.data?.version?.version_id || '',
                   })
                 }
@@ -18677,7 +19462,7 @@ function LiveTimetableStudioView({
                 ? (cell) =>
                     onAddSlot({
                       ...cell,
-                      section_id: `${department}-${semester}-${section}`,
+                      section_id: `${department}-${semester}-${section === 'ALL' ? 'A' : section}`,
                       version_id: sectionRes.data?.data?.version?.version_id || '',
                       is_laboratory: 'false',
                     })
@@ -19043,6 +19828,25 @@ function NotificationsScreenView({
     [list, filterMode]
   )
 
+  const noticeSel = useBulkSelection(visible.map((n) => n.notification_id))
+  const [bulkDeletingNotices, setBulkDeletingNotices] = useState(false)
+
+  const handleBulkDeleteNotices = async () => {
+    if (!noticeSel.selectedCount) return
+    setBulkDeletingNotices(true)
+    try {
+      await runBulkRequests(
+        noticeSel.selectedList,
+        (id) => `/api/v1/notifications/${encodeURIComponent(id)}`,
+        { method: 'DELETE', label: 'notifications' }
+      )
+      noticeSel.clear()
+      noticesRes.retry()
+    } finally {
+      setBulkDeletingNotices(false)
+    }
+  }
+
   const markRead = async (id?: string) => {
     await backendFetch(
       id ? `/api/v1/notifications/${encodeURIComponent(id)}/read` : '/api/v1/notifications/read-all',
@@ -19081,6 +19885,20 @@ function NotificationsScreenView({
         </button>
       </Panel>
 
+      {visible.length > 0 && (
+        <BulkActionBar
+          totalCount={visible.length}
+          selectedCount={noticeSel.selectedCount}
+          allSelected={noticeSel.allSelected}
+          onToggleAll={noticeSel.toggleAll}
+          onClear={noticeSel.clear}
+          onDeleteSelected={handleBulkDeleteNotices}
+          deleting={bulkDeletingNotices}
+          itemLabel="notifications"
+          deleteLabel="Delete Selected"
+        />
+      )}
+
       {visible.length === 0 ? (
         <Panel className="p-8 text-center text-xs text-[#7a898c]">
           No notifications found in this view.
@@ -19096,13 +19914,22 @@ function NotificationsScreenView({
                   : 'border-[#08747c]/50 bg-[#f4fbfb] dark:bg-[#062e34]'
               }`}
             >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  {!n.is_read && <span className="h-2 w-2 rounded-full bg-[#08747c]" />}
-                  <strong className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe]">{n.title}</strong>
-                  <span className="font-mono text-[9px] text-[#7a898c]">{String(n.created_at || '').slice(0, 16).replace('T', ' ')}</span>
+              <div className="flex items-start gap-2.5 min-w-0">
+                <input
+                  type="checkbox"
+                  checked={noticeSel.isSelected(n.notification_id)}
+                  onChange={() => noticeSel.toggle(n.notification_id)}
+                  aria-label={`Select notification ${n.title}`}
+                  className="mt-1 h-3.5 w-3.5 rounded accent-[#08747c] cursor-pointer shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!n.is_read && <span className="h-2 w-2 rounded-full bg-[#08747c]" />}
+                    <strong className="text-xs font-bold text-[#003135] dark:text-[#e0f2fe]">{n.title}</strong>
+                    <span className="font-mono text-[9px] text-[#7a898c]">{String(n.created_at || '').slice(0, 16).replace('T', ' ')}</span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#526164] dark:text-[#a6bcc9]">{n.message}</p>
                 </div>
-                <p className="mt-1 text-xs text-[#526164] dark:text-[#a6bcc9]">{n.message}</p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {allowedScreens.includes('bookings') && (String(n.type || '').includes('LAB') || String(n.message || '').toLowerCase().includes('booking')) && (
@@ -23580,15 +24407,15 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
                 ? 'border-emerald-200/90 dark:border-emerald-800/60 bg-emerald-50/90 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/90 dark:hover:bg-emerald-900/40'
                 : 'border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
             }`}
-            title={`Real-Time Telemetry Stream: ${telemetryHeartbeat.healthy ? 'Active & Healthy' : 'Connecting...'} (Last sync: ${telemetryHeartbeat.lastPing.toLocaleTimeString()})`}
-            aria-label="Real-time Institutional Telemetry"
+            title={`Live Campus Sync: ${telemetryHeartbeat.healthy ? 'Connected' : 'Reconnecting...'} (Last checked: ${telemetryHeartbeat.lastPing.toLocaleTimeString()})`}
+            aria-label="Live Campus Sync"
           >
             <span className="relative flex h-2 w-2">
               <span className={`absolute inline-flex h-full w-full animate-ping rounded-full ${telemetryHeartbeat.healthy ? 'bg-emerald-400 opacity-75' : 'bg-amber-400'}`} />
               <span className={`relative inline-flex h-2 w-2 rounded-full ${telemetryHeartbeat.healthy ? 'bg-emerald-500' : 'bg-amber-500'}`} />
             </span>
             <span className="font-mono text-[10px] tracking-wide uppercase font-bold hidden lg:inline">
-              Live Telemetry
+              Live Sync
             </span>
           </button>
           )}
@@ -23747,7 +24574,7 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
           <span className="text-[10px] text-[#87a6a4] uppercase font-semibold">Active Institutional Scope</span>
           <strong className="mt-1 block text-xs font-semibold text-white truncate">
             {user.role === 'SUPER_ADMIN'
-              ? 'Campus Super Admin · Root Governance'
+              ? 'Campus Super Admin · University Governance'
               : user.role === 'DEAN'
               ? (deanSchool ? `${deanSchool.school_id} · ${deanSchool.name}` : 'Executive School Governance')
               : user.role === 'STUDENT'
@@ -23793,15 +24620,15 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
           })}
         </nav>
 
-        {/* Live Telemetry Streaming Status Badge (governors & staff only) */}
+        {/* Live Sync Status Badge (governors & staff only) */}
         {user.role !== 'STUDENT' && (
           <div className="my-2.5 px-3 py-2 rounded-xl bg-black/25 border border-white/10 flex items-center justify-between text-[11px]">
             <span className="flex items-center gap-2 text-[#9bbec0]">
               <span className={`h-2 w-2 rounded-full ${telemetryHeartbeat.healthy ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-              Live Telemetry
+              Live Sync
             </span>
             <span className="font-mono text-[10px] font-bold text-[#55d6dc]">
-              {telemetryHeartbeat.healthy ? 'STREAMING' : 'CONNECTING'}
+              {telemetryHeartbeat.healthy ? 'CONNECTED' : 'RECONNECTING'}
             </span>
           </div>
         )}

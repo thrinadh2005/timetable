@@ -147,20 +147,35 @@ async function getSectionTimetable(departmentId, semesterId, sectionName) {
   const rawSem = (semesterId || '').toString().trim().toUpperCase();
   const normSem = rawSem.startsWith('SEM_') ? rawSem : (rawSem ? `SEM_${rawSem}` : 'SEM_3');
   const normSec = (sectionName || '').trim().toUpperCase();
+  const isAllSections = normSec === 'ALL' || !normSec;
 
-  const section = await db.get(
-    `
-      SELECT s.*, sem.semester_number, ay.year_label, ay.year_id, d.name as department_name
-      FROM sections s
-      JOIN semesters sem ON s.semester_id = sem.semester_id
-      JOIN academic_years ay ON sem.year_id = ay.year_id
-      JOIN departments d ON s.department_id = d.department_id
-      WHERE s.department_id = $1 
-        AND s.semester_id = $2 
-        AND s.section_name = $3
-    `,
-    [normDept, normSem, normSec]
-  );
+  const section = isAllSections
+    ? await db.get(
+        `
+          SELECT s.*, sem.semester_number, ay.year_label, ay.year_id, d.name as department_name
+          FROM sections s
+          JOIN semesters sem ON s.semester_id = sem.semester_id
+          JOIN academic_years ay ON sem.year_id = ay.year_id
+          JOIN departments d ON s.department_id = d.department_id
+          WHERE s.department_id = $1 AND s.semester_id = $2
+          ORDER BY s.section_name ASC
+          LIMIT 1
+        `,
+        [normDept, normSem]
+      )
+    : await db.get(
+        `
+          SELECT s.*, sem.semester_number, ay.year_label, ay.year_id, d.name as department_name
+          FROM sections s
+          JOIN semesters sem ON s.semester_id = sem.semester_id
+          JOIN academic_years ay ON sem.year_id = ay.year_id
+          JOIN departments d ON s.department_id = d.department_id
+          WHERE s.department_id = $1 
+            AND s.semester_id = $2 
+            AND s.section_name = $3
+        `,
+        [normDept, normSem, normSec]
+      );
 
   if (!section) {
     return null;
@@ -178,12 +193,19 @@ async function getSectionTimetable(departmentId, semesterId, sectionName) {
 
   if (!version) {
     return {
-      section,
+      section: isAllSections ? { ...section, section_id: `${normDept}-${normSem}-ALL`, section_name: 'ALL' } : section,
       version: null,
       slots: [],
       message: 'No published timetable version found for this department.'
     };
   }
+
+  const slotWhere = isAllSections
+    ? 'sec.department_id = $1 AND sec.semester_id = $2 AND s.version_id = $3'
+    : 's.section_id = $1 AND s.version_id = $2';
+  const slotParams = isAllSections
+    ? [normDept, normSem, version.version_id]
+    : [section.section_id, version.version_id];
 
   const slots = await db.all(
     `
@@ -219,7 +241,7 @@ async function getSectionTimetable(departmentId, semesterId, sectionName) {
       JOIN semesters sem ON sec.semester_id = sem.semester_id
       JOIN rooms r ON s.room_id = r.room_id
       LEFT JOIN laboratories l ON s.lab_id = l.lab_id
-      WHERE s.section_id = $1 AND s.version_id = $2
+      WHERE ${slotWhere}
       ORDER BY 
         CASE s.day_of_week
           WHEN 'MONDAY' THEN 1
@@ -230,9 +252,10 @@ async function getSectionTimetable(departmentId, semesterId, sectionName) {
           WHEN 'SATURDAY' THEN 6
           ELSE 7
         END,
-        s.period_index ASC
+        s.period_index ASC,
+        sec.section_name ASC
     `,
-    [section.section_id, version.version_id]
+    slotParams
   );
 
   const slotIds = slots.map((s) => s.slot_id);

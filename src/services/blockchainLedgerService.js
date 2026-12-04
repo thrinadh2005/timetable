@@ -273,65 +273,45 @@ const DEMO_ACCOUNTS = {
   },
   DEPT_ADMIN: {
     key: 'DEPT_ADMIN',
-    pnr: 'COORD001',
-    email: 'cse.admin@gmrit.edu.in',
-    name: 'Prof. CSE Timetable Coordinator',
+    pnr: 'HOD-CSE',
+    email: 'hod_cse@gmritdu.edu.in',
+    name: 'Dr. K. Lakshmana Rao (HOD CSE)',
     role: 'DEPT_ADMIN',
-    roleLabel: 'HOD & Departmental Timetable Coordinator',
+    roleLabel: 'HOD & Departmental Administrator',
     dept: 'CSE',
     description: 'CSE departmental timetables, faculty load distribution & approvals'
   },
   DEAN: {
     key: 'DEAN',
     pnr: 'DEAN001',
-    email: 'dean.soac@gmritdu.edu.in',
+    email: 'dean_soac@gmritdu.edu.in',
     name: 'Dr. A. V. Ramana',
     role: 'DEAN',
     roleLabel: 'Executive Dean — School of Advanced Computing (SOAC)',
     dept: 'CSE',
     school: 'SOAC',
-    description: 'School-wide governance across CSE, AIML, AIDS, IT & CYBER: approvals, feedback & telemetry'
+    description: 'School-wide governance across CSE, AIML, AIDS, IT & CYBER: approvals, feedback & logs'
   },
   DEAN_SOAE: {
     key: 'DEAN_SOAE',
     pnr: 'DEAN002',
     email: 'dean.soae@gmritdu.edu.in',
-    name: 'Dr. M. V. Nageswara Rao',
+    name: 'Dr. P. Ramana',
     role: 'DEAN',
     roleLabel: 'Executive Dean — School of Advanced Engineering (SOAE)',
     dept: 'ECE',
     school: 'SOAE',
-    description: 'School-wide governance across ECE, EEE, MECH & CIVIL: approvals, feedback & telemetry'
+    description: 'School-wide governance across ECE, EEE, MECH & CIVIL: approvals, feedback & logs'
   },
   COORDINATOR: {
     key: 'COORDINATOR',
-    pnr: 'COORD002',
-    email: 'timetable.coord@gmrit.edu.in',
-    name: 'Prof. B. Sravanthi',
+    pnr: 'COORD-CSE',
+    email: 'coord.cse@gmrit.edu.in',
+    name: 'Timetable Coordinator (CSE)',
     role: 'COORDINATOR',
     roleLabel: 'Department Timetable Coordinator',
     dept: 'CSE',
     description: 'Drafting & updating departmental class timetables and slot arrangements'
-  },
-  TEACHING_STAFF: {
-    key: 'TEACHING_STAFF',
-    pnr: '52171',
-    email: 'sravani.m@gmritdu.edu.in',
-    name: 'Mrs. M. Sravani',
-    role: 'TEACHING_STAFF',
-    roleLabel: 'Faculty Member (Active Practical Sessions)',
-    dept: 'CSE',
-    description: 'Assigned courses: AI Lab (23CS308), CA Lab (23CS509), Data Analytics Lab'
-  },
-  NON_TEACHING_STAFF: {
-    key: 'NON_TEACHING_STAFF',
-    pnr: '50008',
-    email: 'raghu.m@gmrit.edu.in',
-    name: 'Sri M. Raghu Varma Raju',
-    role: 'NON_TEACHING_STAFF',
-    roleLabel: 'Laboratory Lead & Co-Incharge',
-    dept: 'CSE',
-    description: 'Primary Lead: AI Lab & Programming Lab; Co-Incharge: Analytics & Coding Labs'
   },
   STUDENT: {
     key: 'STUDENT',

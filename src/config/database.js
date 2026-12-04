@@ -20,7 +20,11 @@ function getConnectionString() {
 function isPgliteMode() {
   const conn = getConnectionString();
   if (conn && !conn.startsWith('pglite://')) {
-    return process.env.PG_ENGINE === 'pglite';
+    return process.env.PG_ENGINE === 'pglite' && process.env.NODE_ENV !== 'production';
+  }
+  if (conn === 'pglite://memory') return true;
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_CONTAINER_PGLITE !== 'true') {
+    return false;
   }
   return process.env.PG_ENGINE === 'pglite' || conn.startsWith('pglite://') || !conn;
 }
@@ -93,9 +97,12 @@ async function getPgClientOrPglite() {
       } else if (conn.startsWith('pglite://')) {
         dataDir = conn.slice('pglite://'.length);
       } else {
+        if (process.env.NODE_ENV === 'production' && process.env.ALLOW_CONTAINER_PGLITE !== 'true') {
+          throw new Error('External PostgreSQL DATABASE_URL is required in production so data is never stored inside container storage.');
+        }
         dataDir = path.resolve(__dirname, '../../data/gmritdu-pg');
         if (!conn) {
-          console.warn('[Database] DATABASE_URL not set; falling back to embedded PostgreSQL (PGlite) at ./data/gmritdu-pg.');
+          console.warn('[Database] DATABASE_URL not set; using local development store (set DATABASE_URL to connect external PostgreSQL / Supabase).');
         }
       }
       if (dataDir) {
@@ -109,9 +116,9 @@ async function getPgClientOrPglite() {
 
   if (!pool) {
     const connectionString = getConnectionString();
-    if (!connectionString) {
+    if (!connectionString || connectionString.startsWith('pglite://')) {
       throw new Error(
-        'DATABASE_URL (or SUPABASE_DB_URL) is not configured. Set it in .env to connect to Supabase / PostgreSQL (or set PG_ENGINE=pglite for embedded verification).'
+        'External PostgreSQL DATABASE_URL (or SUPABASE_DB_URL) is required in production so data is never stored inside container storage.'
       );
     }
     const isLocal = /(localhost|127\.0\.0\.1)/i.test(connectionString);

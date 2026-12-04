@@ -278,7 +278,7 @@ async function seedInstitutionalData(tx) {
     ]);
   }
 
-  // Branch HODs & Coordinators
+  // Branch HODs & Coordinators (verified institutional governance logins)
   for (const dept of departments) {
     const hodPnr = `HOD-${dept.id}`;
     const hodEmail = allocateEmail(dept.email, hodPnr);
@@ -309,12 +309,6 @@ async function seedInstitutionalData(tx) {
     ]);
   }
 
-  // QA demo accounts
-  const demoHodEmail = allocateEmail('cse.admin@gmrit.edu.in', 'COORD001');
-  leadershipUserRows.push(['USR-COORD001', 'COORD001', demoHodEmail, adminPasswordHash, 'Dr. K. Lakshmana Rao (HOD CSE)', '', 'DEPT_ADMIN', 'CSE', 'ACTIVE']);
-  const demoCoordEmail = allocateEmail('timetable.coord@gmrit.edu.in', 'COORD002');
-  leadershipUserRows.push(['USR-COORD002', 'COORD002', demoCoordEmail, adminPasswordHash, 'Timetable Coordinator (CSE)', '', 'COORDINATOR', 'CSE', 'ACTIVE']);
-
   // Deans
   const deans = [
     { pnr: 'DEAN001', email: 'dean_soac@gmritdu.edu.in', name: 'Dr. A.V. Ramana (Dean SOAC)', school: 'SOAC', dept: 'CSE' },
@@ -333,63 +327,9 @@ async function seedInstitutionalData(tx) {
   const deanAssignments = deans.map(d => [`USR-${d.pnr}`, d.school]);
   await multiRowUpsert(tx, 'dean_school_assignments', ['user_id', 'school_id'], 'user_id', ['school_id'], deanAssignments);
 
-  // 7. Full Faculty Directory (232 Verified Records)
-  const facultyCsv = parseCsv(path.join(dataDir, '02_faculty_directory.csv'));
-  const facultyUserRows = [];
-  const staffRows = [];
-
-  for (const f of facultyCsv) {
-    const empId = f.employee_id.trim();
-    if (!empId) continue;
-    const dept = mapDepartment(f.primary_department);
-    const email = allocateEmail(f.official_email, empId);
-    const userId = `USR-${empId}`;
-
-    facultyUserRows.push([
-      userId,
-      empId,
-      email,
-      facultyPasswordHash,
-      f.name.trim(),
-      '',
-      'TEACHING_STAFF',
-      dept,
-      'ACTIVE'
-    ]);
-
-    staffRows.push([
-      empId,
-      userId,
-      dept,
-      f.name.trim(),
-      'TEACHING',
-      f.designations || 'Faculty Member',
-      email,
-      null,
-      null,
-      1
-    ]);
-  }
-
-  // Demo staff
-  const demoFacEmail = allocateEmail('sravani.m@gmritdu.edu.in', '52171');
-  facultyUserRows.push(['USR-52171', '52171', demoFacEmail, facultyPasswordHash, 'M. Sravani (Faculty Instructor)', '', 'TEACHING_STAFF', 'CSE', 'ACTIVE']);
-  staffRows.push(['52171', 'USR-52171', 'CSE', 'M. Sravani', 'TEACHING', 'Assistant Professor', demoFacEmail, null, null, 1]);
-
-  const demoLabEmail = allocateEmail('raghu.m@gmrit.edu.in', '50008');
-  facultyUserRows.push(['USR-50008', '50008', demoLabEmail, facultyPasswordHash, 'M. Raghu (Technical Lab Staff)', '', 'NON_TEACHING_STAFF', 'CSE', 'ACTIVE']);
-  staffRows.push(['50008', 'USR-50008', 'CSE', 'M. Raghu', 'NON_TEACHING', 'Technical Assistant', demoLabEmail, null, null, 1]);
-
-  await multiRowUpsert(tx, 'users', userColumns, 'pnrno', userUpdateColumns, facultyUserRows, 25);
-  await multiRowUpsert(
-    tx,
-    'staff',
-    ['staff_id', 'user_id', 'department_id', 'full_name', 'category', 'designation', 'official_email', 'photo_url', 'lab_responsibility', 'display_approved'],
-    'staff_id',
-    ['user_id', 'department_id', 'full_name', 'category', 'designation', 'official_email', 'display_approved'],
-    staffRows,
-    25
-  );
+  // 7. Clean Faculty Baseline:
+  // Pre-seeded / fake faculty directories and demo staff accounts are intentionally excluded so the
+  // institution manages and uploads its verified teaching & non-teaching roster dynamically.
 
   // 8. Classrooms & Laboratories Inventory (168 items)
   const roomsCsv = parseCsv(path.join(dataDir, '06_classrooms_and_labs_inventory.csv'));
@@ -605,13 +545,13 @@ async function seedInstitutionalData(tx) {
   ]);
   await multiRowUpsert(tx, 'timetable_versions', ['version_id', 'department_id', 'academic_session', 'version_number', 'status', 'effective_from', 'created_by', 'published_at'], 'version_id', null, versionRows);
 
-  console.log('[Institutional Seed] Successfully imported complete GMRIT Deemed to be University datasets:');
+  console.log('[Institutional Seed] Clean GMRIT Deemed to be University institutional baseline synchronized:');
   console.log('  - 4 Schools & 10 Departments (including BSH)');
-  console.log(`  - ${facultyCsv.length} Real Faculty Directory Profiles`);
   console.log(`  - ${roomsCsv.length} Campus Rooms, Lecture Halls & Laboratories`);
   console.log(`  - ${subjectsCsv.length} Curriculum Subjects (AR26 & AR23)`);
   console.log(`  - ${studentUserRows.length} Common Department Student Logins (STUDENT-CSE .. STUDENT-BSH)`);
   console.log(`  - ${holidaysCsv.length} Official Holidays & Academic Calendar Milestones`);
+  console.log('  - 0 pre-loaded faculty or sample timetables (clean production baseline)');
 }
 
 module.exports = { seedInstitutionalData };

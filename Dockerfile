@@ -24,7 +24,7 @@ ENV PORT=3000
 # Copy node_modules from dependencies stage
 COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
 
-# Copy enterprise application assets
+# Copy stateless application bundle & static reference catalogs
 COPY --chown=node:node package.json package-lock.json ./
 COPY --chown=node:node server.js ./
 COPY --chown=node:node src ./src
@@ -32,10 +32,7 @@ COPY --chown=node:node supabase ./supabase
 COPY --chown=node:node public ./public
 COPY --chown=node:node institutional-data ./institutional-data
 
-# Ensure data directory exists with write permissions for local PGlite caching if used
-RUN mkdir -p /app/data && chown -R node:node /app/data
-
-# Run as non-root user for enterprise container security compliance
+# Application container runs completely stateless; database persistence must point to external PostgreSQL / Supabase via DATABASE_URL
 USER node
 
 EXPOSE 3000

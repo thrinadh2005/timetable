@@ -1,4 +1,20 @@
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: gmritdu-postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=gmritdu_timetable
+      - POSTGRES_USER=gmritdu
+      - "POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-gmritdu_secure_pg_2026}"
+    volumes:
+      - gmritdu_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gmritdu -d gmritdu_timetable"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   timetable-app:
     build:
       context: .
@@ -6,20 +22,23 @@ services:
     image: gmritdu-timetable:latest
     container_name: gmritdu-timetable-server
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "3000:3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
       - "JWT_SECRET=${JWT_SECRET:-gmritdu_production_secret_key_2026_autonomous}"
-      - "DATABASE_URL=${DATABASE_URL:-}"
-      - "DATABASE_SSL=${DATABASE_SSL:-true}"
-      - "PG_ENGINE=${PG_ENGINE:-}"
-    volumes:
-      - ./data:/app/data
+      - "DATABASE_URL=${DATABASE_URL:-postgresql://gmritdu:gmritdu_secure_pg_2026@db:5432/gmritdu_timetable}"
+      - "DATABASE_SSL=${DATABASE_SSL:-false}"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
+
+volumes:
+  gmritdu_pgdata:
