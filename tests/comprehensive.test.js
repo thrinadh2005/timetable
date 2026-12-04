@@ -1959,5 +1959,125 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       assert.ok(hAfter.json.cache.l1Hits >= startHits + endpoints.length, 'Expected L1 cache hits across all hot endpoints');
       assert.ok(elapsedMs < 1000, `Cached parallel batch exceeded budget (${elapsedMs.toFixed(1)}ms)`);
     });
+
+    it('extracts merged-cell Excel matrices with breaks, stacked sections & legend tables, plus multi-line PDF timetables & AI payload normalization', async () => {
+      const XLSX = require('xlsx');
+      const { normalizeAiPayload } = require('../src/services/aiTimetableExtractor');
+
+      // 1) Multi-section stacked Excel matrix with Break/Lunch columns, merged 2-period continuous Lab (P5:P6), and bottom Legend Table
+      const aoa = [
+        ['GMRITDU — DEPARTMENT OF CSE — 5th SEMESTER'],
+        ['Section: A Room: 5-S-09'],
+        ['DAY', '09:00-10:00', '10:00-11:00', 'TEA BREAK', '11:10-12:10', '12:10-13:10', 'LUNCH', '14:00-15:00', '15:00-16:00', '16:00-17:00'],
+        ['MON', '23CS503', '23CS504', 'BREAK', '23CS505', '-', 'LUNCH', '23CS507', '', ''],
+        ['Section: B Room: 5-S-02'],
+        ['DAY', 'P1', 'P2', 'TEA', 'P3', 'P4', 'LUNCH', 'P5', 'P6', 'P7'],
+        ['TUE', '23CS503', '-', 'BREAK', '23CS504', '-', 'LUNCH', '-', '-', '-'],
+        [],
+        ['COURSE CODE', 'SUBJECT NAME', 'FACULTY NAME', 'ROOM'],
+        ['23CS503', 'Computer Networks', 'Dr. K. Ramesh', '5-S-09'],
+        ['23CS507', 'Artificial Intelligence & ML Lab', 'Dr. S. Devi', '5-G-07']
+      ];
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      // Horizontal merge for 23CS507 lab spanning Period 5 (col 7) through Period 6 (col 8) on row 3
+      ws['!merges'] = [{ s: { r: 3, c: 7 }, e: { r: 3, c: 8 } }];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'SEM 5 TIMETABLE');
+      const xlsxBuf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+      const formXlsx = new FormData();
+      formXlsx.append('departmentId', 'CSE');
+      formXlsx.append('file', new Blob([xlsxBuf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'sem5_matrix_merged.xlsx');
+
+      const xlsxUpload = await fetch(`${baseUrl}/api/v1/timetables/ingest/upload`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokens.coordCse}` },
+        body: formXlsx
+      });
+      const xlsxJson = await xlsxUpload.json();
+      assert.equal(xlsxUpload.status, 201, `Excel matrix upload failed: ${JSON.stringify(xlsxJson)}`);
+      const xSlots = xlsxJson.data.allSlots || [];
+
+      const secAP5 = xSlots.find((s) => s.section_id === 'CSE-SEM_5-A' && s.day_of_week === 'MONDAY' && s.period_index === 5);
+      const secAP6 = xSlots.find((s) => s.section_id === 'CSE-SEM_5-A' && s.day_of_week === 'MONDAY' && s.period_index === 6);
+      assert.ok(secAP5 && secAP6, 'Merged 2-hour lab across P5 and P6 must produce BOTH continuous periods cleanly');
+      assert.equal(secAP5.is_laboratory, 1);
+      assert.equal(secAP6.is_laboratory, 1);
+      assert.equal(secAP5.faculty_name, 'Dr. S. Devi');
+
+      const secAP1 = xSlots.find((s) => s.section_id === 'CSE-SEM_5-A' && s.day_of_week === 'MONDAY' && s.period_index === 1);
+      assert.equal(secAP1?.faculty_name, 'Dr. K. Ramesh');
+      const secBP3 = xSlots.find((s) => s.section_id === 'CSE-SEM_5-B' && s.day_of_week === 'TUESDAY' && s.period_index === 3);
+      assert.ok(secBP3, 'Stacked Section B after Break columns must extract cleanly');
+
+      await api(`/api/v1/timetables/ingest/staged/${encodeURIComponent(xlsxJson.data.docId)}`, {
+        method: 'DELETE',
+        token: tokens.coordCse
+      });
+
+      // 2) Real PDF upload test (generates valid minimal 1-page PDF stream parsed by pdf-parse)
+      const pdfLines = [
+        'Department: CSE',
+        'Semester: 5',
+        'Section: C',
+        'Room: 5-S-03',
+        'MON   23CS503   TEA   23CS507',
+        '23CS503 | Computer Networks | Dr. K. Ramesh | 5-S-03',
+        '23CS507 | AI and ML Lab | Dr. S. Devi | 5-G-07'
+      ];
+      const streamOps = 'BT /F1 10 Tf 40 740 Td ' + pdfLines.map((l) => `(${l.replace(/[()\\]/g, '')}) Tj 0 -18 Td`).join(' ') + ' ET';
+      const objs = [
+        '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n',
+        '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n',
+        '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n',
+        `4 0 obj << /Length ${Buffer.byteLength(streamOps, 'utf8')} >> stream\n${streamOps}\nendstream endobj\n`,
+        '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n'
+      ];
+      let pdfStr = '%PDF-1.4\n';
+      const offsets = [];
+      for (const obj of objs) {
+        offsets.push(Buffer.byteLength(pdfStr, 'utf8'));
+        pdfStr += obj;
+      }
+      const xrefOffset = Buffer.byteLength(pdfStr, 'utf8');
+      pdfStr += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+      for (const off of offsets) {
+        pdfStr += `${String(off).padStart(10, '0')} 00000 n \n`;
+      }
+      pdfStr += `trailer << /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+
+      const formPdf = new FormData();
+      formPdf.append('departmentId', 'CSE');
+      formPdf.append('file', new Blob([Buffer.from(pdfStr, 'utf8')], { type: 'application/pdf' }), 'sem5_secC_timetable.pdf');
+
+      const pdfUpload = await fetch(`${baseUrl}/api/v1/timetables/ingest/upload`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokens.coordCse}` },
+        body: formPdf
+      });
+      const pdfJson = await pdfUpload.json();
+      assert.equal(pdfUpload.status, 201, `PDF timetable extraction failed: ${JSON.stringify(pdfJson)}`);
+      assert.ok((pdfJson.data.allSlots || []).length >= 2);
+      const pdfLabSlot = (pdfJson.data.allSlots || []).find((s) => s.period_index === 2);
+      assert.equal(pdfLabSlot?.is_laboratory, 1);
+      assert.equal(pdfLabSlot?.faculty_name, 'Dr. S. Devi');
+
+      await api(`/api/v1/timetables/ingest/staged/${encodeURIComponent(pdfJson.data.docId)}`, {
+        method: 'DELETE',
+        token: tokens.coordCse
+      });
+
+      // 3) AI structured payload normalization verification
+      const aiNorm = normalizeAiPayload({
+        academicYear: '2026-27',
+        semesterNumber: 5,
+        slots: [
+          { day: 'wed', period: 5, section: 'D', subject_code: '23CS507', subject_name: 'AI & ML Lab', faculty_name: 'Dr. S. Devi', room: '5-G-07', is_laboratory: true }
+        ]
+      }, 'CSE');
+      assert.equal(aiNorm?.slots?.[0]?.day_of_week, 'WEDNESDAY');
+      assert.equal(aiNorm?.slots?.[0]?.section_id, 'CSE-SEM_5-D');
+      assert.equal(aiNorm?.slots?.[0]?.is_laboratory, true);
+    });
   });
 });

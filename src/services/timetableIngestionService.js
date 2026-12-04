@@ -4,8 +4,9 @@ const XLSX = require('xlsx');
 const { db } = require('../config/database');
 const { logSecurityEvent } = require('../middleware/telemetry');
 const { broadcast } = require('./notificationStream');
+const { extractTimetableWithAi, getAiProviderConfig } = require('./aiTimetableExtractor');
 
-// Dynamic faculty resolution uses the live `staff` database table rather than hardcoded rosters.
+// Dynamic faculty resolution uses live PostgreSQL `staff`, `subjects`, `rooms`, and `laboratories` catalogs.
 
 const PERIOD_TIMINGS = {
   1: { start: '09:00', end: '10:00' },
@@ -16,6 +17,388 @@ const PERIOD_TIMINGS = {
   6: { start: '15:00', end: '16:00' },
   7: { start: '16:00', end: '17:00' }
 };
+
+const VALID_DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+const DAY_ALIASES = {
+  MON: 'MONDAY', MONDAY: 'MONDAY',
+  TUE: 'TUESDAY', TUES: 'TUESDAY', TUESDAY: 'TUESDAY',
+  WED: 'WEDNESDAY', WEDNESDAY: 'WEDNESDAY',
+  THU: 'THURSDAY', THUR: 'THURSDAY', THURS: 'THURSDAY', THURSDAY: 'THURSDAY',
+  FRI: 'FRIDAY', FRIDAY: 'FRIDAY',
+  SAT: 'SATURDAY', SATURDAY: 'SATURDAY'
+};
+
+function normalizeDayToken(raw) {
+  const clean = String(raw || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (!clean) return null;
+  if (DAY_ALIASES[clean]) return DAY_ALIASES[clean];
+  return VALID_DAYS.find((d) => clean.startsWith(d.slice(0, 3)) && clean.length >= 3) || null;
+}
+
+function stripAcademicTitles(name) {
+  return String(name || '')
+    .replace(/\b(dr|prof|mr|mrs|ms|shri|smt|miss)\.?\s+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildAcronym(name) {
+  const stop = new Set(['AND', 'OF', 'THE', 'IN', 'FOR', 'TO', 'WITH', 'USING', 'LAB', 'LABORATORY']);
+  const words = String(name || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9 ]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !stop.has(w));
+  return words.map((w) => w[0]).join('');
+}
+
+async function loadDepartmentCatalog(departmentId = 'CSE') {
+  const dept = String(departmentId || 'CSE').trim().toUpperCase();
+  const [subjects, staff, rooms, laboratories] = await Promise.all([
+    db.all('SELECT * FROM subjects WHERE department_id = $1 ORDER BY subject_code ASC', [dept]),
+    db.all("SELECT * FROM staff WHERE department_id = $1 OR category = 'TEACHING' ORDER BY full_name ASC", [dept]),
+    db.all('SELECT * FROM rooms WHERE department_id = $1 ORDER BY room_number ASC', [dept]),
+    db.all('SELECT * FROM laboratories WHERE department_id = $1 ORDER BY name ASC', [dept])
+  ]);
+  return { departmentId: dept, subjects, staff, rooms, laboratories };
+}
+
+function resolveFacultyFromCatalog(rawText, catalog) {
+  if (!rawText || !String(rawText).trim()) return { id: 'FAC-TBD', name: 'Faculty To Be Assigned' };
+  const rawStr = String(rawText).trim();
+  const cleanUpper = rawStr.toUpperCase().replace(/[^A-Z0-9 ]/g, '').trim();
+  const strippedClean = stripAcademicTitles(rawStr).toUpperCase().replace(/[^A-Z0-9 ]/g, '').trim();
+
+  if (!cleanUpper || cleanUpper === 'TBD' || cleanUpper === 'STAFF' || cleanUpper === 'FACULTY') {
+    return { id: 'FAC-TBD', name: 'Faculty To Be Assigned' };
+  }
+
+  const staffList = catalog?.staff || [];
+  let match = staffList.find((s) => {
+    const sClean = String(s.full_name || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').trim();
+    const sStripped = stripAcademicTitles(s.full_name).toUpperCase().replace(/[^A-Z0-9 ]/g, '').trim();
+    return (
+      String(s.staff_id || '').toUpperCase() === cleanUpper ||
+      sClean === cleanUpper ||
+      (strippedClean && sStripped === strippedClean)
+    );
+  });
+
+  if (!match && strippedClean.length >= 3) {
+    match = staffList.find((s) => {
+      const sStripped = stripAcademicTitles(s.full_name).toUpperCase().replace(/[^A-Z0-9 ]/g, '').trim();
+      return sStripped.includes(strippedClean) || strippedClean.includes(sStripped);
+    });
+  }
+
+  if (match) {
+    return { id: match.staff_id, name: match.full_name };
+  }
+
+  const slug = cleanUpper.replace(/\s+/g, '-').slice(0, 24) || 'TBD';
+  return { id: `FAC-${slug}`, name: rawStr };
+}
+
+function resolveSubjectFromCatalog(rawCode, rawName = '', courseTypeHint = '', catalog = null) {
+  const codeClean = String(rawCode || 'GEN101').trim().toUpperCase();
+  const nameClean = String(rawName || '').trim();
+  const nameUpper = nameClean.toUpperCase();
+  const subjects = catalog?.subjects || [];
+
+  const sub =
+    subjects.find((s) => String(s.subject_code || '').toUpperCase() === codeClean) ||
+    subjects.find((s) => String(s.subject_name || '').toUpperCase() === codeClean) ||
+    subjects.find((s) => codeClean.length >= 2 && buildAcronym(s.subject_name) === codeClean) ||
+    subjects.find((s) => nameUpper && nameUpper.length >= 4 && String(s.subject_name || '').toUpperCase().includes(nameUpper)) ||
+    subjects.find((s) => codeClean.length >= 4 && String(s.subject_name || '').toUpperCase().includes(codeClean));
+
+  const isLabHint =
+    (courseTypeHint && courseTypeHint.toUpperCase().includes('LAB')) ||
+    codeClean.includes('LAB') ||
+    codeClean.includes('PRACTICAL') ||
+    nameUpper.includes('LAB') ||
+    nameUpper.includes('PRACTICAL') ||
+    nameUpper.includes('WORKSHOP');
+
+  if (sub) {
+    const subIsLab = sub.course_type === 'LABORATORY';
+    const effectiveIsLab = courseTypeHint ? isLabHint : (subIsLab || isLabHint);
+    return {
+      id: sub.subject_id,
+      code: sub.subject_code,
+      name: nameClean && nameClean !== codeClean && nameClean.length > sub.subject_name.length ? nameClean : sub.subject_name,
+      type: effectiveIsLab ? 'LABORATORY' : (courseTypeHint || sub.course_type),
+      isLab: effectiveIsLab
+    };
+  }
+
+  const nameVal = nameClean || codeClean.replace(/[^A-Z0-9 ]/g, ' ').trim() || codeClean;
+  const inferredLab = isLabHint || codeClean.endsWith('07') || codeClean.endsWith('08');
+  return {
+    id: codeClean.replace(/[^A-Z0-9_-]/g, '').slice(0, 24) || 'GEN101',
+    code: codeClean.slice(0, 24),
+    name: nameVal,
+    type: courseTypeHint ? (isLabHint ? 'LABORATORY' : courseTypeHint) : (inferredLab ? 'LABORATORY' : 'THEORY'),
+    isLab: courseTypeHint ? isLabHint : inferredLab
+  };
+}
+
+function resolveRoomFromCatalog(rawRoom, isLab, defaultRoom = 'ROOM-TBD', catalog = null) {
+  const labs = catalog?.laboratories || [];
+  const rooms = catalog?.rooms || [];
+
+  if (isLab) {
+    const rawUpper = String(rawRoom || 'LAB-TBD').trim().toUpperCase();
+    const lab = labs.find(
+      (l) =>
+        String(l.lab_id || '').toUpperCase() === rawUpper ||
+        String(l.room_id || '').toUpperCase() === rawUpper ||
+        String(l.name || '').toUpperCase().includes(rawUpper)
+    );
+    if (lab) {
+      return { roomId: lab.room_id || rawUpper, labId: lab.lab_id, labName: lab.name, isLab: true };
+    }
+    const cleanLabId = `LAB-${rawUpper.replace(/[^A-Z0-9_-]/g, '-').slice(0, 24) || 'TBD'}`;
+    return { roomId: rawUpper.slice(0, 32) || 'LAB-TBD', labId: cleanLabId, labName: String(rawRoom || 'Laboratory').trim(), isLab: true };
+  }
+
+  const roomClean = String(rawRoom || defaultRoom || 'ROOM-TBD').trim().toUpperCase();
+  const room = rooms.find(
+    (r) => String(r.room_id || '').toUpperCase() === roomClean || String(r.room_number || '').toUpperCase() === roomClean
+  );
+  if (room) {
+    return { roomId: room.room_id, labId: null, labName: null, isLab: false };
+  }
+  return { roomId: roomClean.slice(0, 32) || 'ROOM-TBD', labId: null, labName: null, isLab: false };
+}
+
+function isBreakOrEmptyCell(val) {
+  const clean = String(val || '').trim().toUpperCase();
+  return (
+    !clean ||
+    clean === '-' ||
+    clean === '--' ||
+    clean === '---' ||
+    clean === 'NA' ||
+    clean === 'N/A' ||
+    clean === 'NIL' ||
+    clean === 'FREE' ||
+    clean === 'BREAK' ||
+    clean === 'TEA' ||
+    clean === 'TEA BREAK' ||
+    clean === 'SHORT BREAK' ||
+    clean === 'LUNCH' ||
+    clean === 'LUNCH BREAK' ||
+    clean === 'RECESS'
+  );
+}
+
+/**
+ * Parses rich cell text like:
+ *   "23CS507\nAI & ML Lab\n(Dr. S. Kumar)\n5-G-07"
+ *   "23CS503 - Computer Networks / Dr. Rao [5-S-04]"
+ *   "CN (Dr. Kumar)"
+ */
+function parseRichCellText(cellText, legendMap = new Map(), defaultRoom = '5-S-04', catalog = null) {
+  const raw = String(cellText || '').trim();
+  const lines = raw.split(/\r?\n|\s*\|\s*|\s+\/\s+/).map((l) => l.trim()).filter(Boolean);
+
+  // Extract explicit room patterns like 5-S-04, 5-G-07, BV-102, BI-201, RM-..., LAB-...
+  const roomMatch = raw.match(/\b((?:\d+-[A-Z]-\d{2})|(?:[A-Z]{2,3}-\d{2,3})|(?:RM-[A-Z0-9-]+)|(?:LAB-[A-Z0-9-]+))\b/i);
+  let room = roomMatch ? roomMatch[1].toUpperCase() : '';
+
+  // Extract faculty in parentheses e.g. "(Dr. S. Kumar)" or lines starting with Dr./Prof./Mr./Mrs./Ms.
+  let faculty = '';
+  const parenMatch = raw.match(/\(([^)]+)\)/);
+  if (parenMatch && /dr\.|prof|mr\.|mrs\.|ms\.|[a-z]+\s+[a-z]+/i.test(parenMatch[1]) && !/batch|lab|room|part/i.test(parenMatch[1])) {
+    faculty = parenMatch[1].trim();
+  }
+  if (!faculty) {
+    const facLine = lines.find((l) => /^(?:dr|prof|mr|mrs|ms)\.?\s+/i.test(l));
+    if (facLine) faculty = facLine;
+  }
+
+  // Extract subject code like 23CS503, 21EC301, CS501, 23CSL507
+  const codeMatch = raw.match(/\b(\d{2}[A-Z]{2,4}\d{2,3}[A-Z]?|[A-Z]{2,4}\d{3}[A-Z]?)\b/i);
+  let code = codeMatch ? codeMatch[1].toUpperCase() : '';
+  let name = '';
+
+  const cleanedPrimary = raw
+    .replace(/\(([^)]+)\)/g, ' ')
+    .replace(/\b((?:\d+-[A-Z]-\d{2})|(?:[A-Z]{2,3}-\d{2,3})|(?:RM-[A-Z0-9-]+)|(?:LAB-[A-Z0-9-]+))\b/gi, ' ')
+    .replace(/\[[^\]]+\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!code) {
+    const firstToken = (lines[0] || cleanedPrimary).split(/[\s\-:]+/)[0]?.toUpperCase() || '';
+    code = firstToken.length >= 2 && firstToken.length <= 14 ? firstToken : cleanedPrimary.slice(0, 14).toUpperCase();
+  }
+
+  const legendHit =
+    legendMap.get(code) ||
+    legendMap.get(cleanedPrimary.toUpperCase()) ||
+    legendMap.get(String(lines[0] || '').trim().toUpperCase());
+
+  if (legendHit) {
+    code = legendHit.code || code;
+    name = legendHit.name || cleanedPrimary;
+    if (!faculty && legendHit.faculty) faculty = legendHit.faculty;
+    if (!room && legendHit.room) room = legendHit.room;
+  } else {
+    name = lines.find((l) => l !== code && l !== faculty && (!room || !l.toUpperCase().includes(room))) || cleanedPrimary;
+  }
+
+  const isLab =
+    Boolean(legendHit?.isLab) ||
+    /\b(LAB|LABORATORY|PRACTICAL|WORKSHOP)\b/i.test(raw) ||
+    /\bLAB\b/i.test(room);
+
+  const subInfo = resolveSubjectFromCatalog(code, name, isLab ? 'LABORATORY' : 'THEORY', catalog);
+  const facInfo = resolveFacultyFromCatalog(faculty, catalog);
+  const roomInfo = resolveRoomFromCatalog(room || defaultRoom, subInfo.isLab || isLab, defaultRoom, catalog);
+
+  return {
+    subInfo,
+    facInfo,
+    roomInfo,
+    isLab: Boolean(subInfo.isLab || roomInfo.isLab || isLab)
+  };
+}
+
+/**
+ * Extracts legend rows ("Course Code | Course Name | Faculty Name | Room") from 2D sheet rows or PDF text lines.
+ */
+function extractLegendMap(rowsOrLines) {
+  const legendMap = new Map();
+  for (const entry of rowsOrLines) {
+    const parts = Array.isArray(entry)
+      ? entry.map((c) => String(c || '').trim()).filter(Boolean)
+      : String(entry || '').split(/\s{2,}|\t|\s*\|\s*|\s+-\s+/).map((c) => c.trim()).filter(Boolean);
+
+    if (parts.length < 2) continue;
+    if (normalizeDayToken(parts[0])) continue;
+
+    // Pattern: [Course Code, Subject Name, Faculty Name?, Room?]
+    const codeCand = parts[0].toUpperCase();
+    if (/^(?:\d{2}[A-Z]{2,4}\d{2,3}[A-Z]?|[A-Z]{2,5}\d{2,3}|[A-Z]{2,6})$/.test(codeCand) && !isBreakOrEmptyCell(codeCand)) {
+      const subjName = parts[1] || codeCand;
+      if (subjName.length < 3 || /^P\d+$/i.test(codeCand)) continue;
+      const facCand = parts[2] && !/\d+-[A-Z]-\d{2}/i.test(parts[2]) ? parts[2] : '';
+      const roomCand = parts.find((p, i) => i >= 2 && /\b\d+-[A-Z]-\d{2}\b/i.test(p)) || '';
+      const isLab = /lab|practical|workshop/i.test(`${codeCand} ${subjName} ${roomCand}`);
+      legendMap.set(codeCand, {
+        code: codeCand,
+        name: subjName,
+        faculty: facCand,
+        room: roomCand,
+        isLab
+      });
+    }
+  }
+  return legendMap;
+}
+
+/**
+ * Propagates Excel !merges across spanned cells so multi-period lab blocks stay intact for every covered period.
+ */
+function expandSheetMerges(sheet, rows) {
+  const merges = Array.isArray(sheet?.['!merges']) ? sheet['!merges'] : [];
+  const grid = rows.map((r) => (Array.isArray(r) ? [...r] : []));
+  for (const merge of merges) {
+    const startVal = grid[merge.s.r]?.[merge.s.c];
+    if (startVal === undefined || startVal === null || String(startVal).trim() === '') continue;
+    for (let r = merge.s.r; r <= merge.e.r; r++) {
+      if (!grid[r]) grid[r] = [];
+      for (let c = merge.s.c; c <= merge.e.c; c++) {
+        if (r === merge.s.r && c === merge.s.c) continue;
+        if (grid[r][c] === undefined || grid[r][c] === null || String(grid[r][c]).trim() === '') {
+          grid[r][c] = startVal;
+        }
+      }
+    }
+  }
+  return grid;
+}
+
+/**
+ * Detects columnIndex -> periodIndex (1..7) mapping while cleanly skipping Break/Tea/Lunch columns.
+ */
+function detectPeriodColumnMap(row, startColAfterDay = 1) {
+  const colToPeriod = new Map();
+  const breakCols = new Set();
+  const cells = (row || []).map((c) => String(c || '').toUpperCase().trim());
+
+  const romanMap = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7 };
+  for (let c = startColAfterDay; c < cells.length; c++) {
+    const label = cells[c];
+    if (!label) continue;
+    if (/TEA|BREAK|LUNCH|RECESS/.test(label)) {
+      breakCols.add(c);
+      continue;
+    }
+    const pMatch = label.match(/(?:^|\b)(?:P|PERIOD|HR|HOUR)\s*[-:.]?\s*([1-7])(?:\b|$)/);
+    if (pMatch) {
+      colToPeriod.set(c, parseInt(pMatch[1], 10));
+      continue;
+    }
+    if (/^[1-7]$/.test(label)) {
+      colToPeriod.set(c, parseInt(label, 10));
+      continue;
+    }
+    if (romanMap[label]) {
+      colToPeriod.set(c, romanMap[label]);
+      continue;
+    }
+    if (/0?9[:.]00/.test(label)) colToPeriod.set(c, 1);
+    else if (/10[:.]00/.test(label)) colToPeriod.set(c, 2);
+    else if (/11[:.]10/.test(label)) colToPeriod.set(c, 3);
+    else if (/12[:.]10/.test(label)) colToPeriod.set(c, 4);
+    else if (/14[:.]00|0?2[:.]00/.test(label)) colToPeriod.set(c, 5);
+    else if (/15[:.]00|0?3[:.]00/.test(label)) colToPeriod.set(c, 6);
+    else if (/16[:.]00|0?4[:.]00/.test(label)) colToPeriod.set(c, 7);
+  }
+
+  return { colToPeriod, breakCols };
+}
+
+function convertAiSlotsToStaged(aiResult, deptId, catalog) {
+  const converted = [];
+  for (const raw of aiResult.slots || []) {
+    const secId = raw.section_id || `${deptId}-SEM_${raw.semester_number || 3}-${raw.section_name || 'A'}`;
+    const timing = PERIOD_TIMINGS[raw.period_index] || { start: '09:00', end: '10:00' };
+    const subInfo = resolveSubjectFromCatalog(
+      raw.subject_code,
+      raw.subject_name,
+      raw.is_laboratory ? 'LABORATORY' : 'THEORY',
+      catalog
+    );
+    const facInfo = resolveFacultyFromCatalog(raw.faculty_name, catalog);
+    const defaultRoom = `5-S-0${raw.section_name === 'A' ? '9' : raw.section_name === 'B' ? '2' : raw.section_name === 'C' ? '3' : '4'}`;
+    const roomInfo = resolveRoomFromCatalog(raw.room || defaultRoom, subInfo.isLab || raw.is_laboratory, defaultRoom, catalog);
+    const isLab = Boolean(subInfo.isLab || roomInfo.isLab || raw.is_laboratory);
+
+    converted.push({
+      slot_id: `AI-${secId}-${raw.day_of_week}-P${raw.period_index}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+      section_id: secId,
+      day_of_week: raw.day_of_week,
+      period_index: raw.period_index,
+      start_time: timing.start,
+      end_time: timing.end,
+      subject_id: subInfo.id,
+      subject_code: subInfo.code,
+      subject_name: subInfo.name,
+      course_type: subInfo.type,
+      faculty_id: facInfo.id,
+      faculty_name: facInfo.name,
+      room_id: roomInfo.roomId,
+      is_laboratory: isLab ? 1 : 0,
+      lab_id: roomInfo.labId,
+      lab_name: roomInfo.labName
+    });
+  }
+  return converted;
+}
 
 function safeParseJson(val, fallback = {}) {
   if (val && typeof val === 'object') return val;
@@ -29,217 +412,280 @@ function safeParseJson(val, fallback = {}) {
   return fallback;
 }
 
-async function resolveFaculty(rawText) {
-  if (!rawText || !String(rawText).trim()) return { id: 'FAC-TBD', name: 'Faculty To Be Assigned' };
-  const clean = String(rawText).toUpperCase().trim().replace(/[^A-Z0-9 ]/g, '');
-
-  const staffMatch = await db.get(
-    `
-      SELECT staff_id, full_name FROM staff
-      WHERE UPPER(staff_id) = $1 
-         OR REGEXP_REPLACE(UPPER(full_name), '[^A-Z0-9 ]', '', 'g') = $1
-         OR REGEXP_REPLACE(UPPER(full_name), '[^A-Z0-9 ]', '', 'g') LIKE $2
-         OR UPPER(full_name) LIKE $3
-      LIMIT 1
-    `,
-    [clean, `%${clean}%`, `${clean}%`]
-  );
-
-  if (staffMatch) {
-    return { id: staffMatch.staff_id, name: staffMatch.full_name };
-  }
-
-  const slug = clean.replace(/\s+/g, '-').slice(0, 24) || 'TBD';
-  return { id: `FAC-${slug}`, name: String(rawText).trim() };
-}
-
-async function resolveSubject(rawCode, rawName = '', courseTypeHint = '') {
-  const codeClean = (rawCode || 'GEN101').trim().toUpperCase();
-  const sub = await db.get(
-    `
-      SELECT * FROM subjects 
-      WHERE UPPER(subject_code) = $1 OR UPPER(subject_name) LIKE $2
-      LIMIT 1
-    `,
-    [codeClean, `%${codeClean}%`]
-  );
-
-  const isLabHint = (courseTypeHint && courseTypeHint.toUpperCase().includes('LAB')) ||
-                    codeClean.includes('LAB') ||
-                    (rawName && rawName.toUpperCase().includes('LAB'));
-
-  if (sub) {
-    return {
-      id: sub.subject_id,
-      code: sub.subject_code,
-      name: rawName && rawName.trim() ? rawName.trim() : sub.subject_name,
-      type: courseTypeHint ? (isLabHint ? 'LABORATORY' : 'THEORY') : sub.course_type,
-      isLab: courseTypeHint ? isLabHint : sub.course_type === 'LABORATORY'
-    };
-  }
-
-  const nameVal = rawName && rawName.trim() ? rawName.trim() : codeClean.replace(/[^A-Z0-9]/g, ' ').trim() || codeClean;
-  const isLab = isLabHint || codeClean.endsWith('07') || codeClean.endsWith('08');
-  return {
-    id: codeClean,
-    code: codeClean,
-    name: nameVal,
-    type: courseTypeHint ? (isLabHint ? 'LABORATORY' : 'THEORY') : (isLab ? 'LABORATORY' : 'THEORY'),
-    isLab: courseTypeHint ? isLabHint : isLab
-  };
-}
-
-async function resolveRoom(rawRoom, isLab, defaultRoom = 'ROOM-TBD') {
-  if (isLab) {
-    const rawUpper = (rawRoom || 'LAB-TBD').trim().toUpperCase();
-    const lab = await db.get(
-      `
-        SELECT * FROM laboratories 
-        WHERE UPPER(lab_id) = $1 OR UPPER(name) LIKE $2 OR UPPER(room_id) = $3
-        LIMIT 1
-      `,
-      [rawUpper, `%${rawUpper}%`, rawUpper]
-    );
-
-    if (lab) {
-      return { roomId: lab.room_id || rawUpper, labId: lab.lab_id, labName: lab.name, isLab: true };
+async function layoutAwarePdfPageRender(pageData) {
+  const textContent = await pageData.getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false });
+  const rows = [];
+  for (const item of textContent.items || []) {
+    const str = String(item.str || '');
+    if (!str) continue;
+    const x = item.transform?.[4] ?? 0;
+    const y = item.transform?.[5] ?? 0;
+    const width = item.width ?? str.length * 4;
+    let row = rows.find((r) => Math.abs(r.y - y) <= 3.5);
+    if (!row) {
+      row = { y, items: [] };
+      rows.push(row);
     }
-    const cleanLabId = `LAB-${rawUpper.replace(/[^A-Z0-9_-]/g, '-').slice(0, 24) || 'TBD'}`;
-    return { roomId: rawUpper.slice(0, 32) || 'LAB-TBD', labId: cleanLabId, labName: String(rawRoom || 'Laboratory').trim(), isLab: true };
+    row.items.push({ x, width, str });
   }
-
-  const roomClean = (rawRoom || defaultRoom || 'ROOM-TBD').trim().toUpperCase();
-  const room = await db.get(
-    'SELECT * FROM rooms WHERE UPPER(room_id) = $1 OR UPPER(room_number) = $2 LIMIT 1',
-    [roomClean, roomClean]
-  );
-  if (room) {
-    return { roomId: room.room_id, labId: null, labName: null, isLab: false };
-  }
-  return { roomId: roomClean.slice(0, 32) || 'ROOM-TBD', labId: null, labName: null, isLab: false };
+  rows.sort((a, b) => b.y - a.y);
+  return rows
+    .map((row) => {
+      row.items.sort((a, b) => a.x - b.x);
+      let line = '';
+      let prevEnd = null;
+      for (const it of row.items) {
+        if (prevEnd !== null) {
+          const gap = it.x - prevEnd;
+          line += gap > 14 ? '   ' : (gap > 2.5 ? ' ' : '');
+        }
+        line += it.str;
+        prevEnd = it.x + it.width;
+      }
+      return line.trim();
+    })
+    .filter(Boolean)
+    .join('\n');
 }
 
-async function parsePdfTimetable(buffer, originalFilename, deptHint = 'CSE') {
+function extractPdfOperatorsFallback(buffer) {
+  const zlib = require('zlib');
+  const raw = buffer.toString('latin1');
+  if (!raw.startsWith('%PDF')) return '';
+
+  const chunks = [raw];
+  const streamRegex = /stream\r?\n([\s\S]*?)\r?\n?endstream/g;
+  let match;
+  while ((match = streamRegex.exec(raw)) !== null) {
+    const streamBody = match[1];
+    chunks.push(streamBody);
+    try {
+      const inflated = zlib.inflateSync(Buffer.from(streamBody, 'latin1')).toString('latin1');
+      chunks.push(inflated);
+    } catch {
+      // Non-FlateDecode stream already pushed as plain text
+    }
+  }
+
+  const lines = [];
+  for (const source of chunks) {
+    const btBlocks = source.match(/BT[\s\S]*?ET/g) || [];
+    for (const block of btBlocks) {
+      const tjMatches = block.match(/\((?:\\.|[^\\)])*\)\s*Tj|\[(?:[^\]])*\]\s*TJ/g) || [];
+      for (const op of tjMatches) {
+        if (op.endsWith('TJ')) {
+          const parts = op.match(/\((?:\\.|[^\\)])*\)/g) || [];
+          const joined = parts.map((p) => p.slice(1, -1).replace(/\\([()\\])/g, '$1')).join('');
+          if (joined.trim()) lines.push(joined.trim());
+        } else {
+          const inner = op.replace(/\)\s*Tj$/, '').replace(/^\(/, '').replace(/\\([()\\])/g, '$1');
+          if (inner.trim()) lines.push(inner.trim());
+        }
+      }
+    }
+  }
+  return lines.join('\n');
+}
+
+async function parsePdfTimetable(buffer, originalFilename, deptHint = 'CSE', catalog = null) {
+  const activeCatalog = catalog || (await loadDepartmentCatalog(deptHint));
+  const aiConfig = getAiProviderConfig();
   let text = '';
   try {
+    // Isolate buffer in its own ArrayBuffer (byteOffset === 0) so legacy pdf.js never reads pooled Node memory
+    const isolatedBuffer = Buffer.allocUnsafeSlow(buffer.length);
+    buffer.copy(isolatedBuffer);
     const pdf = require('pdf-parse');
     if (typeof pdf === 'function') {
-      const data = await pdf(buffer);
+      const data = await pdf(isolatedBuffer, { pagerender: layoutAwarePdfPageRender });
       text = (data && data.text) ? data.text : '';
     } else if (pdf && pdf.PDFParse) {
-      const parser = new pdf.PDFParse(new Uint8Array(buffer));
+      const parser = new pdf.PDFParse(new Uint8Array(isolatedBuffer));
       await parser.load();
       const res = await parser.getText();
       text = (res && res.text) ? res.text : '';
     }
   } catch (parseErr) {
-    console.error('PDF extraction error in timetable ingestion:', parseErr.message);
-    throw new Error(`Failed to extract text from PDF document: ${parseErr.message}`);
+    console.warn('PDF text extraction warning:', parseErr.message);
   }
 
   if (!text || !text.trim()) {
-    throw new Error('PDF document appears to be empty or contains scanned images without extractable text.');
+    text = extractPdfOperatorsFallback(buffer);
   }
 
-  const deptMatch = text.match(/Department\s*:\s*([A-Za-z& ]+)/i) || text.match(/: (CSE|ECE|MECH|CIVIL|IT|AIML|AIDS)/i);
-  const deptId = deptMatch ? deptMatch[1].trim().toUpperCase() : deptHint;
+  // Stage 1: AI Vision / Structured LLM PDF extraction when configured (handles scanned PDFs & irregular tables too)
+  if (aiConfig && (aiConfig.mode === 'ai-first' || !text.trim() || aiConfig.provider === 'gemini')) {
+    const aiParsed = await extractTimetableWithAi({
+      fileType: 'PDF',
+      originalFilename,
+      departmentId: deptHint,
+      catalog: activeCatalog,
+      textContent: text,
+      pdfBuffer: buffer
+    });
+    if (aiParsed && aiParsed.slots && aiParsed.slots.length > 0) {
+      const stagedSlots = convertAiSlotsToStaged(aiParsed, deptHint, activeCatalog);
+      const sections = groupSlotsIntoSections(stagedSlots, deptHint, aiParsed.semesterNumber || 3);
+      return {
+        originalFilename,
+        fileType: 'PDF',
+        extractionEngine: aiParsed.engine,
+        extractionModel: aiParsed.model,
+        departmentId: deptHint,
+        academicYear: aiParsed.academicYear || '2026-27',
+        semesterNumber: sections[0]?.semesterNumber || aiParsed.semesterNumber || 3,
+        semesterLabel: `${formatOrdinalSem(sections[0]?.semesterNumber || aiParsed.semesterNumber || 3)} Semester`,
+        sections,
+        allSlots: stagedSlots
+      };
+    }
+  }
 
-  const yearMatch = text.match(/Academic Year:\s*:\s*([0-9-]+)/i) || text.match(/202[0-9]-[0-9]+/);
+  if (!text || !text.trim()) {
+    throw new Error(
+      'PDF document appears to be scanned/image-only without extractable text. Configure GEMINI_API_KEY in .env for AI PDF vision extraction or upload as Excel (.xlsx/.csv).'
+    );
+  }
+
+  const deptMatch = text.match(/Department\s*:\s*([A-Za-z& ]+)/i) || text.match(/\b(CSE|ECE|MECH|CIVIL|IT|AIML|AIDS|EEE|CHEM|BSH)\b/i);
+  const deptId = deptHint || (deptMatch ? deptMatch[1].trim().toUpperCase() : 'CSE');
+
+  const yearMatch = text.match(/Academic Year\s*[:\-]+\s*([0-9-]+)/i) || text.match(/202[0-9]-[0-9]+/);
   const academicYear = yearMatch ? yearMatch[0].replace(/[^0-9-]/g, '') : '2026-27';
 
-  const semMatch = text.match(/Semester\s*:\s*([0-9a-zA-Z]+)/i) || originalFilename.match(/(1st|2nd|3rd|4th|5th|6th|7th|8th)/i);
+  const semMatch = text.match(/Semester\s*[:\-]\s*([0-9a-zA-Z]+)/i) || originalFilename.match(/(1st|2nd|3rd|4th|5th|6th|7th|8th)/i);
   let semNumber = 3;
   if (semMatch) {
     const semDigit = semMatch[0].match(/\d+/);
     if (semDigit) semNumber = parseInt(semDigit[0], 10);
   }
-  const semesterId = `SEM_${semNumber}`;
 
-  // Parse lines to extract structured slots strictly from the document content
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const days = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+  const legendMap = extractLegendMap(lines);
   const extractedSlots = [];
 
+  let currentSem = semNumber;
   let currentSection = 'A';
-  let currentRoom = semNumber === 5 ? '5-S-09' : '5-S-10';
+  let currentRoom = currentSem === 5 ? '5-S-09' : '5-S-10';
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
-    // Detect section header in text e.g. "Section: B" or "Section - C"
-    const secHeaderMatch = line.match(/Section\s*[:\-]\s*([A-D])/i);
+    const semHeaderMatch = line.match(/(?:Sem(?:ester)?)\s*[:\-]?\s*([1-8])/i);
+    if (semHeaderMatch) {
+      currentSem = parseInt(semHeaderMatch[1], 10);
+    }
+
+    const secHeaderMatch = line.match(/Section\s*[:\-]?\s*([A-D])\b/i) || line.match(/\bSEC\s*[-:]\s*([A-D])\b/i);
     if (secHeaderMatch) {
       currentSection = secHeaderMatch[1].toUpperCase();
     }
 
-    const roomMatch = line.match(/Room\s*(?:No\.?)?\s*[:\-]?\s*([0-9A-Za-z\-]+)/i);
+    const roomMatch = line.match(/Room\s*(?:No\.?)?\s*[:\-]?\s*([0-9A-Za-z\-]{3,16})/i);
     if (roomMatch) {
-      currentRoom = roomMatch[1].trim();
+      currentRoom = roomMatch[1].trim().toUpperCase();
     }
 
-    // Check if line starts with a day of week
-    const upperLine = line.toUpperCase();
-    const dayFound = days.find((d) => upperLine.startsWith(d) || upperLine.includes(` ${d} `));
-    if (dayFound) {
-      // Split tokens on the line
-      const tokens = line.split(/\s{2,}|\t/).map((t) => t.trim()).filter(Boolean);
-      // If tokens look like a schedule row (Day followed by period entries)
-      if (tokens.length >= 2) {
-        let periodCounter = 1;
-        for (let tIdx = 1; tIdx < tokens.length && periodCounter <= 7; tIdx++) {
-          const val = tokens[tIdx];
-          if (val === 'BREAK' || val === 'TEA' || val === 'LUNCH' || val === '-') {
-            continue;
-          }
-          const isLab = val.toUpperCase().includes('LAB') || val.toUpperCase().includes('PRACTICAL');
-          const timing = PERIOD_TIMINGS[periodCounter] || { start: '09:00', end: '10:00' };
-          const subInfo = await resolveSubject(val, val, isLab ? 'LABORATORY' : 'THEORY');
-          const facInfo = await resolveFaculty('');
-          const roomInfo = await resolveRoom(currentRoom, isLab, currentRoom);
-          const secId = `${deptId}-${semesterId}-${currentSection}`;
+    // Check first token (supports MON, MONDAY, TUE, TUESDAY, etc.)
+    const tokens = line.split(/\s{2,}|\t|\s*\|\s*/).map((t) => t.trim()).filter(Boolean);
+    const spaceTokens = tokens.length >= 2 ? tokens : line.split(/\s+/).filter(Boolean);
+    const dayFound = normalizeDayToken(spaceTokens[0]);
 
-          extractedSlots.push({
-            slot_id: `PDF-${secId}-${dayFound}-P${periodCounter}-${Date.now().toString(36).slice(-4)}`,
-            section_id: secId,
-            day_of_week: dayFound,
-            period_index: periodCounter,
-            start_time: timing.start,
-            end_time: timing.end,
-            subject_id: subInfo.id,
-            subject_code: subInfo.code,
-            subject_name: subInfo.name,
-            course_type: subInfo.type,
-            faculty_id: facInfo.id,
-            faculty_name: facInfo.name,
-            room_id: roomInfo.roomId,
-            is_laboratory: isLab ? 1 : 0,
-            lab_id: roomInfo.labId,
-            lab_name: roomInfo.labName
-          });
-          periodCounter++;
+    if (dayFound && spaceTokens.length >= 2) {
+      let periodCounter = 1;
+      for (let tIdx = 1; tIdx < spaceTokens.length && periodCounter <= 7; tIdx++) {
+        const val = spaceTokens[tIdx];
+        if (isBreakOrEmptyCell(val)) {
+          if (/^[-–—]$/.test(val)) periodCounter++;
+          continue;
         }
+        const rich = parseRichCellText(val, legendMap, currentRoom, activeCatalog);
+        const timing = PERIOD_TIMINGS[periodCounter] || { start: '09:00', end: '10:00' };
+        const secId = `${deptId}-SEM_${currentSem}-${currentSection}`;
+
+        extractedSlots.push({
+          slot_id: `PDF-${secId}-${dayFound}-P${periodCounter}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+          section_id: secId,
+          day_of_week: dayFound,
+          period_index: periodCounter,
+          start_time: timing.start,
+          end_time: timing.end,
+          subject_id: rich.subInfo.id,
+          subject_code: rich.subInfo.code,
+          subject_name: rich.subInfo.name,
+          course_type: rich.subInfo.type,
+          faculty_id: rich.facInfo.id,
+          faculty_name: rich.facInfo.name,
+          room_id: rich.roomInfo.roomId,
+          is_laboratory: rich.isLab ? 1 : 0,
+          lab_id: rich.roomInfo.labId,
+          lab_name: rich.roomInfo.labName
+        });
+        periodCounter++;
       }
+    }
+  }
+
+  // Fallback to AI text extraction (e.g., OpenAI) if deterministic parsing extracted nothing
+  if (extractedSlots.length === 0 && aiConfig) {
+    const aiFallback = await extractTimetableWithAi({
+      fileType: 'PDF',
+      originalFilename,
+      departmentId: deptId,
+      catalog: activeCatalog,
+      textContent: text,
+      pdfBuffer: null
+    });
+    if (aiFallback && aiFallback.slots && aiFallback.slots.length > 0) {
+      const aiSlots = convertAiSlotsToStaged(aiFallback, deptId, activeCatalog);
+      const sections = groupSlotsIntoSections(aiSlots, deptId, aiFallback.semesterNumber || semNumber);
+      return {
+        originalFilename,
+        fileType: 'PDF',
+        extractionEngine: aiFallback.engine,
+        extractionModel: aiFallback.model,
+        departmentId: deptId,
+        academicYear: aiFallback.academicYear || academicYear,
+        semesterNumber: sections[0]?.semesterNumber || semNumber,
+        semesterLabel: `${formatOrdinalSem(sections[0]?.semesterNumber || semNumber)} Semester`,
+        sections,
+        allSlots: aiSlots
+      };
     }
   }
 
   if (extractedSlots.length === 0) {
     throw new Error(
-      'Could not detect timetable matrix in this PDF file. Please ensure the PDF includes clear Day and Period headers, or upload the schedule as an Excel (.xlsx) / CSV file.'
+      'Could not detect timetable matrix in this PDF file. Ensure the PDF contains Day/Period tables or configure GEMINI_API_KEY / OPENAI_API_KEY for AI timetable extraction.'
     );
   }
 
-  // Group slots by section
+  const sections = groupSlotsIntoSections(extractedSlots, deptId, currentSem);
+  return {
+    originalFilename,
+    fileType: 'PDF',
+    extractionEngine: 'hybrid-matrix-parser',
+    departmentId: deptId,
+    academicYear,
+    semesterNumber: sections[0]?.semesterNumber || semNumber,
+    semesterLabel: `${formatOrdinalSem(sections[0]?.semesterNumber || semNumber)} Semester`,
+    sections,
+    allSlots: extractedSlots
+  };
+}
+
+function groupSlotsIntoSections(slots, deptId, fallbackSem = 3) {
   const sectionMap = {};
-  for (const slot of extractedSlots) {
+  for (const slot of slots) {
     const sId = slot.section_id;
     if (!sectionMap[sId]) {
-      const parts = sId.split('-');
+      const parts = String(sId).split('-');
       sectionMap[sId] = {
         sectionId: sId,
-        departmentId: deptId,
-        semesterNumber: semNumber,
+        departmentId: parts[0] || deptId,
+        semesterNumber: parseInt((parts[1] || '').replace(/\D/g, ''), 10) || fallbackSem,
         sectionName: parts[2] || 'A',
-        roomNumber: currentRoom,
+        roomNumber: slot.room_id || '5-S-10',
         totalSlots: 0,
         slots: []
       };
@@ -247,19 +693,7 @@ async function parsePdfTimetable(buffer, originalFilename, deptHint = 'CSE') {
     sectionMap[sId].slots.push(slot);
     sectionMap[sId].totalSlots++;
   }
-
-  const sections = Object.values(sectionMap);
-
-  return {
-    originalFilename,
-    fileType: 'PDF',
-    departmentId: deptId,
-    academicYear,
-    semesterNumber: semNumber,
-    semesterLabel: `${formatOrdinalSem(semNumber)} Semester`,
-    sections,
-    allSlots: extractedSlots
-  };
+  return Object.values(sectionMap);
 }
 
 function formatOrdinalSem(num) {
@@ -275,7 +709,8 @@ function formatOrdinalSem(num) {
   }
 }
 
-async function parseExcelTimetable(buffer, originalFilename, deptHint = 'CSE') {
+async function parseExcelTimetable(buffer, originalFilename, deptHint = 'CSE', catalog = null) {
+  const activeCatalog = catalog || (await loadDepartmentCatalog(deptHint));
   const workbook = XLSX.read(buffer, { type: 'buffer' });
   const sheetNames = workbook.SheetNames;
   if (!sheetNames || sheetNames.length === 0) {
@@ -283,28 +718,34 @@ async function parseExcelTimetable(buffer, originalFilename, deptHint = 'CSE') {
   }
 
   const allSlots = [];
-  const days = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
   let detectedSemNumber = 3;
+  const serializedSheetsText = [];
 
   for (const sheetName of sheetNames) {
     const sheet = workbook.Sheets[sheetName];
-    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+    const rawRows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+    if (!rawRows || rawRows.length < 2) continue;
 
-    if (!rows || rows.length < 2) continue;
+    // Expand merged cells across horizontal/vertical spans (preserves multi-period lab durations!)
+    const rows = expandSheetMerges(sheet, rawRows);
+    serializedSheetsText.push(`--- Sheet: ${sheetName} ---\n` + XLSX.utils.sheet_to_csv(sheet));
 
     let defaultSecLetter = 'A';
     const cleanSheet = sheetName.toUpperCase();
-    if (cleanSheet.includes('SEC B') || cleanSheet.endsWith('B')) defaultSecLetter = 'B';
-    else if (cleanSheet.includes('SEC C') || cleanSheet.endsWith('C')) defaultSecLetter = 'C';
-    else if (cleanSheet.includes('SEC D') || cleanSheet.endsWith('D')) defaultSecLetter = 'D';
+    const secInTitle = cleanSheet.match(/(?:SEC(?:TION)?[\s_-]*)([A-D])\b/) || cleanSheet.match(/\b([A-D])$/);
+    if (secInTitle) defaultSecLetter = secInTitle[1];
 
     let sheetSemNumber = 3;
-    if (cleanSheet.includes('5') || cleanSheet.includes('V')) sheetSemNumber = 5;
-    else if (cleanSheet.includes('7') || cleanSheet.includes('VII')) sheetSemNumber = 7;
-    else if (cleanSheet.includes('1') || cleanSheet.includes('I')) sheetSemNumber = 1;
+    if (/\b(7|VII)\b|7TH|SEM[\s_-]*7/.test(cleanSheet)) sheetSemNumber = 7;
+    else if (/\b(5|V)\b|5TH|SEM[\s_-]*5/.test(cleanSheet)) sheetSemNumber = 5;
+    else if (/\b(1|I)\b|1ST|SEM[\s_-]*1/.test(cleanSheet)) sheetSemNumber = 1;
+    else if (/\b(2|II)\b|2ND|SEM[\s_-]*2/.test(cleanSheet)) sheetSemNumber = 2;
+    else if (/\b(4|IV)\b|4TH|SEM[\s_-]*4/.test(cleanSheet)) sheetSemNumber = 4;
+    else if (/\b(6|VI)\b|6TH|SEM[\s_-]*6/.test(cleanSheet)) sheetSemNumber = 6;
+    else if (/\b(8|VIII)\b|8TH|SEM[\s_-]*8/.test(cleanSheet)) sheetSemNumber = 8;
     detectedSemNumber = sheetSemNumber;
 
-    // Scan the first 15 rows to find the actual table header
+    // Check for columnar structured format first
     let headerRowIdx = -1;
     let dayColIdx = -1;
     let periodColIdx = -1;
@@ -320,36 +761,33 @@ async function parseExcelTimetable(buffer, originalFilename, deptHint = 'CSE') {
 
     for (let r = 0; r < Math.min(15, rows.length); r++) {
       const row = (rows[r] || []).map((c) => String(c || '').toUpperCase().trim());
-      const dIdx = row.findIndex((h) => h === 'DAY' || h.includes('DAY_OF_WEEK') || h.includes('DAY'));
-      const pIdx = row.findIndex((h) => h === 'PERIOD' || h.includes('PERIOD_INDEX') || h.includes('HOUR'));
+      const dIdx = row.findIndex((h) => h === 'DAY' || h.includes('DAY_OF_WEEK'));
+      const pIdx = row.findIndex((h) => h === 'PERIOD' || h.includes('PERIOD_INDEX') || h === 'HOUR');
       const sIdx = row.findIndex((h) => h.includes('SUBJECT') || h.includes('COURSE') || h.includes('CODE'));
 
-      if (dIdx !== -1 && (pIdx !== -1 || sIdx !== -1)) {
+      if (dIdx !== -1 && pIdx !== -1 && sIdx !== -1) {
         headerRowIdx = r;
         dayColIdx = dIdx;
         periodColIdx = pIdx;
-
         codeColIdx = row.findIndex((h) => h === 'SUBJECT CODE' || h === 'COURSE CODE' || h === 'CODE' || h.includes('SUBJECT_CODE'));
         nameColIdx = row.findIndex((h) => h === 'SUBJECT NAME' || h === 'COURSE NAME' || h === 'TITLE' || h === 'NAME' || h.includes('SUBJECT_NAME'));
-        subjectColIdx = codeColIdx !== -1 ? codeColIdx : row.findIndex((h) => h.includes('SUBJECT') || h.includes('COURSE'));
-
+        subjectColIdx = codeColIdx !== -1 ? codeColIdx : sIdx;
         facultyColIdx = row.findIndex((h) => h.includes('FACULTY') || h.includes('STAFF') || h.includes('TEACHER') || h.includes('INSTRUCTOR'));
         roomColIdx = row.findIndex((h) => h === 'ROOM' || h === 'VENUE' || h.includes('ROOM_ID') || h.includes('ROOM_NUMBER'));
         labColIdx = row.findIndex((h) => h.includes('LAB') || h.includes('LABORATORY'));
         secColIdx = row.findIndex((h) => h === 'SECTION' || h === 'SEC' || h.includes('SECTION_ID'));
         semColIdx = row.findIndex((h) => h === 'SEMESTER' || h === 'SEM' || h.includes('SEMESTER_ID'));
-        typeColIdx = row.findIndex((h) => h === 'TYPE' || h.includes('COURSE_TYPE') || h.includes('TYPE'));
+        typeColIdx = row.findIndex((h) => h === 'TYPE' || h.includes('COURSE_TYPE'));
         break;
       }
     }
 
     if (headerRowIdx !== -1 && dayColIdx !== -1 && periodColIdx !== -1 && (subjectColIdx !== -1 || codeColIdx !== -1)) {
-      // Columnar format (e.g. Day, Period, Section, Semester, Subject Code, Subject Name, Faculty, Room, Type)
       for (let i = headerRowIdx + 1; i < rows.length; i++) {
         const row = rows[i];
         if (!row || row.length === 0) continue;
 
-        const dayRaw = String(row[dayColIdx] || '').toUpperCase().trim();
+        const dayRaw = normalizeDayToken(row[dayColIdx]);
         const periodStr = String(row[periodColIdx] || '').replace(/[^0-9]/g, '');
         const periodRaw = parseInt(periodStr, 10);
 
@@ -359,11 +797,9 @@ async function parseExcelTimetable(buffer, originalFilename, deptHint = 'CSE') {
         const roomRaw = roomColIdx !== -1 ? String(row[roomColIdx] || '').trim() : (labColIdx !== -1 ? String(row[labColIdx] || '').trim() : '');
         const typeRaw = typeColIdx !== -1 ? String(row[typeColIdx] || '').toUpperCase().trim() : '';
 
-        // Row-specific section and semester
         let rowSec = defaultSecLetter;
         if (secColIdx !== -1 && row[secColIdx]) {
-          const rawSecVal = String(row[secColIdx]).trim().toUpperCase();
-          const matchSec = rawSecVal.match(/[A-D]/);
+          const matchSec = String(row[secColIdx]).trim().toUpperCase().match(/[A-D]/);
           if (matchSec) rowSec = matchSec[0];
         }
 
@@ -377,15 +813,15 @@ async function parseExcelTimetable(buffer, originalFilename, deptHint = 'CSE') {
         const defaultRoom = `5-S-0${rowSec === 'A' ? '9' : rowSec === 'B' ? '2' : rowSec === 'C' ? '3' : '4'}`;
         const effectiveRoom = roomRaw || defaultRoom;
 
-        if (days.includes(dayRaw) && periodRaw >= 1 && periodRaw <= 7 && (subCodeRaw || subNameRaw)) {
+        if (dayRaw && periodRaw >= 1 && periodRaw <= 7 && (subCodeRaw || subNameRaw)) {
           const isLab = typeRaw === 'LABORATORY' || subCodeRaw.toUpperCase().includes('LAB') || subNameRaw.toUpperCase().includes('LAB') || effectiveRoom.toUpperCase().includes('LAB');
-          const subInfo = await resolveSubject(subCodeRaw, subNameRaw, typeRaw || (isLab ? 'LABORATORY' : 'THEORY'));
-          const facInfo = await resolveFaculty(facRaw);
-          const roomInfo = await resolveRoom(effectiveRoom, isLab, defaultRoom);
+          const subInfo = resolveSubjectFromCatalog(subCodeRaw, subNameRaw, typeRaw || (isLab ? 'LABORATORY' : 'THEORY'), activeCatalog);
+          const facInfo = resolveFacultyFromCatalog(facRaw, activeCatalog);
+          const roomInfo = resolveRoomFromCatalog(effectiveRoom, subInfo.isLab || isLab, defaultRoom, activeCatalog);
           const timing = PERIOD_TIMINGS[periodRaw] || { start: '09:00', end: '10:00' };
 
           allSlots.push({
-            slot_id: `XLS-${secId}-${dayRaw}-P${periodRaw}-${Date.now().toString(36).slice(-4)}`,
+            slot_id: `XLS-${secId}-${dayRaw}-P${periodRaw}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
             section_id: secId,
             day_of_week: dayRaw,
             period_index: periodRaw,
@@ -398,53 +834,149 @@ async function parseExcelTimetable(buffer, originalFilename, deptHint = 'CSE') {
             faculty_id: facInfo.id,
             faculty_name: facInfo.name,
             room_id: roomInfo.roomId,
-            is_laboratory: isLab ? 1 : 0,
+            is_laboratory: (subInfo.isLab || roomInfo.isLab) ? 1 : 0,
             lab_id: roomInfo.labId,
             lab_name: roomInfo.labName
           });
         }
       }
     } else {
-      // Grid format (Day as col 0, periods 1..7 as subsequent columns)
-      const secId = `${deptHint}-SEM_${sheetSemNumber}-${defaultSecLetter}`;
-      const defaultRoom = `5-S-0${defaultSecLetter === 'A' ? '9' : defaultSecLetter === 'B' ? '2' : defaultSecLetter === 'C' ? '3' : '4'}`;
+      // Stacked Grid / Matrix Parser with merged-cell propagation, Break column skipping & Legend lookup
+      const legendMap = extractLegendMap(rows);
+      let activeSem = sheetSemNumber;
+      let activeSec = defaultSecLetter;
+      let activeRoom = `5-S-0${activeSec === 'A' ? '9' : activeSec === 'B' ? '2' : activeSec === 'C' ? '3' : '4'}`;
+      let activePeriodCols = new Map();
+      let activeBreakCols = new Set();
 
       for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        if (!row || row.length === 0) continue;
-        const dayCand = String(row[0] || '').toUpperCase().trim();
-        if (days.includes(dayCand)) {
-          for (let period = 1; period <= 7; period++) {
-            const cellVal = String(row[period] || '').trim();
-            if (cellVal && cellVal !== '-' && cellVal !== 'BREAK' && cellVal !== 'LUNCH') {
-              const isLab = cellVal.toUpperCase().includes('LAB') || cellVal.toUpperCase().includes('PRACTICAL');
-              const subInfo = await resolveSubject(cellVal, cellVal, isLab ? 'LABORATORY' : 'THEORY');
-              const facInfo = await resolveFaculty('');
-              const roomInfo = await resolveRoom(defaultRoom, isLab, defaultRoom);
-              const timing = PERIOD_TIMINGS[period] || { start: '09:00', end: '10:00' };
+        const row = rows[i] || [];
+        const joinedUpper = row.map((c) => String(c || '').trim()).filter(Boolean).join(' ').toUpperCase();
+        if (!joinedUpper) continue;
 
+        // Detect stacked block section/semester/room metadata header
+        const semMeta = joinedUpper.match(/(?:SEM(?:ESTER)?)\s*[:\-]?\s*([1-8])\b/);
+        if (semMeta) activeSem = parseInt(semMeta[1], 10);
+
+        const secMeta = joinedUpper.match(/(?:SECTION|SEC)\s*[:\-]?\s*([A-D])\b/);
+        if (secMeta) {
+          activeSec = secMeta[1];
+          activeRoom = `5-S-0${activeSec === 'A' ? '9' : activeSec === 'B' ? '2' : activeSec === 'C' ? '3' : '4'}`;
+        }
+
+        const roomMeta = joinedUpper.match(/ROOM\s*(?:NO\.?)?\s*[:\-]?\s*([0-9A-Z\-]{3,14})/);
+        if (roomMeta) activeRoom = roomMeta[1];
+
+        // Detect Day/Period header row to build exact column -> period mapping
+        const dayHeaderCol = row.findIndex((c) => {
+          const val = String(c || '').toUpperCase().trim();
+          return val === 'DAY' || val === 'DAY / PERIOD' || val === 'DAYS' || val === 'WEEKDAY';
+        });
+        const detected = detectPeriodColumnMap(row, dayHeaderCol >= 0 ? dayHeaderCol + 1 : 1);
+        if (dayHeaderCol >= 0 || detected.colToPeriod.size >= 3) {
+          if (detected.colToPeriod.size > 0) {
+            activePeriodCols = detected.colToPeriod;
+            activeBreakCols = detected.breakCols;
+          }
+          continue;
+        }
+
+        const dayColIdxFound = dayHeaderCol >= 0 ? dayHeaderCol : 0;
+        const dayCand = normalizeDayToken(row[dayColIdxFound]);
+        if (!dayCand) continue;
+
+        const secId = `${deptHint}-SEM_${activeSem}-${activeSec}`;
+        if (activePeriodCols.size > 0) {
+          for (const [colIdx, period] of activePeriodCols.entries()) {
+            const cellVal = String(row[colIdx] || '').trim();
+            if (isBreakOrEmptyCell(cellVal)) continue;
+
+            const rich = parseRichCellText(cellVal, legendMap, activeRoom, activeCatalog);
+            const timing = PERIOD_TIMINGS[period] || { start: '09:00', end: '10:00' };
+            allSlots.push({
+              slot_id: `XLS-${secId}-${dayCand}-P${period}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+              section_id: secId,
+              day_of_week: dayCand,
+              period_index: period,
+              start_time: timing.start,
+              end_time: timing.end,
+              subject_id: rich.subInfo.id,
+              subject_code: rich.subInfo.code,
+              subject_name: rich.subInfo.name,
+              course_type: rich.subInfo.type,
+              faculty_id: rich.facInfo.id,
+              faculty_name: rich.facInfo.name,
+              room_id: rich.roomInfo.roomId,
+              is_laboratory: rich.isLab ? 1 : 0,
+              lab_id: rich.roomInfo.labId,
+              lab_name: rich.roomInfo.labName
+            });
+          }
+        } else {
+          // Fallback sequential non-break columns starting at col 1
+          let period = 1;
+          for (let colIdx = 1; colIdx < row.length && period <= 7; colIdx++) {
+            if (activeBreakCols.has(colIdx)) continue;
+            const cellVal = String(row[colIdx] || '').trim();
+            const upperVal = cellVal.toUpperCase();
+            if (upperVal === 'BREAK' || upperVal === 'TEA' || upperVal === 'LUNCH' || upperVal === 'TEA BREAK' || upperVal === 'LUNCH BREAK') {
+              activeBreakCols.add(colIdx);
+              continue;
+            }
+            if (!isBreakOrEmptyCell(cellVal)) {
+              const rich = parseRichCellText(cellVal, legendMap, activeRoom, activeCatalog);
+              const timing = PERIOD_TIMINGS[period] || { start: '09:00', end: '10:00' };
               allSlots.push({
-                slot_id: `XLS-${secId}-${dayCand}-P${period}-${Date.now().toString(36).slice(-4)}`,
+                slot_id: `XLS-${secId}-${dayCand}-P${period}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
                 section_id: secId,
                 day_of_week: dayCand,
                 period_index: period,
                 start_time: timing.start,
                 end_time: timing.end,
-                subject_id: subInfo.id,
-                subject_code: subInfo.code,
-                subject_name: subInfo.name,
-                course_type: subInfo.type,
-                faculty_id: facInfo.id,
-                faculty_name: facInfo.name,
-                room_id: roomInfo.roomId,
-                is_laboratory: isLab ? 1 : 0,
-                lab_id: roomInfo.labId,
-                lab_name: roomInfo.labName
+                subject_id: rich.subInfo.id,
+                subject_code: rich.subInfo.code,
+                subject_name: rich.subInfo.name,
+                course_type: rich.subInfo.type,
+                faculty_id: rich.facInfo.id,
+                faculty_name: rich.facInfo.name,
+                room_id: rich.roomInfo.roomId,
+                is_laboratory: rich.isLab ? 1 : 0,
+                lab_id: rich.roomInfo.labId,
+                lab_name: rich.roomInfo.labName
               });
             }
+            period++;
           }
         }
       }
+    }
+  }
+
+  // Hybrid AI enhancement when configured & spreadsheet had zero deterministic matches or mode is 'ai-first'
+  const aiConfig = getAiProviderConfig();
+  if (aiConfig && (allSlots.length === 0 || aiConfig.mode === 'ai-first')) {
+    const aiParsed = await extractTimetableWithAi({
+      fileType: 'EXCEL',
+      originalFilename,
+      departmentId: deptHint,
+      catalog: activeCatalog,
+      textContent: serializedSheetsText.join('\n\n')
+    });
+    if (aiParsed && aiParsed.slots && aiParsed.slots.length > 0) {
+      const aiSlots = convertAiSlotsToStaged(aiParsed, deptHint, activeCatalog);
+      const sections = groupSlotsIntoSections(aiSlots, deptHint, aiParsed.semesterNumber || detectedSemNumber);
+      return {
+        originalFilename,
+        fileType: 'EXCEL',
+        extractionEngine: aiParsed.engine,
+        extractionModel: aiParsed.model,
+        departmentId: deptHint,
+        academicYear: aiParsed.academicYear || '2026-27',
+        semesterNumber: sections[0]?.semesterNumber || detectedSemNumber,
+        semesterLabel: `${formatOrdinalSem(sections[0]?.semesterNumber || detectedSemNumber)} Semester`,
+        sections,
+        allSlots: aiSlots
+      };
     }
   }
 
@@ -452,31 +984,11 @@ async function parseExcelTimetable(buffer, originalFilename, deptHint = 'CSE') {
     throw new Error('Spreadsheet does not contain any valid timetable slots matching Day, Period, and Subject columns.');
   }
 
-  // Group slots by section
-  const sectionMap = {};
-  for (const slot of allSlots) {
-    const sId = slot.section_id;
-    if (!sectionMap[sId]) {
-      const parts = sId.split('-');
-      sectionMap[sId] = {
-        sectionId: sId,
-        departmentId: deptHint,
-        semesterNumber: detectedSemNumber,
-        sectionName: parts[2] || 'A',
-        roomNumber: slot.room_id || '5-S-10',
-        totalSlots: 0,
-        slots: []
-      };
-    }
-    sectionMap[sId].slots.push(slot);
-    sectionMap[sId].totalSlots++;
-  }
-
-  const sections = Object.values(sectionMap);
-
+  const sections = groupSlotsIntoSections(allSlots, deptHint, detectedSemNumber);
   return {
     originalFilename,
     fileType: 'EXCEL',
+    extractionEngine: 'hybrid-matrix-parser',
     departmentId: deptHint,
     academicYear: '2026-27',
     semesterNumber: sections[0]?.semesterNumber || detectedSemNumber,
@@ -488,12 +1000,13 @@ async function parseExcelTimetable(buffer, originalFilename, deptHint = 'CSE') {
 
 async function processAndStageDocument(buffer, originalFilename, departmentId = 'CSE', user, ipAddress = '127.0.0.1') {
   const ext = path.extname(originalFilename).toLowerCase();
+  const catalog = await loadDepartmentCatalog(departmentId);
   let parsed;
 
   if (ext === '.pdf') {
-    parsed = await parsePdfTimetable(buffer, originalFilename, departmentId);
+    parsed = await parsePdfTimetable(buffer, originalFilename, departmentId, catalog);
   } else if (ext === '.xlsx' || ext === '.xls' || ext === '.csv') {
-    parsed = await parseExcelTimetable(buffer, originalFilename, departmentId);
+    parsed = await parseExcelTimetable(buffer, originalFilename, departmentId, catalog);
   } else {
     throw new Error(`Unsupported file type: ${ext}. Supported formats are .pdf, .xlsx, .xls, and .csv.`);
   }
@@ -524,6 +1037,7 @@ async function processAndStageDocument(buffer, originalFilename, departmentId = 
     docId,
     originalFilename,
     fileType: parsed.fileType,
+    extractionEngine: parsed.extractionEngine || 'hybrid-matrix-parser',
     departmentId,
     academicYear: parsed.academicYear,
     semesterLabel: parsed.semesterLabel,
@@ -841,5 +1355,7 @@ module.exports = {
   commitStagedDocument,
   deleteStagedDocument,
   parsePdfTimetable,
-  parseExcelTimetable
+  parseExcelTimetable,
+  extractLegendMap,
+  parseRichCellText
 };
