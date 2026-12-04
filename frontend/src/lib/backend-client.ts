@@ -70,6 +70,35 @@ export function clearAuthSession() {
   window.dispatchEvent(new Event('gmritdu:auth-change'))
 }
 
+let refreshPromise: Promise<AuthSession | null> | null = null
+
+async function attemptTokenRefresh(): Promise<AuthSession | null> {
+  if (refreshPromise) return refreshPromise
+  refreshPromise = (async () => {
+    try {
+      const resp = await fetch('/api/v1/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+      })
+      if (!resp.ok) return null
+      const json = (await resp.json()) as { data?: { token?: string; user?: BackendUser }; token?: string; user?: BackendUser }
+      const token = json.data?.token || json.token
+      const user = json.data?.user || json.user
+      if (!token || !user) return null
+      const nextSession: AuthSession = { token, user }
+      saveAuthSession(nextSession)
+      return nextSession
+    } catch {
+      return null
+    } finally {
+      refreshPromise = null
+    }
+  })()
+  return refreshPromise
+}
+
 export async function backendFetch(
   input: string,
   init: RequestInit = {},
@@ -77,17 +106,43 @@ export async function backendFetch(
 ) {
   const headers = new Headers(init.headers)
   headers.set('accept', 'application/json')
-  if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json')
+  if (init.body && !headers.has('content-type') && !(init.body instanceof FormData)) {
+    headers.set('content-type', 'application/json')
+  }
   if (options.authenticated !== false) {
     const token = readAuthSession()?.token
     if (token) headers.set('authorization', `Bearer ${token}`)
   }
-  const response = await fetch(input, {
+  let response = await fetch(input, {
     ...init,
     headers,
+    credentials: 'include',
     cache: 'no-store',
   })
-  if (options.authenticated !== false && response.status === 401) clearAuthSession()
+
+  if (
+    options.authenticated !== false &&
+    response.status === 401 &&
+    !input.includes('/api/v1/auth/refresh') &&
+    !input.includes('/api/v1/auth/login')
+  ) {
+    const refreshed = await attemptTokenRefresh()
+    if (refreshed?.token) {
+      const retryHeaders = new Headers(headers)
+      retryHeaders.set('authorization', `Bearer ${refreshed.token}`)
+      response = await fetch(input, {
+        ...init,
+        headers: retryHeaders,
+        credentials: 'include',
+        cache: 'no-store',
+      })
+    } else {
+      clearAuthSession()
+    }
+  } else if (options.authenticated !== false && response.status === 401) {
+    clearAuthSession()
+  }
+
   return response
 }
 

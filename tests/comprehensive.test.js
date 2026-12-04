@@ -12,6 +12,10 @@ const http = require('node:http');
 const app = require('../server');
 const { db, closePool } = require('../src/config/database');
 const { initiateRecovery, verifyOtpCode } = require('../src/services/passwordRecoveryService');
+const { closeRedis } = require('../src/services/redisClient');
+const { closeAllStreams } = require('../src/services/notificationStream');
+const { flushTelemetryLogs } = require('../src/middleware/telemetry');
+const { archiveOldLogs } = require('../src/services/auditArchivalService');
 
 let server;
 let baseUrl;
@@ -117,9 +121,12 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
   });
 
   after(async () => {
+    closeAllStreams();
+    await flushTelemetryLogs();
     if (server) {
       await new Promise((resolve) => server.close(resolve));
     }
+    await closeRedis();
     await closePool();
   });
 
@@ -1805,6 +1812,124 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       assert.equal(resAll.status, 200);
       assert.equal(resAll.json.success, true);
       assert.ok(Array.isArray(resAll.json.data.slots));
+    });
+  });
+
+  describe('11. Production-Scale Infrastructure (Refresh Rotation, Cache, Migrations, Async Queue, Telemetry & Archival)', () => {
+    it('issues HttpOnly refresh cookies, rotates tokens with reuse detection, and enforces distributed logout revocation', async () => {
+      const loginResp = await api('/api/v1/auth/login', {
+        method: 'POST',
+        body: { identifier: 'COORD002', password: ADMIN_PASS }
+      });
+      assert.equal(loginResp.status, 200);
+      const setCookieRaw = loginResp.headers.get('set-cookie') || '';
+      const cookieMatch = setCookieRaw.match(/gmritdu_refresh_token=([^;]+)/);
+      assert.ok(cookieMatch, `Expected HttpOnly gmritdu_refresh_token cookie in login response, got: ${setCookieRaw}`);
+      assert.ok(/httponly/i.test(setCookieRaw));
+      const refreshCookie1 = `gmritdu_refresh_token=${cookieMatch[1]}`;
+
+      // Exchange refresh cookie -> receives rotated access JWT & new refresh cookie
+      const refreshResp = await api('/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: { Cookie: refreshCookie1 }
+      });
+      assert.equal(refreshResp.status, 200, `Refresh exchange failed: ${refreshResp.text}`);
+      assert.ok(refreshResp.json.data.token);
+      const setCookie2 = refreshResp.headers.get('set-cookie') || '';
+      const cookieMatch2 = setCookie2.match(/gmritdu_refresh_token=([^;]+)/);
+      assert.ok(cookieMatch2);
+      const refreshCookie2 = `gmritdu_refresh_token=${cookieMatch2[1]}`;
+      assert.notEqual(refreshCookie2, refreshCookie1);
+
+      // Replaying already-rotated cookie 1 must trigger family revocation (401 REFRESH_TOKEN_REUSE_DETECTED)
+      const replayResp = await api('/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: { Cookie: refreshCookie1 }
+      });
+      assert.equal(replayResp.status, 401);
+      assert.equal(replayResp.json.error, 'REFRESH_TOKEN_REUSE_DETECTED');
+
+      // Cookie 2 in the compromised family must now also be rejected
+      const poisonedResp = await api('/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: { Cookie: refreshCookie2 }
+      });
+      assert.equal(poisonedResp.status, 401);
+
+      // Logout must immediately revoke access JWT across checks
+      const logoutResp = await api('/api/v1/auth/logout', {
+        method: 'POST',
+        token: refreshResp.json.data.token
+      });
+      assert.equal(logoutResp.status, 200);
+
+      const postLogoutMe = await api('/api/v1/auth/me', {
+        token: refreshResp.json.data.token
+      });
+      assert.equal(postLogoutMe.status, 401);
+    });
+
+    it('tracks versioned SQL migrations, exposes observability headers/telemetry, accelerates repeated reads via L1/L2 cache, and supports async ingestion queue + audit archival', async () => {
+      const migrations = await db.all('SELECT filename FROM public.schema_migrations ORDER BY filename ASC');
+      assert.ok(migrations.some((m) => m.filename === '20261112000000_initial_schema.sql'));
+      assert.ok(migrations.some((m) => m.filename === '20261204000001_production_scale_tables.sql'));
+
+      // Verify X-Trace-Id, X-Response-Time, and L1 cache hit progression
+      const hBefore = await api('/api/v1/health');
+      assert.equal(hBefore.status, 200);
+      assert.ok(hBefore.headers.get('x-trace-id'));
+      assert.ok(hBefore.headers.get('x-response-time'));
+      assert.ok(hBefore.json.redis);
+      assert.ok(hBefore.json.cache);
+      assert.ok(hBefore.json.database.metrics);
+
+      const d1 = await api('/api/v1/departments', { token: tokens.superAdmin });
+      const d2 = await api('/api/v1/departments', { token: tokens.superAdmin });
+      assert.equal(d1.status, 200);
+      assert.equal(d2.status, 200);
+
+      const hAfter = await api('/api/v1/health');
+      assert.ok(hAfter.json.cache.l1Hits > hBefore.json.cache.l1Hits, 'Repeat department read should increment L1 cache hits');
+
+      // Async timetable CSV ingestion job (?async=true -> 202 -> COMPLETED)
+      const csvContent = 'DAY,PERIOD,SEMESTER,SECTION,SUBJECT_CODE,SUBJECT_NAME,FACULTY,ROOM\nMONDAY,1,SEM_7,D,CS701,Cloud Computing,Dr. Async Tester,5-S-01\n';
+      const formData = new FormData();
+      formData.append('departmentId', 'CSE');
+      formData.append('file', new Blob([csvContent], { type: 'text/csv' }), 'async_cloud_test.csv');
+
+      const uploadRes = await fetch(`${baseUrl}/api/v1/timetables/ingest/upload?async=true`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokens.coordCse}` },
+        body: formData
+      });
+      const uploadJson = await uploadRes.json();
+      assert.equal(uploadRes.status, 202, `Expected 202 queued ingestion, got ${uploadRes.status}: ${JSON.stringify(uploadJson)}`);
+      const jobId = uploadJson.data.jobId;
+      assert.ok(jobId);
+
+      let completedJob = null;
+      for (let i = 0; i < 20; i++) {
+        const poll = await api(`/api/v1/timetables/ingest/jobs/${encodeURIComponent(jobId)}`, { token: tokens.coordCse });
+        assert.equal(poll.status, 200);
+        if (poll.json.data.status === 'COMPLETED') {
+          completedJob = poll.json.data;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      assert.ok(completedJob, 'Async ingestion job must transition to COMPLETED');
+      assert.ok(completedJob.file_sha256);
+      assert.ok(completedJob.doc_id);
+
+      // Clean up staged doc created by async test
+      await api(`/api/v1/timetables/ingest/staged/${encodeURIComponent(completedJob.doc_id)}`, {
+        method: 'DELETE',
+        token: tokens.coordCse
+      });
+
+      // Verify audit log archival helper runs cleanly without errors
+      const archiveStats = await archiveOldLogs({ auditRetentionDays: 90, telemetryRetentionDays: 30 });
+      assert.equal(typeof archiveStats.archivedAuditCount, 'number');
     });
   });
 });

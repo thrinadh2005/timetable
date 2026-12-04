@@ -18,32 +18,84 @@ if (!JWT_SECRET) {
   console.warn('[SECURITY WARNING] JWT_SECRET is shorter than 32 characters. Use a high-entropy secret (>= 32 chars) in production.');
 }
 
-// In-memory token blacklist for immediate server-side session termination on logout
+const { kvGet, kvSet, isRedisReady } = require('../services/redisClient');
+
+// Local + Distributed Redis token blacklist for immediate multi-instance session termination on logout
 const tokenBlacklist = new Set();
 
-function blacklistToken(token) {
-  if (token) {
-    tokenBlacklist.add(token);
-    // Periodically clean up old tokens (after 24 hours); unref() prevents hanging Node test exits.
-    const t = setTimeout(() => {
-      tokenBlacklist.delete(token);
-    }, 24 * 60 * 60 * 1000);
-    if (typeof t.unref === 'function') t.unref();
+function hashTokenKey(token) {
+  return `sec:blacklist:${crypto.createHash('sha256').update(String(token)).digest('hex')}`;
+}
+
+function parseCookies(req) {
+  if (req.cookies && typeof req.cookies === 'object') return req.cookies;
+  const header = req.headers?.cookie;
+  const parsed = {};
+  if (!header || typeof header !== 'string') {
+    req.cookies = parsed;
+    return parsed;
   }
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      parsed[key] = decodeURIComponent(val);
+    } catch {
+      parsed[key] = val;
+    }
+  }
+  req.cookies = parsed;
+  return parsed;
 }
 
-function isTokenBlacklisted(token) {
-  return tokenBlacklist.has(token);
+async function blacklistToken(token) {
+  if (!token) return;
+  tokenBlacklist.add(token);
+
+  let ttlSec = 24 * 60 * 60;
+  try {
+    const decoded = jwt.decode(token);
+    if (decoded && decoded.exp) {
+      ttlSec = Math.max(60, decoded.exp - Math.floor(Date.now() / 1000) + 60);
+    }
+  } catch {
+    // Keep default 24h TTL
+  }
+
+  // Persist revocation across replicas when Redis is connected
+  await kvSet(hashTokenKey(token), '1', ttlSec).catch(() => {});
+
+  // Unref timeout so Node test runner never hangs
+  const t = setTimeout(() => {
+    tokenBlacklist.delete(token);
+  }, Math.min(ttlSec * 1000, 24 * 60 * 60 * 1000));
+  if (typeof t.unref === 'function') t.unref();
 }
 
-function authenticateToken(req, res, next) {
+async function isTokenBlacklisted(token) {
+  if (!token) return false;
+  if (tokenBlacklist.has(token)) return true;
+  if (isRedisReady()) {
+    const hit = await kvGet(hashTokenKey(token)).catch(() => null);
+    if (hit) {
+      tokenBlacklist.add(token);
+      return true;
+    }
+  }
+  return false;
+}
+
+async function authenticateToken(req, res, next) {
+  const cookies = parseCookies(req);
   const authHeader = req.headers['authorization'];
   let token = null;
 
   if (authHeader && authHeader.startsWith('Bearer ')) {
     token = authHeader.split(' ')[1];
-  } else if (req.cookies && req.cookies.token) {
-    token = req.cookies.token;
+  } else if (cookies && cookies.token) {
+    token = cookies.token;
   } else if (
     req.query && req.query.token &&
     // The browser EventSource API cannot set an Authorization header, so the
@@ -58,12 +110,11 @@ function authenticateToken(req, res, next) {
     return next();
   }
 
-  if (isTokenBlacklisted(token)) {
-    req.user = null;
-    return next();
-  }
-
   try {
+    if (await isTokenBlacklisted(token)) {
+      req.user = null;
+      return next();
+    }
     const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
     req.user = decoded;
     next();
@@ -108,6 +159,7 @@ function requireRole(allowedRoles) {
 
 module.exports = {
   JWT_SECRET,
+  parseCookies,
   blacklistToken,
   isTokenBlacklisted,
   authenticateToken,

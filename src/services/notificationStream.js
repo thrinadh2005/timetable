@@ -1,104 +1,148 @@
-/**
- * Server-Sent Events (SSE) hub for real-time in-app notifications.
- *
- * Keeps a registry of connected clients keyed by user id so a notification
- * created for a user is pushed instantly, removing the need for the frontend
- * to poll every 10 seconds. Connections are cleaned up automatically when a
- * client disconnects or the socket errors.
- */
+const { isRedisReady, publishChannel, subscribeChannel } = require('./redisClient');
 
-// Heartbeat cadence: comment frames keep idle proxies (nginx, ELB) from
-// closing otherwise-silent connections.
+const REALTIME_CHANNEL = 'gmritdu:realtime';
 const HEARTBEAT_MS = 25000;
 
-// userId -> Set<ServerResponse>
+// In-memory map of connected SSE sockets on this instance: userId -> Set<ServerResponse>
 const clients = new Map();
+let realtimeSubscribed = false;
 
-function addClient(userId, res) {
-  if (!clients.has(userId)) clients.set(userId, new Set());
-  clients.get(userId).add(res);
-}
-
-function removeClient(userId, res) {
+function deliverLocalToUser(userId, payload) {
   const set = clients.get(userId);
-  if (!set) return;
-  set.delete(res);
-  if (set.size === 0) clients.delete(userId);
-}
-
-function writeEvent(res, event, data) {
-  try {
-    res.write(`event: ${event}\n`);
-    res.write(`data: ${JSON.stringify(data)}\n\n`);
-  } catch (e) {
-    // The client vanished between checks; the close handler will clean up.
+  if (!set || set.size === 0) return;
+  const serialized = `data: ${JSON.stringify(payload)}\n\n`;
+  for (const res of set) {
+    try {
+      res.write(serialized);
+    } catch {
+      set.delete(res);
+    }
   }
 }
 
-/**
- * Registers an already-authenticated SSE connection and streams events to it
- * until the client disconnects.
- */
+function deliverLocalBroadcast(event, payload) {
+  const serialized = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const set of clients.values()) {
+    for (const res of set) {
+      try {
+        res.write(serialized);
+      } catch {
+        set.delete(res);
+      }
+    }
+  }
+}
+
+function initRealtimeSync() {
+  if (realtimeSubscribed) return;
+  realtimeSubscribed = true;
+  subscribeChannel(REALTIME_CHANNEL, (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.broadcast) {
+      deliverLocalBroadcast(msg.event || 'message', msg.payload);
+    } else if (msg.userId) {
+      deliverLocalToUser(msg.userId, msg.payload);
+    }
+  }).catch((err) => {
+    console.warn('[SSE] Realtime channel subscription warning:', err.message);
+  });
+}
+
 function subscribe(req, res, userId) {
+  initRealtimeSync();
   res.setHeader('Content-Type', 'text/event-stream');
-  // no-transform stops the compression middleware from buffering/compressing
-  // the stream; no-cache prevents intermediary caching.
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
-  addClient(userId, res);
+  if (!clients.has(userId)) {
+    clients.set(userId, new Set());
+  }
+  const userSet = clients.get(userId);
+  userSet.add(res);
 
-  // Handshake so the client can confirm the stream is live and stop polling.
-  writeEvent(res, 'connected', { userId, at: new Date().toISOString() });
+  try {
+    res.write(`event: connected\ndata: ${JSON.stringify({ userId, connectedAt: new Date().toISOString() })}\n\n`);
+  } catch {
+    // Socket closed immediately
+  }
 
   const heartbeat = setInterval(() => {
-    try { res.write(`: keep-alive ${Date.now()}\n\n`); } catch (e) { /* ignore */ }
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(heartbeat);
+      userSet.delete(res);
+      if (userSet.size === 0) clients.delete(userId);
+    }
   }, HEARTBEAT_MS);
   if (typeof heartbeat.unref === 'function') heartbeat.unref();
 
-  const cleanup = () => {
+  req.on('close', () => {
     clearInterval(heartbeat);
-    removeClient(userId, res);
-  };
-  req.on('close', cleanup);
-  req.on('error', cleanup);
-  res.on('close', cleanup);
+    userSet.delete(res);
+    if (userSet.size === 0) {
+      clients.delete(userId);
+    }
+  });
 }
 
-/**
- * Pushes a notification payload to every live connection for a user.
- * Returns the number of connections written to.
- */
 function publish(userId, payload) {
-  const set = clients.get(userId);
-  if (!set || set.size === 0) return 0;
-  for (const res of set) {
-    writeEvent(res, 'notification', payload);
+  if (isRedisReady()) {
+    publishChannel(REALTIME_CHANNEL, { userId, payload }).catch(() => {
+      deliverLocalToUser(userId, payload);
+    });
+    return;
   }
-  return set.size;
+  deliverLocalToUser(userId, payload);
 }
 
-/**
- * Broadcasts an event payload to every live SSE connection across all users.
- * Used for instant campus-wide booking invalidation and real-time updates.
- */
 function broadcast(event, payload) {
-  let count = 0;
-  for (const set of clients.values()) {
-    for (const res of set) {
-      writeEvent(res, event, payload);
-      count++;
+  if (event === 'data_change' || event === 'booking_change') {
+    try {
+      const { invalidateAcademicCaches } = require('./cacheService');
+      invalidateAcademicCaches().catch(() => {});
+    } catch {
+      // Avoid circular load blocking
     }
   }
-  return count;
+  if (isRedisReady()) {
+    publishChannel(REALTIME_CHANNEL, { broadcast: true, event, payload }).catch(() => {
+      deliverLocalBroadcast(event, payload);
+    });
+    return;
+  }
+  deliverLocalBroadcast(event, payload);
 }
 
 function connectionCount() {
   let total = 0;
-  for (const set of clients.values()) total += set.size;
+  for (const set of clients.values()) {
+    total += set.size;
+  }
   return total;
 }
 
-module.exports = { subscribe, publish, broadcast, connectionCount };
+function closeAllStreams() {
+  for (const set of clients.values()) {
+    for (const res of set) {
+      try {
+        res.end();
+      } catch {
+        // Ignore already-closed response
+      }
+    }
+    set.clear();
+  }
+  clients.clear();
+}
+
+module.exports = {
+  initRealtimeSync,
+  subscribe,
+  publish,
+  broadcast,
+  connectionCount,
+  closeAllStreams
+};

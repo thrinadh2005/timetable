@@ -7,11 +7,18 @@ types.setTypeParser(20, (val) => (val === null ? null : parseInt(val, 10))); // 
 types.setTypeParser(1184, (val) => (val === null ? null : new Date(val).toISOString())); // timestamptz
 types.setTypeParser(1114, (val) => (val === null ? null : new Date(`${val}Z`).toISOString())); // timestamp
 
-const MIGRATION_FILE = path.resolve(__dirname, '../../supabase/migrations/20261112000000_initial_schema.sql');
+const { runMigrations } = require('../services/migrationService');
 
 let pool = null;
 let pgliteInstance = null;
 let initialized = false;
+let lastMigrationResult = null;
+const queryMetrics = {
+  totalQueries: 0,
+  slowQueries: 0,
+  totalDurationMs: 0,
+  maxDurationMs: 0
+};
 
 function getConnectionString() {
   return process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || '';
@@ -49,7 +56,14 @@ function normalizeSqlTimestampFields(rows) {
 
 function createQueryRunner(executor) {
   async function query(sql, params = []) {
+    const startNs = process.hrtime.bigint();
     const res = await executor.query(sql, params);
+    const durMs = Number(process.hrtime.bigint() - startNs) / 1e6;
+    queryMetrics.totalQueries += 1;
+    queryMetrics.totalDurationMs += durMs;
+    if (durMs > queryMetrics.maxDurationMs) queryMetrics.maxDurationMs = durMs;
+    if (durMs > 100) queryMetrics.slowQueries += 1;
+
     const rows = normalizeSqlTimestampFields(res.rows || []);
     const rowCount = typeof res.rowCount === 'number'
       ? res.rowCount
@@ -127,9 +141,12 @@ async function getPgClientOrPglite() {
     pool = new Pool({
       connectionString,
       ssl: useSsl ? { rejectUnauthorized: false } : false,
-      max: Number(process.env.PG_POOL_MAX || 10),
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 10000
+      max: Number(process.env.PG_POOL_MAX || 25),
+      min: Number(process.env.PG_POOL_MIN || 2),
+      idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 30000),
+      connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS || 10000),
+      keepAlive: true,
+      statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 15000)
     });
 
     pool.on('error', (err) => {
@@ -204,44 +221,30 @@ const db = {
 };
 
 async function initializeSchema() {
-  if (initialized) return;
-  if (!fs.existsSync(MIGRATION_FILE)) {
-    throw new Error(`PostgreSQL schema migration file missing at ${MIGRATION_FILE}`);
+  if (initialized) return lastMigrationResult;
+  lastMigrationResult = await runMigrations(db);
+  try {
+    await db.run('ALTER TABLE public.facility_bookings DROP CONSTRAINT IF EXISTS facility_bookings_facility_type_check');
+    await db.run(`
+      ALTER TABLE public.facility_bookings ADD CONSTRAINT facility_bookings_facility_type_check 
+        CHECK (facility_type IN ('CLASSROOM', 'LABORATORY', 'SEMINAR_HALL', 'AUDITORIUM', 'WORKSHOP', 'DRAWING_HALL', 'CONFERENCE_HALL', 'FACILITY'))
+    `);
+  } catch (patchErr1) {
+    console.warn('[DB Schema Patch] facility_type constraint warning:', patchErr1.message);
   }
   try {
-    const check = await db.get("SELECT COUNT(*)::int as cnt FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'users'");
-    if (check && check.cnt > 0) {
-      try {
-        await db.run('ALTER TABLE public.facility_bookings DROP CONSTRAINT IF EXISTS facility_bookings_facility_type_check');
-        await db.run(`
-          ALTER TABLE public.facility_bookings ADD CONSTRAINT facility_bookings_facility_type_check 
-            CHECK (facility_type IN ('CLASSROOM', 'LABORATORY', 'SEMINAR_HALL', 'AUDITORIUM', 'WORKSHOP', 'DRAWING_HALL', 'CONFERENCE_HALL', 'FACILITY'))
-        `);
-      } catch (patchErr1) {
-        console.warn('[DB Schema Patch] facility_type constraint warning:', patchErr1.message);
-      }
-      try {
-        await db.run('ALTER TABLE public.facility_bookings DROP CONSTRAINT IF EXISTS facility_bookings_status_check');
-        await db.run(`
-          ALTER TABLE public.facility_bookings ADD CONSTRAINT facility_bookings_status_check 
-            CHECK (status IN ('CONFIRMED', 'PENDING', 'CANCELLED', 'REJECTED', 'COMPLETED'))
-        `);
-      } catch (patchErr2) {
-        console.warn('[DB Schema Patch] status constraint warning:', patchErr2.message);
-      }
-      await ensureUserProfileColumns();
-      await ensurePerformanceIndexes();
-      initialized = true;
-      return;
-    }
-  } catch (e) {
-    // If check fails on clean DB, proceed with full schema execution
+    await db.run('ALTER TABLE public.facility_bookings DROP CONSTRAINT IF EXISTS facility_bookings_status_check');
+    await db.run(`
+      ALTER TABLE public.facility_bookings ADD CONSTRAINT facility_bookings_status_check 
+        CHECK (status IN ('CONFIRMED', 'PENDING', 'CANCELLED', 'REJECTED', 'COMPLETED'))
+    `);
+  } catch (patchErr2) {
+    console.warn('[DB Schema Patch] status constraint warning:', patchErr2.message);
   }
-  const sql = fs.readFileSync(MIGRATION_FILE, 'utf8');
-  await db.exec(sql);
   await ensureUserProfileColumns();
   await ensurePerformanceIndexes();
   initialized = true;
+  return lastMigrationResult;
 }
 
 async function ensureUserProfileColumns() {
@@ -295,11 +298,29 @@ async function closePool() {
 
 function getDatabaseInfo() {
   const conn = getConnectionString();
+  const avgQueryMs = queryMetrics.totalQueries > 0
+    ? Number((queryMetrics.totalDurationMs / queryMetrics.totalQueries).toFixed(2))
+    : 0;
   return {
     engine: isPgliteMode() ? 'PostgreSQL (PGlite Embedded)' : 'PostgreSQL / Supabase Pool',
     initialized,
     sslEnabled: !isPgliteMode() && !(process.env.DATABASE_SSL === 'false') && !/(localhost|127\.0\.0\.1)/i.test(conn),
-    configured: Boolean(conn) || isPgliteMode()
+    configured: Boolean(conn) || isPgliteMode(),
+    pool: pool
+      ? {
+          max: Number(process.env.PG_POOL_MAX || 25),
+          totalCount: pool.totalCount,
+          idleCount: pool.idleCount,
+          waitingCount: pool.waitingCount
+        }
+      : null,
+    migrations: lastMigrationResult,
+    metrics: {
+      totalQueries: queryMetrics.totalQueries,
+      slowQueries: queryMetrics.slowQueries,
+      avgQueryMs,
+      maxQueryMs: Number(queryMetrics.maxDurationMs.toFixed(2))
+    }
   };
 }
 

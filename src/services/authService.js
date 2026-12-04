@@ -6,7 +6,168 @@ const { JWT_SECRET } = require('../middleware/auth');
 const { logSecurityEvent } = require('../middleware/telemetry');
 const { recordSessionOnChain } = require('./blockchainLedgerService');
 
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '12h';
+const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '15m';
+const JWT_REFRESH_DAYS = Math.max(1, Number(process.env.JWT_REFRESH_DAYS || 7));
+
+function hashRefreshToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+}
+
+async function issueRefreshToken(tokenPayload, ipAddress = '127.0.0.1', userAgent = 'Portal Client', familyId = null) {
+  const tokenId = `RTK-${crypto.randomUUID().toUpperCase()}`;
+  const activeFamilyId = familyId || `FAM-${crypto.randomUUID().toUpperCase()}`;
+  const refreshToken = `rt_${crypto.randomBytes(48).toString('hex')}`;
+  const tokenHash = hashRefreshToken(refreshToken);
+  const expiresAt = new Date(Date.now() + JWT_REFRESH_DAYS * 24 * 60 * 60 * 1000).toISOString();
+
+  await db.run(
+    `
+      INSERT INTO user_refresh_tokens (token_id, user_id, token_hash, family_id, claims_json, user_agent, ip_address, expires_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `,
+    [
+      tokenId,
+      tokenPayload.userId,
+      tokenHash,
+      activeFamilyId,
+      JSON.stringify(tokenPayload),
+      userAgent ? String(userAgent).slice(0, 240) : null,
+      ipAddress,
+      expiresAt
+    ]
+  );
+
+  return {
+    tokenId,
+    familyId: activeFamilyId,
+    refreshToken,
+    expiresAt
+  };
+}
+
+async function rotateRefreshToken(rawRefreshToken, ipAddress = '127.0.0.1', userAgent = 'Portal Client') {
+  if (!rawRefreshToken || typeof rawRefreshToken !== 'string') {
+    const err = new Error('Refresh token is missing.');
+    err.status = 401;
+    err.code = 'MISSING_REFRESH_TOKEN';
+    throw err;
+  }
+
+  const tokenHash = hashRefreshToken(rawRefreshToken);
+  const existing = await db.get(
+    `
+      SELECT rt.*, u.user_id AS u_user_id, u.pnrno, u.email, u.full_name, u.role,
+             u.department_id, u.status AS user_status, u.student_roll_no
+      FROM user_refresh_tokens rt
+      JOIN users u ON rt.user_id = u.user_id
+      WHERE rt.token_hash = $1
+      LIMIT 1
+    `,
+    [tokenHash]
+  );
+
+  if (!existing) {
+    const err = new Error('Refresh session not found or invalidated.');
+    err.status = 401;
+    err.code = 'INVALID_REFRESH_TOKEN';
+    throw err;
+  }
+
+  // Token reuse detection: revoke the entire family immediately if a rotated token is replayed.
+  if (existing.revoked_at) {
+    await db.run(
+      'UPDATE user_refresh_tokens SET revoked_at = NOW() WHERE family_id = $1 AND revoked_at IS NULL',
+      [existing.family_id]
+    );
+    logSecurityEvent(
+      'REFRESH_TOKEN_REUSE_DETECTED',
+      'CRITICAL',
+      `Replay detected on rotated refresh token family ${existing.family_id} for ${existing.pnrno}`,
+      ipAddress,
+      existing.email
+    );
+    const err = new Error('Session security alert: previously rotated token reused. Please sign in again.');
+    err.status = 401;
+    err.code = 'REFRESH_TOKEN_REUSE_DETECTED';
+    throw err;
+  }
+
+  if (new Date(existing.expires_at) <= new Date() || existing.user_status !== 'ACTIVE') {
+    await db.run('UPDATE user_refresh_tokens SET revoked_at = NOW() WHERE token_id = $1', [existing.token_id]);
+    const err = new Error('Session expired or account inactive. Please sign in again.');
+    err.status = 401;
+    err.code = 'REFRESH_TOKEN_EXPIRED';
+    throw err;
+  }
+
+  const priorClaims = typeof existing.claims_json === 'string'
+    ? JSON.parse(existing.claims_json || '{}')
+    : (existing.claims_json || {});
+
+  const scopeClaims = await buildScopeClaims({
+    user_id: existing.user_id,
+    role: existing.role,
+    student_roll_no: existing.student_roll_no
+  });
+
+  const isSharedDeptStudent = existing.role === 'STUDENT' && /^STUDENT-[A-Z0-9]+$/i.test(String(existing.pnrno || ''));
+  const tokenPayload = {
+    userId: existing.user_id,
+    pnr: existing.pnrno,
+    pnrno: existing.pnrno,
+    email: existing.email,
+    fullName: isSharedDeptStudent && priorClaims.fullName ? priorClaims.fullName : existing.full_name,
+    role: existing.role,
+    departmentId: isSharedDeptStudent && priorClaims.departmentId ? priorClaims.departmentId : existing.department_id,
+    ...scopeClaims,
+    ...(isSharedDeptStudent ? priorClaims : {})
+  };
+
+  const nextTokenId = `RTK-${crypto.randomUUID().toUpperCase()}`;
+  const nextRefreshToken = `rt_${crypto.randomBytes(48).toString('hex')}`;
+  const nextTokenHash = hashRefreshToken(nextRefreshToken);
+  const nextExpiresAt = new Date(Date.now() + JWT_REFRESH_DAYS * 24 * 60 * 60 * 1000).toISOString();
+
+  await db.transaction(async (tx) => {
+    await tx.run(
+      'UPDATE user_refresh_tokens SET revoked_at = NOW(), replaced_by_token_id = $1 WHERE token_id = $2',
+      [nextTokenId, existing.token_id]
+    );
+    await tx.run(
+      `
+        INSERT INTO user_refresh_tokens (token_id, user_id, token_hash, family_id, claims_json, user_agent, ip_address, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      `,
+      [
+        nextTokenId,
+        existing.user_id,
+        nextTokenHash,
+        existing.family_id,
+        JSON.stringify(tokenPayload),
+        userAgent ? String(userAgent).slice(0, 240) : existing.user_agent,
+        ipAddress,
+        nextExpiresAt
+      ]
+    );
+  });
+
+  const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+  return {
+    token,
+    expiresIn: JWT_EXPIRES_IN,
+    user: tokenPayload,
+    refreshToken: nextRefreshToken
+  };
+}
+
+async function revokeRefreshToken(rawRefreshToken) {
+  if (!rawRefreshToken) return;
+  const tokenHash = hashRefreshToken(rawRefreshToken);
+  await db.run(
+    'UPDATE user_refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL',
+    [tokenHash]
+  ).catch(() => {});
+}
 
 /**
  * Resolves authoritative scope claims embedded into the session token:
@@ -152,6 +313,7 @@ async function loginUser(identifier, password, ipAddress = '127.0.0.1') {
   };
 
   const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+  const refreshSession = await issueRefreshToken(tokenPayload, ipAddress, 'Portal Direct Sign-In').catch(() => null);
 
   let blockchainReceipt = null;
   try {
@@ -169,6 +331,8 @@ async function loginUser(identifier, password, ipAddress = '127.0.0.1') {
 
   return {
     token,
+    expiresIn: JWT_EXPIRES_IN,
+    refreshToken: refreshSession ? refreshSession.refreshToken : null,
     user: tokenPayload,
     blockchainReceipt
   };
@@ -212,6 +376,7 @@ async function handleOAuthSSO(provider, profile, ipAddress = '127.0.0.1') {
   };
 
   const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+  const refreshSession = await issueRefreshToken(tokenPayload, ipAddress, `SSO Portal Sign-In (${provider})`).catch(() => null);
 
   let blockchainReceipt = null;
   try {
@@ -227,6 +392,8 @@ async function handleOAuthSSO(provider, profile, ipAddress = '127.0.0.1') {
 
   return {
     token,
+    expiresIn: JWT_EXPIRES_IN,
+    refreshToken: refreshSession ? refreshSession.refreshToken : null,
     user: tokenPayload,
     blockchainReceipt
   };
@@ -629,6 +796,8 @@ module.exports = {
   registerUser,
   loginUser,
   handleOAuthSSO,
+  rotateRefreshToken,
+  revokeRefreshToken,
   getUserProfile,
   updateUserProfile
 };

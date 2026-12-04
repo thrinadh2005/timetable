@@ -1,74 +1,61 @@
-// Rate limiter storage
-const rateLimitMap = new Map();
+const { kvIncrWithTtl, kvGetInt, kvDel } = require('../services/redisClient');
 
-// Per-identifier login attempt tracking for account lockout
-const loginAttemptMap = new Map();
 const LOGIN_ATTEMPT_LIMIT = 5;
-const LOGIN_ATTEMPT_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
+const LOGIN_ATTEMPT_WINDOW_SEC = 5 * 60; // 5 minutes
 
-function checkIdentifierLockout(identifier) {
-  const key = identifier.trim().toLowerCase();
-  const now = Date.now();
-  let record = loginAttemptMap.get(key);
-  if (!record || now - record.startTime > LOGIN_ATTEMPT_WINDOW_MS) {
-    return { locked: false };
-  }
-  if (record.failures >= LOGIN_ATTEMPT_LIMIT) {
-    return { locked: true };
-  }
-  return { locked: false };
+function lockoutKey(identifier) {
+  return `sec:lockout:${String(identifier || '').trim().toLowerCase()}`;
 }
 
-function recordFailedLoginAttempt(identifier) {
-  const key = identifier.trim().toLowerCase();
-  const now = Date.now();
-  let record = loginAttemptMap.get(key);
-  if (!record || now - record.startTime > LOGIN_ATTEMPT_WINDOW_MS) {
-    record = { failures: 1, startTime: now };
-  } else {
-    record.failures += 1;
+async function checkIdentifierLockout(identifier) {
+  if (!identifier) return { locked: false };
+  const failures = await kvGetInt(lockoutKey(identifier));
+  if (failures >= LOGIN_ATTEMPT_LIMIT) {
+    return { locked: true, attempts: failures };
   }
-  loginAttemptMap.set(key, record);
+  return { locked: false, attempts: failures };
 }
 
-function resetLoginAttempts(identifier) {
-  const key = identifier.trim().toLowerCase();
-  loginAttemptMap.delete(key);
+async function recordFailedLoginAttempt(identifier) {
+  if (!identifier) return { count: 0 };
+  return kvIncrWithTtl(lockoutKey(identifier), LOGIN_ATTEMPT_WINDOW_SEC);
+}
+
+async function resetLoginAttempts(identifier) {
+  if (!identifier) return;
+  await kvDel(lockoutKey(identifier));
 }
 
 function rateLimiter(limit = 20, windowMs = 60000) {
-  return (req, res, next) => {
-    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
-    const isTestOrDev = process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development';
-    const isLocalhost = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1' || ip === 'localhost';
-    // Only relax rate limits for local loopback when running automated tests or local dev (never blindly in production).
-    const effectiveLimit = (isLocalhost && (isTestOrDev || process.env.ALLOW_LOCAL_RATE_BYPASS === 'true'))
-      ? Math.max(limit * 20, 500)
-      : limit;
+  const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
+  return async (req, res, next) => {
+    try {
+      const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+      const isTestOrDev = process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development';
+      const isLocalhost = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1' || ip === 'localhost';
+      const effectiveLimit = (isLocalhost && (isTestOrDev || process.env.ALLOW_LOCAL_RATE_BYPASS === 'true'))
+        ? Math.max(limit * 20, 500)
+        : limit;
 
-    const now = Date.now();
-    const bucketKey = `${req.baseUrl || ''}:${ip}`;
-    let record = rateLimitMap.get(bucketKey);
-    if (!record || now - record.startTime > windowMs) {
-      record = { count: 1, startTime: now };
-      rateLimitMap.set(bucketKey, record);
-    } else {
-      record.count += 1;
-      if (record.count > effectiveLimit) {
-        const retryAfterSec = Math.max(1, Math.ceil((record.startTime + windowMs - now) / 1000));
+      const bucketKey = `sec:rl:${req.baseUrl || ''}:${req.path || ''}:${ip}`;
+      const { count, ttlMs } = await kvIncrWithTtl(bucketKey, windowSec);
+
+      res.setHeader('X-RateLimit-Limit', String(effectiveLimit));
+      res.setHeader('X-RateLimit-Remaining', String(Math.max(0, effectiveLimit - count)));
+
+      if (count > effectiveLimit) {
+        const retryAfterSec = Math.max(1, Math.ceil(ttlMs / 1000));
         res.setHeader('Retry-After', String(retryAfterSec));
-        res.setHeader('X-RateLimit-Limit', String(effectiveLimit));
-        res.setHeader('X-RateLimit-Remaining', '0');
         return res.status(429).json({
           success: false,
           error: 'RATE_LIMIT_EXCEEDED',
           message: 'Too many requests. Please wait before attempting again.'
         });
       }
+      next();
+    } catch (err) {
+      next();
     }
-    res.setHeader('X-RateLimit-Limit', String(effectiveLimit));
-    res.setHeader('X-RateLimit-Remaining', String(Math.max(0, effectiveLimit - record.count)));
-    next();
   };
 }
 

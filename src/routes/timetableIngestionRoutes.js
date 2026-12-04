@@ -5,13 +5,17 @@ const path = require('path');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { rateLimiter } = require('../middleware/security');
 const {
-  processAndStageDocument,
   getStagedDocument,
   listStagedDocuments,
   updateStagedDocumentSlots,
   commitStagedDocument,
   deleteStagedDocument
 } = require('../services/timetableIngestionService');
+const {
+  enqueueIngestionJob,
+  getIngestionJob,
+  listIngestionJobs
+} = require('../services/ingestionQueueService');
 
 // Multer memory storage configuration (Max 15MB file size)
 const upload = multer({
@@ -55,13 +59,23 @@ router.post('/upload', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'C
       });
     }
 
-    const result = await processAndStageDocument(
+    const runAsync = String(req.query.async || req.body?.async || '').toLowerCase() === 'true';
+    const result = await enqueueIngestionJob(
       req.file.buffer,
       req.file.originalname,
       deptId,
       req.user,
-      ip
+      ip,
+      { async: runAsync }
     );
+
+    if (runAsync) {
+      return res.status(202).json({
+        success: true,
+        message: `Document "${req.file.originalname}" queued for background parsing.`,
+        data: result
+      });
+    }
 
     res.status(201).json({
       success: true,
@@ -74,6 +88,38 @@ router.post('/upload', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'C
       error: 'INGESTION_ERROR',
       message: err.message
     });
+  }
+});
+
+/**
+ * Lists background/recent ingestion jobs.
+ */
+router.get('/jobs', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
+  try {
+    const dept = (req.user.role === 'SUPER_ADMIN') ? (req.query.department || 'ALL') : (req.user.departmentId || 'CSE');
+    const jobs = await listIngestionJobs(dept);
+    res.json({ success: true, data: jobs });
+  } catch (err) {
+    res.status(500).json({ success: false, error: 'LIST_JOBS_ERROR', message: err.message });
+  }
+});
+
+/**
+ * Inspect status and progress of an async ingestion job.
+ */
+router.get('/jobs/:jobId', requireAuth, requireRole(['SUPER_ADMIN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
+  try {
+    const job = await getIngestionJob(req.params.jobId);
+    if (isDocOutOfScope(req.user, job.department_id)) {
+      return res.status(403).json({
+        success: false,
+        error: 'OUT_OF_DEPARTMENT',
+        message: 'Forbidden: You may only access ingestion jobs for your own department.'
+      });
+    }
+    res.json({ success: true, data: job });
+  } catch (err) {
+    res.status(err.status || 404).json({ success: false, error: 'JOB_NOT_FOUND', message: err.message });
   }
 });
 

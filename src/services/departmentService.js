@@ -1,62 +1,68 @@
 const { db } = require('../config/database');
+const { getOrSet, invalidateAcademicCaches } = require('./cacheService');
 
 async function getSchools() {
-  const query = `
-    SELECT 
-      s.school_id,
-      s.name,
-      s.dean_name,
-      s.dean_email,
-      (SELECT COUNT(*)::int FROM departments WHERE school_id = s.school_id) AS department_count,
-      (SELECT COUNT(*)::int FROM staff st JOIN departments d ON st.department_id = d.department_id WHERE d.school_id = s.school_id AND st.category = 'TEACHING') AS faculty_count,
-      (SELECT COUNT(*)::int FROM laboratories l JOIN departments d ON l.department_id = d.department_id WHERE d.school_id = s.school_id) AS lab_count
-    FROM schools s
-    ORDER BY s.school_id ASC
-  `;
-  return db.all(query);
+  return getOrSet('schools:all', 60, async () => {
+    const query = `
+      SELECT 
+        s.school_id,
+        s.name,
+        s.dean_name,
+        s.dean_email,
+        (SELECT COUNT(*)::int FROM departments WHERE school_id = s.school_id) AS department_count,
+        (SELECT COUNT(*)::int FROM staff st JOIN departments d ON st.department_id = d.department_id WHERE d.school_id = s.school_id AND st.category = 'TEACHING') AS faculty_count,
+        (SELECT COUNT(*)::int FROM laboratories l JOIN departments d ON l.department_id = d.department_id WHERE d.school_id = s.school_id) AS lab_count
+      FROM schools s
+      ORDER BY s.school_id ASC
+    `;
+    return db.all(query);
+  });
 }
 
 async function getAllDepartments(schoolId = null, departmentId = null) {
-  let query = `
-    SELECT 
-      d.department_id,
-      d.school_id,
-      s.name AS school_name,
-      s.dean_name,
-      d.name,
-      d.description,
-      d.hod_name,
-      d.contact_email,
-      d.contact_phone,
-      (SELECT full_name FROM users WHERE department_id = d.department_id AND role = 'DEPT_ADMIN' AND status = 'ACTIVE' ORDER BY created_at ASC LIMIT 1) AS assigned_hod_name,
-      (SELECT email FROM users WHERE department_id = d.department_id AND role = 'DEPT_ADMIN' AND status = 'ACTIVE' ORDER BY created_at ASC LIMIT 1) AS assigned_hod_email,
-      (SELECT full_name FROM users WHERE department_id = d.department_id AND role = 'COORDINATOR' AND status = 'ACTIVE' ORDER BY created_at ASC LIMIT 1) AS coordinator_name,
-      (SELECT email FROM users WHERE department_id = d.department_id AND role = 'COORDINATOR' AND status = 'ACTIVE' ORDER BY created_at ASC LIMIT 1) AS coordinator_email,
-      (SELECT COUNT(*)::int FROM staff WHERE department_id = d.department_id AND category = 'TEACHING' AND display_approved = 1) AS faculty_count,
-      (SELECT COUNT(*)::int FROM staff WHERE department_id = d.department_id AND category = 'NON_TEACHING' AND display_approved = 1) AS non_teaching_count,
-      (SELECT COALESCE(SUM(student_count), 0)::int FROM sections WHERE department_id = d.department_id) AS student_count,
-      (SELECT COUNT(*)::int FROM sections WHERE department_id = d.department_id) AS sections_count,
-      (SELECT COUNT(*)::int FROM laboratories WHERE department_id = d.department_id) AS laboratories_count
-    FROM departments d
-    LEFT JOIN schools s ON d.school_id = s.school_id
-  `;
+  const key = `departments:${schoolId || 'ALL'}:${departmentId || 'ALL'}`;
+  return getOrSet(key, 45, async () => {
+    let query = `
+      SELECT 
+        d.department_id,
+        d.school_id,
+        s.name AS school_name,
+        s.dean_name,
+        d.name,
+        d.description,
+        d.hod_name,
+        d.contact_email,
+        d.contact_phone,
+        (SELECT full_name FROM users WHERE department_id = d.department_id AND role = 'DEPT_ADMIN' AND status = 'ACTIVE' ORDER BY created_at ASC LIMIT 1) AS assigned_hod_name,
+        (SELECT email FROM users WHERE department_id = d.department_id AND role = 'DEPT_ADMIN' AND status = 'ACTIVE' ORDER BY created_at ASC LIMIT 1) AS assigned_hod_email,
+        (SELECT full_name FROM users WHERE department_id = d.department_id AND role = 'COORDINATOR' AND status = 'ACTIVE' ORDER BY created_at ASC LIMIT 1) AS coordinator_name,
+        (SELECT email FROM users WHERE department_id = d.department_id AND role = 'COORDINATOR' AND status = 'ACTIVE' ORDER BY created_at ASC LIMIT 1) AS coordinator_email,
+        (SELECT COUNT(*)::int FROM staff WHERE department_id = d.department_id AND category = 'TEACHING' AND display_approved = 1) AS faculty_count,
+        (SELECT COUNT(*)::int FROM staff WHERE department_id = d.department_id AND category = 'NON_TEACHING' AND display_approved = 1) AS non_teaching_count,
+        (SELECT COALESCE(SUM(student_count), 0)::int FROM sections WHERE department_id = d.department_id) AS student_count,
+        (SELECT COUNT(*)::int FROM sections WHERE department_id = d.department_id) AS sections_count,
+        (SELECT COUNT(*)::int FROM laboratories WHERE department_id = d.department_id) AS laboratories_count
+      FROM departments d
+      LEFT JOIN schools s ON d.school_id = s.school_id
+    `;
 
-  const params = [];
-  const clauses = [];
-  if (departmentId && String(departmentId).toUpperCase() !== 'ALL') {
-    params.push(String(departmentId).trim().toUpperCase());
-    clauses.push(`d.department_id = $${params.length}`);
-  } else if (schoolId && String(schoolId).toUpperCase() !== 'ALL') {
-    // Executive Dean scope: only the departments governed by their school.
-    params.push(String(schoolId).trim().toUpperCase());
-    clauses.push(`d.school_id = $${params.length}`);
-  }
-  if (clauses.length > 0) {
-    query += ` WHERE ${clauses.join(' AND ')}`;
-  }
-  query += ' ORDER BY d.department_id ASC';
+    const params = [];
+    const clauses = [];
+    if (departmentId && String(departmentId).toUpperCase() !== 'ALL') {
+      params.push(String(departmentId).trim().toUpperCase());
+      clauses.push(`d.department_id = $${params.length}`);
+    } else if (schoolId && String(schoolId).toUpperCase() !== 'ALL') {
+      // Executive Dean scope: only the departments governed by their school.
+      params.push(String(schoolId).trim().toUpperCase());
+      clauses.push(`d.school_id = $${params.length}`);
+    }
+    if (clauses.length > 0) {
+      query += ` WHERE ${clauses.join(' AND ')}`;
+    }
+    query += ' ORDER BY d.department_id ASC';
 
-  return db.all(query, params);
+    return db.all(query, params);
+  });
 }
 
 async function getSchoolDepartments(schoolIdOrScope) {
@@ -205,6 +211,7 @@ async function createSchool({ schoolId, name, deanName = '', deanEmail = '' }) {
      RETURNING *`,
     [cleanId, cleanName, String(deanName || 'School Dean').trim(), String(deanEmail || '').trim()]
   );
+  await invalidateAcademicCaches('departments');
   return res.rows[0];
 }
 
@@ -238,6 +245,7 @@ async function updateSchool(schoolId, updates = {}) {
      RETURNING *`,
     [nextName, nextDeanName, nextDeanEmail, cleanId]
   );
+  await invalidateAcademicCaches('departments');
   return res.rows[0];
 }
 
@@ -256,6 +264,7 @@ async function deleteSchool(schoolId) {
     throw err;
   }
   await db.query('DELETE FROM schools WHERE school_id = $1', [cleanId]);
+  await invalidateAcademicCaches('departments');
   return { deleted: true, school_id: cleanId };
 }
 
@@ -338,6 +347,7 @@ async function createDepartment({
     }
   }
 
+  await invalidateAcademicCaches('departments');
   return getDepartmentById(cleanId);
 }
 
@@ -387,6 +397,7 @@ async function updateDepartment(departmentId, updates = {}) {
      WHERE department_id = $7`,
     [nextSchoolId, nextName, nextDesc, nextHod, nextEmail, nextPhone, cleanId]
   );
+  await invalidateAcademicCaches('departments');
   return getDepartmentById(cleanId);
 }
 
@@ -418,6 +429,7 @@ async function deleteDepartment(departmentId) {
   await db.query('DELETE FROM sections WHERE department_id = $1', [cleanId]);
   await db.query('DELETE FROM academic_programmes WHERE department_id = $1', [cleanId]);
   await db.query('DELETE FROM departments WHERE department_id = $1', [cleanId]);
+  await invalidateAcademicCaches('departments');
   return { deleted: true, department_id: cleanId };
 }
 

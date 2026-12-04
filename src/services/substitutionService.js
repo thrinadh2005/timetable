@@ -6,6 +6,7 @@ const {
   notifyUser
 } = require('./notificationService');
 const { assertDepartmentScope } = require('./departmentService');
+const { invalidateAcademicCaches } = require('./cacheService');
 
 async function resolveSubstitutionDepartmentId(existing) {
   if (!existing) return null;
@@ -282,6 +283,7 @@ async function createSubstitution(data, currentUser, ipAddress = '127.0.0.1') {
     }, deptId);
   }
 
+  await invalidateAcademicCaches('timetable');
   return {
     substitutionId,
     substitution_id: substitutionId,
@@ -415,6 +417,7 @@ async function cancelSubstitution(substitutionId, currentUser, ipAddress = '127.
     );
   });
 
+  await invalidateAcademicCaches('timetable');
   return {
     success: true,
     message: 'Substitution was cancelled successfully and regular faculty assignment restored.'
@@ -492,6 +495,7 @@ async function updateSubstitutionStatus(substitutionId, status, currentUser, ipA
     });
   }
 
+  await invalidateAcademicCaches('timetable');
   return {
     success: true,
     substitution_id: substitutionId,

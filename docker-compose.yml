@@ -15,6 +15,17 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: gmritdu-redis
+    restart: unless-stopped
+    command: redis-server --save 60 1000 --appendonly no --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   timetable-app:
     build:
       context: .
@@ -25,14 +36,21 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "3000:3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
       - "JWT_SECRET=${JWT_SECRET:-gmritdu_production_secret_key_2026_autonomous}"
+      - "JWT_EXPIRES_IN=${JWT_EXPIRES_IN:-15m}"
+      - "JWT_REFRESH_DAYS=${JWT_REFRESH_DAYS:-7}"
       - "DATABASE_URL=${DATABASE_URL:-postgresql://gmritdu:gmritdu_secure_pg_2026@db:5432/gmritdu_timetable}"
       - "DATABASE_SSL=${DATABASE_SSL:-false}"
+      - "PG_POOL_MAX=${PG_POOL_MAX:-25}"
+      - "REDIS_URL=${REDIS_URL:-redis://redis:6379}"
+      - "ENABLE_STATIC_CACHE=${ENABLE_STATIC_CACHE:-true}"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s

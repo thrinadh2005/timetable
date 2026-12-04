@@ -3,6 +3,7 @@ const { db } = require('../config/database');
 const { validateSlotConflict } = require('./conflictService');
 const { logSecurityEvent } = require('../middleware/telemetry');
 const { NOTIFICATION_TYPES, notifyDepartment } = require('./notificationService');
+const { getOrSet, invalidateAcademicCaches } = require('./cacheService');
 
 // Institutional bell schedule. Slot start/end times are derived from the period
 // index so clients never have to supply (or be trusted for) wall-clock timings.
@@ -17,6 +18,7 @@ const PERIOD_TIMINGS = {
 };
 
 async function notifyTimetableChange(departmentId, actor, message, entityId) {
+  await invalidateAcademicCaches('timetable').catch(() => {});
   if (!departmentId) return;
   await notifyDepartment(
     departmentId,
@@ -40,40 +42,45 @@ async function getSectionDepartment(sectionId) {
 }
 
 async function getAcademicHierarchy(schoolId = null, departmentId = null) {
-  const years = await db.all('SELECT * FROM academic_years ORDER BY year_id ASC');
-  const semesters = await db.all('SELECT * FROM semesters ORDER BY semester_number ASC');
-
   const normDept = departmentId && departmentId !== 'ALL' ? String(departmentId).trim().toUpperCase() : null;
   const normSchool = !normDept && schoolId && schoolId !== 'ALL' ? String(schoolId).trim().toUpperCase() : null;
+  const cacheKey = `hierarchy:${normSchool || 'ALL'}:${normDept || 'ALL'}`;
 
-  const deptFilter = normDept
-    ? 'WHERE department_id = $1'
-    : normSchool
-      ? 'WHERE department_id IN (SELECT department_id FROM departments WHERE school_id = $1)'
-      : '';
-  const filterParam = normDept || normSchool;
-  const scoped = (sql) => (filterParam ? db.all(sql, [filterParam]) : db.all(sql));
+  return getOrSet(cacheKey, 30, async () => {
+    const [years, semesters] = await Promise.all([
+      db.all('SELECT * FROM academic_years ORDER BY year_id ASC'),
+      db.all('SELECT * FROM semesters ORDER BY semester_number ASC')
+    ]);
 
-  const [departments, subjects, rooms, laboratories] = await Promise.all([
-    normDept
-      ? db.all('SELECT department_id, name FROM departments WHERE department_id = $1 ORDER BY department_id ASC', [normDept])
+    const deptFilter = normDept
+      ? 'WHERE department_id = $1'
       : normSchool
-        ? db.all('SELECT department_id, name FROM departments WHERE school_id = $1 ORDER BY department_id ASC', [normSchool])
-        : db.all('SELECT department_id, name FROM departments ORDER BY department_id ASC'),
-    scoped(`SELECT subject_id, department_id, semester_id, subject_code, subject_name, course_type FROM subjects ${deptFilter} ORDER BY subject_code ASC`),
-    scoped(`SELECT room_id, department_id, room_number, room_type, capacity, facilities_description FROM rooms ${deptFilter} ORDER BY room_number ASC`),
-    scoped(`SELECT lab_id, department_id, name, room_id, staff_incharge_id, capacity, equipment_details FROM laboratories ${deptFilter} ORDER BY name ASC`)
-  ]);
+        ? 'WHERE department_id IN (SELECT department_id FROM departments WHERE school_id = $1)'
+        : '';
+    const filterParam = normDept || normSchool;
+    const scoped = (sql) => (filterParam ? db.all(sql, [filterParam]) : db.all(sql));
 
-  return {
-    departments,
-    years,
-    semesters,
-    sections: ['A', 'B', 'C', 'D'],
-    subjects,
-    rooms,
-    laboratories
-  };
+    const [departments, subjects, rooms, laboratories] = await Promise.all([
+      normDept
+        ? db.all('SELECT department_id, name FROM departments WHERE department_id = $1 ORDER BY department_id ASC', [normDept])
+        : normSchool
+          ? db.all('SELECT department_id, name FROM departments WHERE school_id = $1 ORDER BY department_id ASC', [normSchool])
+          : db.all('SELECT department_id, name FROM departments ORDER BY department_id ASC'),
+      scoped(`SELECT subject_id, department_id, semester_id, subject_code, subject_name, course_type FROM subjects ${deptFilter} ORDER BY subject_code ASC`),
+      scoped(`SELECT room_id, department_id, room_number, room_type, capacity, facilities_description FROM rooms ${deptFilter} ORDER BY room_number ASC`),
+      scoped(`SELECT lab_id, department_id, name, room_id, staff_incharge_id, capacity, equipment_details FROM laboratories ${deptFilter} ORDER BY name ASC`)
+    ]);
+
+    return {
+      departments,
+      years,
+      semesters,
+      sections: ['A', 'B', 'C', 'D'],
+      subjects,
+      rooms,
+      laboratories
+    };
+  });
 }
 
 function enrichContinuousLabSlots(slots) {
@@ -148,6 +155,12 @@ async function getSectionTimetable(departmentId, semesterId, sectionName) {
   const normSem = rawSem.startsWith('SEM_') ? rawSem : (rawSem ? `SEM_${rawSem}` : 'SEM_3');
   const normSec = (sectionName || '').trim().toUpperCase();
   const isAllSections = normSec === 'ALL' || !normSec;
+  const cacheKey = `timetable:${normDept}:${normSem}:${isAllSections ? 'ALL' : normSec}`;
+
+  return getOrSet(cacheKey, 20, async () => loadSectionTimetableUncached(normDept, normSem, normSec, isAllSections));
+}
+
+async function loadSectionTimetableUncached(normDept, normSem, normSec, isAllSections) {
 
   const section = isAllSections
     ? await db.get(
@@ -188,7 +201,7 @@ async function getSectionTimetable(departmentId, semesterId, sectionName) {
       ORDER BY published_at DESC NULLS LAST, version_number DESC
       LIMIT 1
     `,
-    [departmentId.toUpperCase()]
+    [normDept]
   );
 
   if (!version) {

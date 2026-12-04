@@ -29,6 +29,12 @@ const blockchainRoutes = require('./src/routes/blockchainRoutes');
 const notificationRoutes = require('./src/routes/notificationRoutes');
 const feedbackRoutes = require('./src/routes/feedbackRoutes');
 const { seedDefaultAcademicEvents } = require('./src/services/eventService');
+const { initRedis, closeRedis, getRedisStatus } = require('./src/services/redisClient');
+const { getCacheStats } = require('./src/services/cacheService');
+const { initRealtimeSync, connectionCount, closeAllStreams } = require('./src/services/notificationStream');
+const { getQueueStats } = require('./src/services/ingestionQueueService');
+const { getStorageProvider } = require('./src/services/objectStorageService');
+const { flushTelemetryLogs, reportToSentry } = require('./src/middleware/telemetry');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -49,6 +55,8 @@ async function bootstrap() {
     await seedDatabase();
     await seedLabTimetables();
     await seedDefaultAcademicEvents();
+    await initRedis().catch(() => false);
+    initRealtimeSync();
   })();
   return bootstrapPromise;
 }
@@ -86,15 +94,17 @@ app.use(sanitizeMiddleware);
 app.use(telemetryMiddleware);
 app.use(authenticateToken);
 
-// Production-ready static asset serving with caching
-const enableCache = NODE_ENV === 'production' && process.env.ENABLE_STATIC_CACHE === 'true';
+// Production-ready static asset serving with fast edge/browser caching
+const enableCache = NODE_ENV === 'production' && process.env.ENABLE_STATIC_CACHE !== 'false';
 const staticOptions = {
-  maxAge: enableCache ? '1d' : 0,
+  maxAge: enableCache ? '1h' : 0,
   etag: true,
   lastModified: true,
   setHeaders: (res, filePath) => {
     if (!enableCache || filePath.endsWith('.html')) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
     }
   }
 };
@@ -122,7 +132,19 @@ app.get(['/health', '/healthz', '/api/v1/health'], async (req, res) => {
       database: {
         engine: dbInfo.engine,
         connected: Boolean(dbPing && dbPing.alive === 1),
-        staffRecords: staffCount ? staffCount.count : 0
+        staffRecords: staffCount ? staffCount.count : 0,
+        pool: dbInfo.pool,
+        metrics: dbInfo.metrics
+      },
+      redis: getRedisStatus(),
+      cache: getCacheStats(),
+      realtime: {
+        activeSseConnections: connectionCount(),
+        mode: getRedisStatus().connected ? 'redis-pubsub' : 'single-instance'
+      },
+      ingestion: {
+        storageProvider: getStorageProvider(),
+        ...getQueueStats()
       },
       memory: {
         rss: `${Math.round(process.memoryUsage().rss / 1024 / 1024)} MB`,
@@ -203,6 +225,7 @@ app.use((err, req, res, next) => {
     });
   }
   console.error('Unhandled Server Exception:', err);
+  reportToSentry(err, { path: req.originalUrl, method: req.method, traceId: req.traceId }).catch(() => {});
   const isDev = NODE_ENV === 'development';
   res.status(err?.status || 500).json({
     success: false,
@@ -235,8 +258,11 @@ if (require.main === module) {
     console.log(`Received ${signal}. Gracefully shutting down institutional server...`);
     const finish = async () => {
       try {
+        closeAllStreams();
+        await flushTelemetryLogs();
+        await closeRedis();
         await closePool();
-        console.log('Database connection pool cleanly closed.');
+        console.log('Database pool, Redis links, and telemetry buffers cleanly closed.');
       } catch (e) {
         // ignore
       }

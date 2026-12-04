@@ -1,0 +1,53 @@
+name: CI/CD Production Verification & Container Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    name: Typecheck, Build, Migrate & Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Frontend TypeScript check
+        run: npm run typecheck
+
+      - name: Build production frontend bundle
+        run: npm run build:frontend
+
+      - name: Verify SQL migrations on clean database
+        env:
+          DATABASE_URL: pglite://memory
+        run: npm run db:migrate
+
+      - name: Run full API & integration test suite
+        run: npm test
+
+  docker-build:
+    name: Build & Healthcheck Container Image
+    needs: verify
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker production image
+        run: docker build -t gmritdu-timetable:${{ github.sha }} .

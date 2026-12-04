@@ -1,7 +1,45 @@
 const express = require('express');
 const router = express.Router();
-const { registerUser, loginUser, handleOAuthSSO, getUserProfile, updateUserProfile } = require('../services/authService');
-const { requireAuth, blacklistToken } = require('../middleware/auth');
+const {
+  registerUser,
+  loginUser,
+  handleOAuthSSO,
+  rotateRefreshToken,
+  revokeRefreshToken,
+  getUserProfile,
+  updateUserProfile
+} = require('../services/authService');
+const { requireAuth, blacklistToken, parseCookies } = require('../middleware/auth');
+
+const REFRESH_COOKIE_NAME = 'gmritdu_refresh_token';
+const REFRESH_MAX_AGE_MS = Math.max(1, Number(process.env.JWT_REFRESH_DAYS || 7)) * 24 * 60 * 60 * 1000;
+
+function setRefreshCookie(res, req, refreshToken) {
+  if (!refreshToken) return;
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: Boolean(isHttps),
+    path: '/api/v1/auth',
+    maxAge: REFRESH_MAX_AGE_MS
+  });
+}
+
+function clearRefreshCookie(res, req) {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  res.clearCookie(REFRESH_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: Boolean(isHttps),
+    path: '/api/v1/auth'
+  });
+}
+
+function sanitizeAuthResponse(result) {
+  const { refreshToken: _omitted, ...publicResult } = result || {};
+  return publicResult;
+}
 const { rateLimiter, checkIdentifierLockout, recordFailedLoginAttempt, resetLoginAttempts } = require('../middleware/security');
 
 // Rate limit authentication attempts
@@ -27,7 +65,7 @@ router.post('/login', rateLimiter(30, 60000), async (req, res) => {
   const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
   const { identifier, password } = req.body || {};
 
-  if (identifier && checkIdentifierLockout(identifier).locked) {
+  if (identifier && (await checkIdentifierLockout(identifier)).locked) {
     return res.status(429).json({
       success: false,
       error: 'ACCOUNT_TEMPORARILY_LOCKED',
@@ -37,14 +75,16 @@ router.post('/login', rateLimiter(30, 60000), async (req, res) => {
 
   try {
     const result = await loginUser(identifier, password, ip);
-    if (identifier) resetLoginAttempts(identifier);
+    if (identifier) await resetLoginAttempts(identifier);
+    setRefreshCookie(res, req, result.refreshToken);
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       success: true,
       message: 'Authentication successful.',
-      data: result
+      data: sanitizeAuthResponse(result)
     });
   } catch (err) {
-    if (identifier) recordFailedLoginAttempt(identifier);
+    if (identifier) await recordFailedLoginAttempt(identifier);
     res.status(401).json({
       success: false,
       error: 'AUTHENTICATION_FAILED',
@@ -97,10 +137,12 @@ router.post('/sso/google', rateLimiter(20, 60000), async (req, res) => {
     const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
     const verifiedProfile = await verifyOAuthToken('GOOGLE', req.body);
     const result = await handleOAuthSSO('GOOGLE', verifiedProfile, ip);
+    setRefreshCookie(res, req, result.refreshToken);
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       success: true,
       message: 'Google Single Sign-On successful.',
-      data: result
+      data: sanitizeAuthResponse(result)
     });
   } catch (err) {
     res.status(err.status || 403).json({
@@ -117,10 +159,12 @@ router.post('/sso/microsoft', rateLimiter(20, 60000), async (req, res) => {
     const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
     const verifiedProfile = await verifyOAuthToken('MICROSOFT', req.body);
     const result = await handleOAuthSSO('MICROSOFT', verifiedProfile, ip);
+    setRefreshCookie(res, req, result.refreshToken);
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       success: true,
       message: 'Microsoft Entra ID Single Sign-On successful.',
-      data: result
+      data: sanitizeAuthResponse(result)
     });
   } catch (err) {
     res.status(err.status || 403).json({
@@ -163,7 +207,7 @@ router.post('/recovery/verify-otp', rateLimiter(20, 60000), async (req, res) => 
   const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
   const lockKey = `otp:${req.body && req.body.resetToken ? req.body.resetToken : ip}`;
 
-  if (checkIdentifierLockout(lockKey).locked) {
+  if ((await checkIdentifierLockout(lockKey)).locked) {
     return res.status(429).json({
       success: false,
       error: 'OTP_TEMPORARILY_LOCKED',
@@ -173,7 +217,7 @@ router.post('/recovery/verify-otp', rateLimiter(20, 60000), async (req, res) => 
 
   try {
     const result = await verifyOtpCode(req.body.resetToken, req.body.otp, ip);
-    resetLoginAttempts(lockKey);
+    await resetLoginAttempts(lockKey);
     res.json({
       success: true,
       message: result.message,
@@ -181,7 +225,7 @@ router.post('/recovery/verify-otp', rateLimiter(20, 60000), async (req, res) => 
       ...result
     });
   } catch (err) {
-    recordFailedLoginAttempt(lockKey);
+    await recordFailedLoginAttempt(lockKey);
     res.status(400).json({
       success: false,
       error: 'OTP_VERIFICATION_FAILED',
@@ -209,12 +253,47 @@ router.post('/recovery/reset-password', rateLimiter(20, 60000), async (req, res)
   }
 });
 
-router.post('/logout', (req, res) => {
+// Rotating Refresh Token Exchange (uses HttpOnly cookie)
+router.post('/refresh', rateLimiter(60, 60000), async (req, res) => {
+  try {
+    const cookies = parseCookies(req);
+    const rawRefreshToken = cookies[REFRESH_COOKIE_NAME];
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const userAgent = req.headers['user-agent'] || 'Portal Client';
+
+    const rotated = await rotateRefreshToken(rawRefreshToken, ip, userAgent);
+    setRefreshCookie(res, req, rotated.refreshToken);
+    res.setHeader('Cache-Control', 'no-store');
+
+    const payload = sanitizeAuthResponse(rotated);
+    res.json({
+      success: true,
+      message: 'Access session refreshed.',
+      data: payload,
+      ...payload
+    });
+  } catch (err) {
+    clearRefreshCookie(res, req);
+    res.status(err.status || 401).json({
+      success: false,
+      error: err.code || 'REFRESH_FAILED',
+      message: err.message
+    });
+  }
+});
+
+router.post('/logout', async (req, res) => {
   const authHeader = req.headers['authorization'];
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.split(' ')[1];
-    blacklistToken(token);
+    await blacklistToken(token);
   }
+  const cookies = parseCookies(req);
+  if (cookies[REFRESH_COOKIE_NAME]) {
+    await revokeRefreshToken(cookies[REFRESH_COOKIE_NAME]);
+  }
+  clearRefreshCookie(res, req);
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     success: true,
     message: 'Session terminated and token invalidated on server.'
