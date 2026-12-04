@@ -23139,15 +23139,14 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
   const allowedScreens = roleNavigation[user.role] || ['overview']
   const resolveAllowedScreen = (candidate: AcademicScreen | 'profile'): AcademicScreen | 'profile' => {
     if (candidate === 'profile') return 'profile'
-    let normalized = candidate === 'timetable' ? 'overview' : candidate
-    if (normalized === 'approvals') normalized = 'bookings'
+    let normalized = candidate === 'approvals' ? 'bookings' : candidate
     return allowedScreens.includes(normalized) ? normalized : 'overview'
   }
 
   const [activeScreen, setActiveScreenState] = useState<AcademicScreen | 'profile'>(() => {
     if (typeof window !== 'undefined') {
       const pathname = window.location.pathname.toLowerCase()
-      if (pathname === '/timetable' || pathname === '/app' || pathname === '/login' || pathname === '/') {
+      if (pathname === '/app' || pathname === '/login' || pathname === '/') {
         return 'overview'
       }
       if (pathToScreen[pathname]) {
@@ -23158,7 +23157,6 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
         return resolved
       }
       const p = new URLSearchParams(window.location.search).get('screen')
-      if (p === 'timetable') return 'overview'
       if (p && (Object.keys(navCatalog).includes(p) || p === 'profile')) {
         return resolveAllowedScreen(p as AcademicScreen | 'profile')
       }
@@ -23198,8 +23196,7 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
   }, [toast])
 
   const setActiveScreen = (screen: AcademicScreen | 'profile') => {
-    let s = screen === 'timetable' ? 'overview' : screen
-    if (s === 'approvals') s = 'bookings'
+    const s = resolveAllowedScreen(screen)
     setActiveScreenState(s)
     if (typeof window !== 'undefined') {
       const targetPath = screenToPath[s] || '/overview'
