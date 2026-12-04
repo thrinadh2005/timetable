@@ -1,5 +1,7 @@
+const crypto = require('crypto');
 const { db } = require('../config/database');
 const { getOrSet, invalidateAcademicCaches } = require('./cacheService');
+const { broadcast } = require('./notificationStream');
 
 async function getSchools() {
   return getOrSet('schools:all', 60, async () => {
@@ -433,6 +435,72 @@ async function deleteDepartment(departmentId) {
   return { deleted: true, department_id: cleanId };
 }
 
+async function assignRoomToSection(sectionId, roomId, actor = {}, ipAddress = '127.0.0.1') {
+  const cleanSectionId = String(sectionId || '').trim().toUpperCase();
+  const cleanRoomInput = roomId ? String(roomId).trim() : '';
+  const section = await db.get('SELECT * FROM sections WHERE section_id = $1', [cleanSectionId]);
+  if (!section) {
+    const err = new Error(`Section '${cleanSectionId}' not found.`);
+    err.status = 404;
+    throw err;
+  }
+
+  if (actor && actor.role) {
+    await assertDepartmentScope(actor, section.department_id, 'Forbidden: Cannot assign rooms to sections outside your department or school scope.');
+  }
+
+  let resolvedRoom = null;
+  if (cleanRoomInput) {
+    resolvedRoom = await db.get(
+      'SELECT * FROM rooms WHERE UPPER(room_id) = UPPER($1) OR UPPER(room_number) = UPPER($1) LIMIT 1',
+      [cleanRoomInput]
+    );
+    if (!resolvedRoom) {
+      const err = new Error(`Room '${cleanRoomInput}' was not found in the campus inventory.`);
+      err.status = 404;
+      throw err;
+    }
+  }
+
+  const nextRoomId = resolvedRoom ? resolvedRoom.room_id : null;
+  await db.transaction(async (tx) => {
+    await tx.run('UPDATE sections SET default_room_id = $1 WHERE section_id = $2', [nextRoomId, cleanSectionId]);
+    await tx.run(
+      `
+        INSERT INTO audit_logs (log_id, admin_id, admin_name, action, entity_name, entity_id, old_value, new_value, ip_address)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `,
+      [
+        `AUD-${crypto.randomUUID().substring(0, 8).toUpperCase()}`,
+        actor.userId || 'ADMIN',
+        actor.fullName || 'Administrator',
+        'ASSIGN_SECTION_ROOM',
+        'SECTION',
+        cleanSectionId,
+        JSON.stringify({ default_room_id: section.default_room_id || null }),
+        JSON.stringify({ default_room_id: nextRoomId, room_number: resolvedRoom ? resolvedRoom.room_number : null }),
+        ipAddress
+      ]
+    );
+  });
+
+  await invalidateAcademicCaches('all');
+  try {
+    broadcast('data_change', { entity: 'SECTION_ROOM', sectionId: cleanSectionId, roomId: nextRoomId });
+  } catch {
+    // Non-blocking broadcast
+  }
+
+  return {
+    section_id: cleanSectionId,
+    department_id: section.department_id,
+    semester_id: section.semester_id,
+    section_name: section.section_name,
+    default_room_id: nextRoomId,
+    default_room_number: resolvedRoom ? resolvedRoom.room_number : null
+  };
+}
+
 module.exports = {
   getAllDepartments,
   getDepartmentById,
@@ -445,5 +513,6 @@ module.exports = {
   deleteSchool,
   createDepartment,
   updateDepartment,
-  deleteDepartment
+  deleteDepartment,
+  assignRoomToSection
 };

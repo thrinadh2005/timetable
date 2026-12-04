@@ -165,11 +165,13 @@ async function loadSectionTimetableUncached(normDept, normSem, normSec, isAllSec
   const section = isAllSections
     ? await db.get(
         `
-          SELECT s.*, sem.semester_number, ay.year_label, ay.year_id, d.name as department_name
+          SELECT s.*, sem.semester_number, ay.year_label, ay.year_id, d.name as department_name,
+                 dr.room_number as default_room_number
           FROM sections s
           JOIN semesters sem ON s.semester_id = sem.semester_id
           JOIN academic_years ay ON sem.year_id = ay.year_id
           JOIN departments d ON s.department_id = d.department_id
+          LEFT JOIN rooms dr ON s.default_room_id = dr.room_id
           WHERE s.department_id = $1 AND s.semester_id = $2
           ORDER BY s.section_name ASC
           LIMIT 1
@@ -178,11 +180,13 @@ async function loadSectionTimetableUncached(normDept, normSem, normSec, isAllSec
       )
     : await db.get(
         `
-          SELECT s.*, sem.semester_number, ay.year_label, ay.year_id, d.name as department_name
+          SELECT s.*, sem.semester_number, ay.year_label, ay.year_id, d.name as department_name,
+                 dr.room_number as default_room_number
           FROM sections s
           JOIN semesters sem ON s.semester_id = sem.semester_id
           JOIN academic_years ay ON sem.year_id = ay.year_id
           JOIN departments d ON s.department_id = d.department_id
+          LEFT JOIN rooms dr ON s.default_room_id = dr.room_id
           WHERE s.department_id = $1 
             AND s.semester_id = $2 
             AND s.section_name = $3

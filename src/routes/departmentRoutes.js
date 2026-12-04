@@ -10,7 +10,8 @@ const {
   deleteSchool,
   createDepartment,
   updateDepartment,
-  deleteDepartment
+  deleteDepartment,
+  assignRoomToSection
 } = require('../services/departmentService');
 const { requireAuth, requireRole } = require('../middleware/auth');
 
@@ -185,6 +186,27 @@ router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN']), async (
     res.json({ status: 'success', data: result });
   } catch (err) {
     res.status(err.status || 500).json({ status: 'error', message: err.message });
+  }
+});
+
+router.patch('/sections/:sectionId/room', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
+  try {
+    const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const roomId = req.body.roomId !== undefined ? req.body.roomId : req.body.room_id;
+    const updated = await assignRoomToSection(req.params.sectionId, roomId, req.user, ip);
+    res.json({
+      success: true,
+      message: updated.default_room_number
+        ? `Assigned Room ${updated.default_room_number} to ${updated.section_id}.`
+        : `Cleared assigned classroom for ${updated.section_id}.`,
+      data: updated
+    });
+  } catch (err) {
+    res.status(err.status || 400).json({
+      success: false,
+      error: err.status === 403 ? 'FORBIDDEN' : 'ASSIGN_ROOM_FAILED',
+      message: err.message
+    });
   }
 });
 

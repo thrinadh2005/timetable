@@ -7,7 +7,6 @@ require('dotenv').config();
 
 const { db, initializeSchema, closePool, getDatabaseInfo } = require('./src/config/database');
 const { seedDatabase } = require('./src/seed/seedData');
-const { seedLabTimetables } = require('./src/seed/seedLabTimetables');
 const { initBlockchainSchema } = require('./src/services/blockchainLedgerService');
 const { authenticateToken } = require('./src/middleware/auth');
 const { securityHeaders, sanitizeMiddleware } = require('./src/middleware/security');
@@ -53,7 +52,6 @@ async function bootstrap() {
     await initializeSchema();
     await initBlockchainSchema();
     await seedDatabase();
-    await seedLabTimetables();
     await seedDefaultAcademicEvents();
     await initRedis().catch(() => false);
     initRealtimeSync();

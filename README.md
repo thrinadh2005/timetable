@@ -1,272 +1,169 @@
-# GMRIT Deemed to be University - Timetable & Academic Operations Platform
+# GMRIT Deemed to be University — Timetable & Academic Operations Platform
 
-**Official Institutional Portal**: `https://timetable.gmrit.edu.in`  
-**Deployment Target**: Render / Docker / Node.js 20+  
-**Database**: Supabase PostgreSQL (Managed Cloud) / PGlite (Embedded Local Engine)
+An enterprise-grade, multi-instance, real-time academic scheduling, laboratory management, classroom allocation, faculty substitution, and facility reservation platform engineered for **GMR Institute of Technology Deemed to be University (GMRITDU)**.
 
----
-
-## 1. Executive Summary & Overview
-
-The **GMRITDU Timetable & Academic Operations Platform** is a centralized, enterprise-grade academic scheduling, laboratory infrastructure, faculty substitution, and facility reservation system engineered for **GMR Institute of Technology Deemed to be University (GMRITDU)**.
-
-It provides role-adaptive operations consoles for campus leadership (Super Admins, Deans, HODs, Coordinators), teaching faculty, technical laboratory assistants, and enrolled students, delivering real-time schedule conflict prevention, automated timetable versioning, live substitution approvals, and cryptographic auditability.
+- **Backend**: Node.js >= 20, Express 5, PostgreSQL / Supabase (`pg` Pool) + Embedded PGlite (`pglite://memory` for ephemeral local mode), Redis (`ioredis` Pub/Sub + L2 cache + distributed rate limits)
+- **Frontend**: React 19, TypeScript, TailwindCSS, Lucide Icons, SWR Resource Hook with Client Request Coalescing, Bundled via ESBuild (`public/js/bundle.js`)
+- **Document Extraction**: Hybrid AI Vision / JSON Extraction (**Google Gemini PDF Vision / OpenAI**) + Merge-Aware Excel & Column-Aware PDF Matrix Parser
 
 ---
 
-## 2. Institutional Dataset & Governance Hierarchy
+## 1. Key Capabilities
 
-The platform comes pre-synchronized with the complete official GMRITDU institutional datasets from `institutional-data/`:
+### Real-Time Scheduling & Timetable Management
+- **4-View Timetable Editor & Studio** (Class/Section Grid, Faculty Schedule, Assigned Classrooms & Halls, Particular Lab Timetable — plus `All Sections` aggregation per semester).
+- **Zero-Collision Schedule Guard (`conflictService.js`)**: Automatically detects faculty, room, laboratory, and section double-bookings before saving slots.
+- **Section-to-Room Assignment (`sections.default_room_id`)**: Assign default classrooms directly to sections (`PATCH /api/v1/departments/sections/:sectionId/room`) from the Timetable Editor or API; newly created class slots automatically pre-fill the section's assigned home room.
+- **Regular Timetable Hour Protection**: Confirmed class and lab slots in published timetables automatically block overlapping extra lab bookings, while approved/confirmed bookings immediately reflect inside weekly lab & classroom schedules.
 
-| Dimension | Count | Details & Scope |
-| :--- | :---: | :--- |
-| **Schools** | **4** | **SOAC** (Computing), **SOAE** (Engineering), **SOPS** (Physical Sciences), **SOCO** (Commerce) |
-| **Departments** | **10** | **CSE, AIML, AIDS, IT, CYBER, MECH, CIVIL, ECE, EEE**, and **BSH** (Basic Sciences & Humanities) |
-| **Faculty Profiles** | **233** | Official verified faculty roster with employee IDs, official emails, designations, and departments |
-| **Rooms & Laboratories** | **168** | 110 Lecture Halls & Classrooms + 58 Specialized Laboratories across academic blocks |
-| **Curriculum Subjects** | **1,364** | Accredited subject catalog covering **AR26** (Autonomous University) and **AR23** regulations |
-| **Enrolled Students** | **1,274** | Admitted 1st-year B.Tech students mapped into section cohorts (`CSE-SEM_1-A`, `ECE-SEM_1-B`, etc.) |
-| **Calendar & Holidays** | **37** | 21 Official 2026 Public Holidays + 16 Academic Milestones (commencements, internal examinations) |
-| **Timetable Versions** | **10** | Published operational baseline schedules across all academic departments |
+### Hybrid AI & Matrix Document Ingestion (`PDF` / `XLSX` / `XLS` / `CSV`)
+- **AI Multimodal PDF Vision & LLM Extraction (`aiTimetableExtractor.js`)**: Configure `GEMINI_API_KEY` (supports native `application/pdf` scanning + irregular grids) or `OPENAI_API_KEY` to extract structured slots using live department `subjects`, `staff`, and `laboratories` catalogs as grounding context.
+- **Merge-Aware Excel & Layout-Aware PDF Parser (`timetableIngestionService.js`)**:
+  - Expands Excel `!merges` across multi-period continuous laboratory blocks (`P5:P6`, etc.).
+  - Skips `TEA BREAK` / `LUNCH` columns cleanly while mapping `P1..P7`, Roman numerals (`I..VII`), and bell timings.
+  - Parses stacked multi-section sheets (`Section A`, `Section B`, etc.) and bottom `Course Code | Subject Name | Faculty | Room` legend tables.
+  - Supports `?async=true` HTTP `202` queued extraction (`ingestionQueueService.js`), SSE `ingestion_progress` streaming, SHA-256 checksums, and optional external object storage archival (Supabase Storage or S3).
 
----
+### Department Facilities, Laboratories & Substitutions
+- **Coordinator & HOD Infrastructure Control**: Coordinators, Department Admins (HODs), Deans, and Super Admins can add, edit, and remove **Laboratories** and **Classrooms / Lecture Halls / Seminar Halls** strictly within their authorized department/school scope (`POST/PUT/DELETE /api/v1/laboratories` and `/api/v1/availability/facilities`).
+- **Faculty Substitution Workflow**: Live detection of free teaching faculty for any period, request/approval pipeline, and automatic overlay on live timetables.
+- **Lab Technician Operations**: Particular lab timetable views, maintenance incident reporting/resolution, and extra workshop bookings.
 
-## 3. Role-Based Access Control (RBAC) & Authentication Policy
-
-All institutional accounts are securely initialized with protected role credentials upon database provisioning. In accordance with university cybersecurity guidelines, initial credentials are never published in public repositories:
-
-- **Initial Access**: Provided directly to verified personnel via official university communication or the campus IT office.
-- **Mandatory First Login**: Users are prompted to update their initial passwords via the **"Change Account Password"** self-service console located in the profile dashboard.
-- **Self-Service Recovery**: Faculty and students can independently reset forgotten credentials via email verification, mobile OTP, or administrative approval at `/api/v1/auth/forgot-password`.
-
-| Institutional Role | Access Scope | Initial Credential Policy | Example Login (PNR / Username) |
-| :--- | :--- | :--- | :--- |
-| **Super Admin (`SUPER_ADMIN`)** | Full university control: taxonomy, users, health, telemetry, master audit | Confidential (Configured via `INITIAL_ADMIN_PASSWORD` env var) | `ADMIN001` or `admin@gmrit.edu.in` |
-| **Executive Dean (`DEAN`)** | School-level governance: affiliated departments, staff, labs, academic calendar | Confidential (Distributed via Dean's Secretariat) | `DEAN001` (SOAC), `DEAN002` (SOAE), `DEAN003` (SOPS), `DEAN004` (SOCO) |
-| **Head of Department (`DEPT_ADMIN`)** | Departmental operations: staff assignments, lab approvals, substitution reviews | Confidential (Distributed via Department Office) | `HOD-CSE`, `HOD-AIML`, `HOD-AIDS`, `HOD-IT`, `HOD-CYBER`, `HOD-MECH`, `HOD-CIVIL`, `HOD-ECE`, `HOD-EEE`, `HOD-BSH` |
-| **Academic Coordinator (`COORDINATOR`)** | Section schedule authoring, slot assignments, version publishing, room allocation | Confidential (Assigned by HOD) | `COORD002` (CSE) or `COORD-<DEPT>` |
-| **Teaching Faculty (`TEACHING_STAFF`)** | Personal teaching schedules, workload meters, peer substitution requests, lab reservations | Confidential (Issued upon faculty onboarding) | Employee ID (e.g. `52171`) or official faculty email |
-| **Lab In-Charge (`NON_TEACHING_STAFF`)** | Continuous laboratory booking, equipment status, incident reporting | Confidential (Issued by Technical Services) | Employee ID (e.g. `50008`) or staff email |
-| **Enrolled Student (`STUDENT`)** | Assigned cohort timetable, real-time room/facility availability, campus calendar | Confidential (Issued with admission letter) | Admission Number (e.g. `24341A0502`, `10004`, `10206`) |
+### Clean Production Baseline (Zero Fake Data)
+- Bootstraps **4 Schools**, **10 Departments** (including `BSH`), **168 Campus Rooms/Labs**, **1,681 Curriculum Subjects (AR26 & AR23)**, **21 Official Holidays**, governance logins, and **10 Unified Department Student Portal Accounts**.
+- Starts with **0 pre-loaded fake faculty** and **0 sample timetables** — faculty rosters and schedules are populated cleanly via upload or admin/coordinator creation.
 
 ---
 
-## 4. Architectural Highlights
+## 2. Project Architecture & Folder Organization
 
 ```
-┌────────────────────────────────────────────────────────────────────────┐
-│                   GMRITDU Institutional Client SPA                     │
-│           (React 19, TypeScript, TailwindCSS, Lucide-React)            │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ HTTPS / WSS / REST
-┌───────────────────────────────────▼────────────────────────────────────┐
-│                  Express 5 API Gateway (`server.js`)                   │
-│   ┌──────────────────┬──────────────────┬──────────────────────────┐   │
-│   │ Security Headers │ Sanitization     │ Telemetry & Audit Logs   │   │
-│   ├──────────────────┼──────────────────┼──────────────────────────┤   │
-│   │ JWT Auth Guard   │ RBAC Middleware  │ Static Cache Control     │   │
-│   └──────────────────┴──────────────────┴──────────────────────────┘   │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-         ┌──────────────────────────┴──────────────────────────┐
-         │                                                     │
-┌────────▼─────────────────────────────┐    ┌──────────────────▼─────────────────┐
-│     Cloud Production Database        │    │    Embedded Development Database   │
-│        Supabase PostgreSQL           │    │     PostgreSQL PGlite (WASM)       │
-│  (Session Pooler, AWS ap-northeast-2)│    │      (Offline, Zero-Config)        │
-└──────────────────────────────────────┘    └────────────────────────────────────┘
+.
+├── .github/workflows/ci-cd.yml        # Automated CI/CD (typecheck, build, SQL migrations, syntax & clean-data check)
+├── docker-compose.yml                 # Production multi-container stack (App + PostgreSQL 16 + Redis 7)
+├── Dockerfile                         # Container build with frontend bundling
+├── server.js                          # Express 5 API gateway, static cache, compression, graceful shutdown
+├── scripts/
+│   ├── migrate.js                     # Versioned SQL migration CLI (`npm run db:migrate`)
+│   ├── verify.js                      # Clean syntax, migration & zero-fake-data verifier (`npm run verify`)
+│   └── backup-db.sh                   # Automated `pg_dump` + SHA-256 external backup script
+├── supabase/migrations/
+│   ├── 20261112000000_initial_schema.sql
+│   ├── 20261204000001_production_scale_tables.sql
+│   └── 20261204000002_section_room_assignment.sql
+├── institutional-data/                # Official baseline CSV datasets (Leadership, Subjects, Inventory, Holidays)
+├── public/                            # Static HTML shell, refined CSS (`style.css`), icons & compiled bundle (`js/bundle.js`)
+├── frontend/
+│   ├── build.cjs                      # ESBuild production bundler
+│   ├── entry.tsx                      # React root entry & error boundary
+│   └── src/
+│       ├── app/(frontend)/
+│       │   ├── app/operations-app.tsx # Clean main Workspace Shell & Navigation
+│       │   └── login/login-screen.tsx # Unified Sign-In, Self-Service Registration & Recovery
+│       ├── components/
+│       │   ├── shared/app-primitives.tsx   # Institutional Context, Nav Catalog, Form Helpers, Primitives & Bulk Bar
+│       │   ├── timetable/timetable-views.tsx # Weekly Matrix Grid, Day List & Inline Slot Editors
+│       │   └── cards/domain-cards.tsx      # Card Components & Schedule Modals
+│       ├── screens/
+│       │   ├── infrastructure-views.tsx       # Facility Availability Hub & Laboratories Register
+│       │   ├── academic-governance-views.tsx  # Faculty Directory, Substitutions, HOD Approvals, Departments & Lab Bookings
+│       │   ├── campus-community-views.tsx     # Academic Calendar, Users Directory, Feedback & Recommendations
+│       │   ├── ingestion-audit-views.tsx      # Upload Staging, Review Editor, Activity Logs & Audit Ledger
+│       │   ├── timetable-studio-views.tsx     # 4-Mode Timetable Editor, Section Room Assignment & Navigator
+│       │   ├── overview-decks.tsx             # Role-Adaptive Dashboards across all 7 Roles
+│       │   └── resource-profile-views.tsx     # Dynamic Resource Router, Continuous Booking Dialog & Profile Settings
+│       └── lib/
+│           ├── academic-contract.ts   # Typed API contracts & bell schedule helpers
+│           ├── backend-client.ts      # Transparent JWT refresh-cookie retry & fetch wrapper
+│           └── use-live-resource.ts   # SWR client cache + in-flight GET request coalescing
+└── src/
+    ├── config/database.js             # Tuned pg Pool / ephemeral PGlite engine & query timing metrics
+    ├── middleware/
+    │   ├── auth.js                    # JWT HS256 verification + Redis/memory distributed token blacklist
+    │   ├── security.js                # Redis-backed rate limiting, 5-attempt lockout & XSS sanitization
+    │   └── telemetry.js               # Buffered batch SQL request logger, `X-Trace-Id` / `X-Response-Time`, Sentry hook
+    ├── routes/                        # Clean domain Express routers (`auth`, `departments`, `timetables`, `laboratories`, etc.)
+    ├── seed/                          # Institutional baseline sync (`seedData.js`, `seedInstitutionalData.js`)
+    └── services/                      # Modular business & infrastructure services
+        ├── aiTimetableExtractor.js    # Gemini PDF Vision / OpenAI structured JSON extractor
+        ├── auditArchivalService.js    # Log archival & token retention cleanup
+        ├── availabilityService.js     # Spatial vacancy queries, facility CRUD & booking collision guards
+        ├── roleDashboardService.js    # Role-specific dashboard aggregation across all 7 roles
+        ├── cacheService.js            # Singleflight L1 LRU + L2 Redis cache with cross-instance invalidation
+        ├── ingestionQueueService.js   # Async background job tracker + SSE progress stream
+        ├── migrationService.js        # Versioned SQL runner with checksum tracking
+        ├── notificationStream.js      # Redis Pub/Sub cross-container SSE broadcaster
+        ├── objectStorageService.js    # Supabase Storage & S3-compatible uploader
+        ├── redisClient.js             # ioredis publisher/subscriber/KV wrapper with automatic in-memory fallback
+        └── timetableIngestionService.js # Merge-aware Excel & column-aware PDF timetable parser
 ```
-
-- **Dual Database Architecture**: Connects seamlessly to remote **Supabase PostgreSQL** via transaction pooler or falls back automatically to embedded **PGlite** (`./data/gmritdu-pg`) for zero-friction local development without installing Postgres.
-- **Zero-Dependency Native Container**: Multi-stage `Dockerfile` uses pure JavaScript and WASM dependencies, avoiding heavy C++ build tools (`python/make/gcc`) for sub-30-second image builds.
-- **Real-Time Conflict Prevention**: Validates faculty double-booking, room capacity limits, and laboratory resource overlap upon slot mutation.
-- **Auditable Cryptographic Ledger**: Tamper-evident SHA-256 blockchain ledger logs all timetable approvals, version publications, and substitution authorizations.
-- **Enterprise Telemetry**: Tracks HTTP latencies, query timings, active sessions, and anomalous access events with dedicated admin metrics.
 
 ---
 
-## 5. Quick Start & Local Setup
+## 3. Roles, Access Scopes & Common Student Logins
+
+### Institutional Governance & Staff Accounts
+Initial administrative passwords are controlled via `INITIAL_ADMIN_PASSWORD` / `INITIAL_FACULTY_PASSWORD` environment variables (defaults only in local dev; always override in production `.env`).
+
+| Role | Access Scope | Example Login ID |
+| :--- | :--- | :--- |
+| **`SUPER_ADMIN`** | Full campus governance, schools, users, audit telemetry & all modules | `ADMIN001` |
+| **`DEAN`** | School-wide governance across assigned school departments | `DEAN001` (`SOAC`), `DEAN002` (`SOAE`), `DEAN003` (`SOPS`), `DEAN004` (`SOCO`) |
+| **`DEPT_ADMIN`** (HOD) | Department approvals, faculty/user management, timetables, labs & classrooms | `HOD-CSE`, `HOD-ECE`, `HOD-AIML`, `HOD-AIDS`, `HOD-IT`, `HOD-CYBER`, `HOD-MECH`, `HOD-CIVIL`, `HOD-EEE`, `HOD-BSH` |
+| **`COORDINATOR`** | Department timetable editing, section home-room assignment, upload/AI ingestion, labs & classrooms | `COORD-CSE` (`COORD002`), `COORD-<DEPT>` |
+| **`TEACHING_STAFF`** | Personal teaching schedule, workload, substitutions & lab requests | Employee ID (added by HOD/Admin) |
+| **`NON_TEACHING_STAFF`** | Assigned laboratory schedules, extra bookings & fault incidents | Staff ID (added by HOD/Admin) |
+
+### Common Department Student Portal Logins
+Unified read-only + profile-customizable department student portals (`INITIAL_STUDENT_PASSWORD`, default `Student@GMRIT2026` in dev):
+- **PNR / Login ID**: `STUDENT-CSE`, `STUDENT-AIML`, `STUDENT-AIDS`, `STUDENT-IT`, `STUDENT-CYBER`, `STUDENT-MECH`, `STUDENT-CIVIL`, `STUDENT-ECE`, `STUDENT-EEE`, `STUDENT-BSH`
+- **Institutional Email**: `student.cse@gmrit.edu.in` (and matching `student.<dept>@gmrit.edu.in`)
+- Students can personalize their active Year, Semester, Section (`A–D`), Name, and Roll Number inside **Profile & Settings**.
+
+---
+
+## 4. Production Performance, Security & Observability
+
+- **2-Tier L1/L2 Caching + Singleflight Coalescing**: Hot reads (`/departments`, `/timetables/hierarchy`, `/timetables/section`, `/staff`, `/laboratories`, `/events`, `/timetables/subjects`, `/availability/role-dashboard`) serve repeat hits in low single-digit milliseconds and auto-invalidate across all app instances via Redis Pub/Sub (`gmritdu:cache:invalidate`) on any mutation.
+- **Client SWR + Request Deduplication**: `useLiveResource` paints cached tab data instantly without blank loading spinners and coalesces concurrent identical GET requests.
+- **JWT Refresh Rotation (`POST /api/v1/auth/refresh`)**: Short-lived access tokens (`15m` default) paired with `HttpOnly`, `SameSite=Lax` rotating refresh cookies (`user_refresh_tokens`) featuring full token-family revocation on replay (`REFRESH_TOKEN_REUSE_DETECTED`) plus distributed Redis logout blacklisting.
+- **Buffered Telemetry**: API telemetry writes are batched (`25` rows / `750ms`) instead of blocking every GET request, while setting `X-Trace-Id`, `X-Response-Time`, and compressed gzip (`threshold: 512`) HTTP responses.
+
+---
+
+## 5. Setup, Environment & Deployment
 
 ### Prerequisites
-- Node.js `20.x` or higher
-- npm `10.x` or higher
+- Node.js **>= 20** (tested on Node v20–v24)
+- Managed PostgreSQL / Supabase (`DATABASE_URL`) & Redis (`REDIS_URL`) for multi-instance production
 
-### Windows 1-Click Launcher
-Double-click `start.bat` in the project root. It automatically checks dependencies, creates `.env` if missing, compiles the frontend bundle, and launches the server at `http://localhost:3000`.
-
-### Manual Setup
-1. **Clone repository & install dependencies**:
-   ```bash
-   git clone https://github.com/thrinadh2005/timetable.git
-   cd timetable
-   npm ci
-   ```
-
-2. **Configure environment** (create `.env`):
-   ```ini
-   PORT=3000
-   NODE_ENV=production
-   JWT_SECRET=gmritdu_production_secret_key_2026_autonomous
-   # Leave DATABASE_URL empty to use offline embedded PGlite, or paste your Supabase connection string:
-   DATABASE_URL=postgresql://postgres.[PROJECT-REF]:[YOUR-PASSWORD]@[POOLER-HOST]:5432/postgres
-   DATABASE_SSL=true
-   ```
-
-3. **Synchronize institutional datasets & seed database**:
-   ```bash
-   npm run seed
-   ```
-
-4. **Typecheck & compile frontend bundle**:
-   ```bash
-   npm run typecheck
-   npm run build:frontend
-   ```
-
-5. **Start server**:
-   ```bash
-   npm start
-   # Server online at http://localhost:3000
-   # Health check at http://localhost:3000/api/v1/health
-   ```
-
----
-
-## 6. Docker & Render Cloud Deployment
-
-### Render Web Service Deployment
-1. Connect your GitHub repository to [Render](https://render.com).
-2. Render detects the root `Dockerfile` and builds using the optimized multi-stage specification.
-3. Configure Environment Variables in the Render Dashboard:
-   - `NODE_ENV`: `production`
-   - `JWT_SECRET`: *(Generate a strong cryptographic string)*
-   - `DATABASE_URL`: `postgresql://postgres.[PROJECT-REF]:[PASSWORD]@[POOLER-HOST]:5432/postgres`
-   - `DATABASE_SSL`: `true`
-4. Health check endpoint: `/api/v1/health`.
-
-### Docker Compose Local Orchestration
+### Quick Local Run
 ```bash
-docker-compose up -d --build
-```
-Verify container status:
-```bash
-docker-compose ps
-docker-compose logs -f timetable-app
-```
-
----
-
-## 7. API Reference Catalog
-
-All endpoints are versioned under `/api/v1/*` with JWT bearer authentication and role guards:
-
-| Endpoint | Method | Role Access | Description |
-| :--- | :---: | :--- | :--- |
-| `/api/v1/health` | `GET` | Public | System uptime, DB connection status, memory & staff metrics |
-| `/api/v1/auth/login` | `POST` | Public | Authenticates credentials and issues signed JWT bearer token |
-| `/api/v1/auth/me` | `GET` | Authenticated | Retrieves current authenticated profile, role, and department |
-| `/api/v1/timetables/section` | `GET` | Authenticated | Fetches published weekly schedule matrix for a specific section |
-| `/api/v1/timetables/hierarchy`| `GET` | Authenticated | Returns academic taxonomy tree (Schools -> Departments -> Sections) |
-| `/api/v1/timetables/slot` | `POST/PUT/DELETE` | Coordinator / Admin | Creates, modifies, or deletes an individual timetable class slot |
-| `/api/v1/laboratories` | `GET` | Authenticated | Lists all 58 campus laboratories with equipment & capacity details |
-| `/api/v1/laboratories/book` | `POST` | Faculty / Staff | Reserves a laboratory slot for academic or project sessions |
-| `/api/v1/substitutions` | `GET/POST` | Faculty / HOD | Proposes peer faculty substitution and processes approval workflows |
-| `/api/v1/availability/overview` | `GET` | Authenticated | Real-time lecture hall, lab, and faculty availability matrix |
-| `/api/v1/departments` | `GET/PUT` | Authenticated | Lists 10 university departments with HOD contact information |
-| `/api/v1/staff` | `GET/POST` | Authenticated | Faculty directory query with designation and department filtering |
-| `/api/v1/events` | `GET/POST` | Authenticated | Academic calendar milestones, exam schedules, and official holidays |
-| `/api/v1/blockchain/ledger` | `GET` | Admin / Dean | Cryptographic SHA-256 audit block log of schedule modifications |
-| `/api/v1/telemetry/metrics` | `GET` | Super Admin | Request latencies, error frequencies, and system performance metrics |
-
----
-
-## 8. Directory Structure
-
-```
-├── Dockerfile                  # Multi-stage minimal production container image
-├── docker-compose.yml          # Container orchestration service definition
-├── package.json                # Project dependencies, engines, and npm scripts
-├── render.yaml                 # Infrastructure-as-code cloud manifest
-├── server.js                   # Enterprise Express 5 server & API router
-├── start.bat                   # Windows 1-click developer setup & launcher
-├── .dockerignore               # Container build context exclusions
-├── .env.example                # Canonical environment variable template
-├── .gitignore                  # Git repository exclusion rules
-│
-├── frontend/                   # Client Single-Page Application (React 19 + TypeScript)
-│   ├── build.cjs               # ESBuild packaging pipeline -> public/js/bundle.js
-│   ├── entry.tsx               # Client bootstrap entry & error boundaries
-│   ├── tsconfig.json           # Strict TypeScript compiler options
-│   └── src/
-│       ├── app/(frontend)/     # Login console & role-adaptive operation dashboards
-│       └── lib/                # API client, state hooks & security contracts
-│
-├── institutional-data/         # Official GMRITDU verified datasets (CSV)
-│   ├── 01_leadership_and_hod_roster.csv
-│   ├── 02_faculty_directory.csv
-│   ├── 03_academic_programs_and_intake.csv
-│   ├── 04_btech_1st_year_admitted_list_2026.csv
-│   ├── 05_curriculum_subjects_ar26_ar23.csv
-│   ├── 06_classrooms_and_labs_inventory.csv
-│   ├── 07_academic_calendar_2026_27.csv
-│   ├── 08_holidays_2026.csv
-│   ├── 09_campus_room_numbers_master.csv
-│   └── GMRIT_DU_MASTER_REPORT.md
-│
-├── public/                     # Compiled web assets served directly by Express
-│   ├── css/style.css           # Modern design system & Tailwind styling
-│   ├── js/bundle.js            # Production compiled JavaScript bundle (745 KB)
-│   ├── index.html              # Single Page Application HTML shell
-│   ├── robots.txt              # Search indexing rules
-│   └── sitemap.xml             # Search navigation map
-│
-├── src/                        # Backend Application Core (Node.js / Express 5)
-│   ├── config/
-│   │   └── database.js         # Connection pooler (Supabase PostgreSQL / PGlite)
-│   ├── middleware/
-│   │   ├── auth.js             # JWT bearer verification & role authorization
-│   │   ├── security.js         # Security headers, sanitization & CORS policy
-│   │   └── telemetry.js        # Latency tracking & audit instrumentation
-│   ├── routes/                 # Modular REST API endpoints
-│   ├── seed/
-│   │   ├── seedData.js         # Database seed orchestrator
-│   │   ├── seedInstitutionalData.js # Batch upsert engine for institutional datasets
-│   │   └── seedLabTimetables.js     # Laboratory schedule initialization
-│   └── services/               # Enterprise business logic & workflow engines
-│
-└── supabase/
-    └── migrations/
-        └── 20261112000000_initial_schema.sql # Relational PostgreSQL DDL schema
-```
-
----
-
-## 9. Verification & Maintenance Commands
-
-```bash
-# Verify TypeScript typing across frontend application
-npm run typecheck
-
-# Recompile production frontend bundle
+npm install
 npm run build:frontend
-
-# Run comprehensive automated test suite (20 tests across 10 suites)
-npm test
-
-# Synchronize database with official institutional datasets
-npm run seed
-
-# Apply raw SQL migration schema
 npm run db:migrate
-
-# Launch production server
+npm run verify
 npm start
 ```
 
-For production hosting on **Oracle Cloud Always Free Tier** with custom domain DNS, Nginx SSE proxying, and Let's Encrypt HTTPS, see [ORACLE_CLOUD_DEPLOYMENT.md](./ORACLE_CLOUD_DEPLOYMENT.md).
+### Production Configuration (`.env`)
+Copy `.env.example` to `.env` and populate secrets cleanly (never commit `.env`):
+- **Required**: `DATABASE_URL`, `JWT_SECRET` (>= 64 random chars), `INITIAL_ADMIN_PASSWORD`, `INITIAL_FACULTY_PASSWORD`, `INITIAL_STUDENT_PASSWORD`
+- **Scaling & Cache**: `REDIS_URL`, `PG_POOL_MAX=25`, `ENABLE_STATIC_CACHE=true`
+- **AI Timetable Extractor**: `GEMINI_API_KEY` (native PDF Vision + spreadsheet AI) and/or `OPENAI_API_KEY`
+- **Optional Storage & Alerts**: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `S3_*`, `SENTRY_DSN`
 
----
+### Docker Compose (Production Stack)
+```bash
+docker compose up -d --build
+```
+Starts PostgreSQL 16 (`db`), Redis 7 (`redis`), and the Node.js application (`timetable-app`) with health checks against `/api/v1/health`.
 
-## 10. License & Institutional Attribution
-© 2026 **GMR Institute of Technology Deemed to be University (GMRITDU)**.  
-All institutional data, curricula, faculty directories, and campus assets are proprietary to GMRITDU.
+### Useful Scripts
+| Command | Purpose |
+| :--- | :--- |
+| `npm run typecheck` | Run TypeScript strict type checking on frontend sources |
+| `npm run build:frontend` | Compile & minify React + TypeScript UI to `public/js/bundle.js` |
+| `npm run db:migrate` | Apply versioned SQL migrations from `supabase/migrations/` |
+| `npm run db:archive` | Archive aged `audit_logs` & prune expired telemetry/tokens |
+| `npm run verify` | Check JS syntax across all backend modules, run migrations, and verify clean zero-fake baseline |

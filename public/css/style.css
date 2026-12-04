@@ -321,16 +321,31 @@ body.dark [role="dialog"] > section {
   border-color: #365062 !important;
 }
 
-/* Sleek High-Visibility Dark Scrollbars */
+/* Sleek Minimal Scrollbars across light & dark modes */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(8, 116, 124, 0.25);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(8, 116, 124, 0.45);
+}
+
 html.dark ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 5px;
+  height: 5px;
 }
 html.dark ::-webkit-scrollbar-track {
-  background: #111c24;
+  background: transparent;
 }
 html.dark ::-webkit-scrollbar-thumb {
-  background: #344d5e;
+  background: rgba(56, 224, 210, 0.28);
   border-radius: 999px;
 }
 html.dark ::-webkit-scrollbar-thumb:hover {

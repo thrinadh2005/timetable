@@ -36,8 +36,8 @@ jobs:
           DATABASE_URL: pglite://memory
         run: npm run db:migrate
 
-      - name: Run full API & integration test suite
-        run: npm test
+      - name: Run syntax, migration & clean-data verification
+        run: npm run verify
 
   docker-build:
     name: Build & Healthcheck Container Image

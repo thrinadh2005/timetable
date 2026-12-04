@@ -49,11 +49,11 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Admin / Dean / HOD Facility Management: Create Laboratory
-router.post('/', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
+// Admin / Dean / HOD / Coordinator Facility Management: Create Laboratory
+router.post('/', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
   try {
     const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
-    const rawDept = req.body.department_id || req.body.departmentId || (req.user.role === 'DEPT_ADMIN' ? req.user.departmentId : null);
+    const rawDept = req.body.department_id || req.body.departmentId || ((req.user.role === 'DEPT_ADMIN' || req.user.role === 'COORDINATOR') ? req.user.departmentId : null);
     const targetDept = rawDept ? String(rawDept).trim().toUpperCase() : null;
     await assertDepartmentScope(req.user, targetDept, 'Forbidden: Cannot create a laboratory outside your authorized department or school scope.');
     const lab = await createLaboratory({ ...req.body, department_id: targetDept || 'CSE' }, req.user, ip);
@@ -71,8 +71,8 @@ router.post('/', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'])
   }
 });
 
-// Admin / Dean / HOD Facility Management: Update Laboratory & Capacity
-router.put('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
+// Admin / Dean / HOD / Coordinator Facility Management: Update Laboratory & Capacity
+router.put('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
   try {
     const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
     const lab = await updateLaboratory(req.params.id, req.body, req.user, ip);
@@ -91,8 +91,8 @@ router.put('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'
   }
 });
 
-// Admin / Dean / HOD Facility Management: Delete Laboratory
-router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
+// Admin / Dean / HOD / Coordinator Facility Management: Delete Laboratory
+router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
   try {
     const ip = req.ip || req.connection?.remoteAddress || '127.0.0.1';
     const result = await deleteLaboratory(req.params.id, req.user, ip);

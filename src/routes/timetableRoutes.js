@@ -130,15 +130,20 @@ router.get('/sections', async (req, res) => {
       const params = [];
       if (normDept !== 'ALL') {
         params.push(normDept);
-        clauses.push(`department_id = $${params.length}`);
+        clauses.push(`s.department_id = $${params.length}`);
       }
       if (normSem !== 'ALL') {
         params.push(normSem);
-        clauses.push(`semester_id = $${params.length}`);
+        clauses.push(`s.semester_id = $${params.length}`);
       }
-      let query = 'SELECT section_id, department_id, semester_id, section_name, student_count FROM sections';
+      let query = `
+        SELECT s.section_id, s.department_id, s.semester_id, s.section_name, s.student_count,
+               s.default_room_id, r.room_number AS default_room_number
+        FROM sections s
+        LEFT JOIN rooms r ON s.default_room_id = r.room_id
+      `;
       if (clauses.length > 0) query += ' WHERE ' + clauses.join(' AND ');
-      query += ' ORDER BY department_id ASC, semester_id ASC, section_name ASC';
+      query += ' ORDER BY s.department_id ASC, s.semester_id ASC, s.section_name ASC';
       return db.all(query, params);
     });
     res.json({

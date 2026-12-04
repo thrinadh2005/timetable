@@ -303,7 +303,7 @@ const {
   deleteFacility
 } = require('../services/availabilityService');
 
-router.post('/facilities', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
+router.post('/facilities', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
   try {
     const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
     const facility = await createFacility(req.body, req.user, ip);
@@ -321,7 +321,7 @@ router.post('/facilities', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEP
   }
 });
 
-router.put('/facilities/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
+router.put('/facilities/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
   try {
     const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
     const facility = await updateFacility(req.params.id, req.body, req.user, ip);
@@ -340,7 +340,7 @@ router.put('/facilities/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', '
   }
 });
 
-router.delete('/facilities/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
+router.delete('/facilities/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
   try {
     const ip = req.ip || req.connection.remoteAddress || '127.0.0.1';
     const result = await deleteFacility(req.params.id, req.user, ip);
