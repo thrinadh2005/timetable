@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { db } = require('../config/database');
 const { assertDepartmentScope } = require('./departmentService');
+const { getOrSet, invalidateAcademicCaches } = require('./cacheService');
 
 function parseLocationFromRoom(roomNumber = '', fallbackName = '') {
   const raw = String(roomNumber || fallbackName || '').trim();
@@ -20,6 +21,12 @@ function parseLocationFromRoom(roomNumber = '', fallbackName = '') {
 }
 
 async function getLaboratoriesByDepartment(deptId = null, schoolId = null) {
+  const normDept = deptId && deptId.toUpperCase() !== 'ALL' ? deptId.toUpperCase() : 'ALL';
+  const normSchool = schoolId && schoolId.toUpperCase() !== 'ALL' ? schoolId.toUpperCase() : 'ALL';
+  return getOrSet(`labs:list:${normDept}:${normSchool}`, 25, async () => loadLaboratoriesByDepartment(deptId, schoolId));
+}
+
+async function loadLaboratoriesByDepartment(deptId = null, schoolId = null) {
   let query = `
     SELECT 
       l.lab_id,
@@ -438,6 +445,7 @@ async function createLaboratory(data, user = {}, ip = '127.0.0.1') {
     );
   });
 
+  await invalidateAcademicCaches('labs');
   return getLaboratoryDetails(labId);
 }
 
@@ -509,6 +517,7 @@ async function updateLaboratory(labId, updates, user = {}, ip = '127.0.0.1') {
     );
   });
 
+  await invalidateAcademicCaches('labs');
   return getLaboratoryDetails(labId);
 }
 
@@ -555,6 +564,7 @@ async function deleteLaboratory(labId, user = {}, ip = '127.0.0.1') {
     );
   });
 
+  await invalidateAcademicCaches('labs');
   return { success: true, labId, message: `Laboratory '${existing.name}' deleted successfully.` };
 }
 

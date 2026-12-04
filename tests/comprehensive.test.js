@@ -1931,5 +1931,33 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       const archiveStats = await archiveOldLogs({ auditRetentionDays: 90, telemetryRetentionDays: 30 });
       assert.equal(typeof archiveStats.archivedAuditCount, 'number');
     });
+
+    it('delivers fast cached reads across hot endpoints (staff, labs, subjects, events, role-dashboard & availability)', async () => {
+      const hBefore = await api('/api/v1/health');
+      const startHits = hBefore.json.cache.l1Hits;
+
+      const endpoints = [
+        '/api/v1/staff?department=CSE&category=TEACHING',
+        '/api/v1/laboratories?department=CSE',
+        '/api/v1/timetables/subjects?department=CSE',
+        '/api/v1/events',
+        '/api/v1/availability/role-dashboard?dayOfWeek=MONDAY&periodIndex=1'
+      ];
+
+      // Cold warmup + rapid repeat batch in parallel
+      await Promise.all(endpoints.map((ep) => api(ep, { token: tokens.deanSoac })));
+      const t0 = performance.now();
+      const repeatResults = await Promise.all(endpoints.map((ep) => api(ep, { token: tokens.deanSoac })));
+      const elapsedMs = performance.now() - t0;
+
+      for (const res of repeatResults) {
+        assert.equal(res.status, 200);
+        assert.ok(res.headers.get('x-response-time'));
+      }
+
+      const hAfter = await api('/api/v1/health');
+      assert.ok(hAfter.json.cache.l1Hits >= startHits + endpoints.length, 'Expected L1 cache hits across all hot endpoints');
+      assert.ok(elapsedMs < 1000, `Cached parallel batch exceeded budget (${elapsedMs.toFixed(1)}ms)`);
+    });
   });
 });

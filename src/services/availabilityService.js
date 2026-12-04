@@ -4,6 +4,7 @@ const { getDeanSchoolScope, assertDepartmentScope } = require('./departmentServi
 const { resolveBookingDepartmentId } = require('./labBookingService');
 const laboratoryService = require('./laboratoryService');
 const { broadcast } = require('./notificationStream');
+const { getOrSet, invalidateAcademicCaches } = require('./cacheService');
 
 const INSTITUTIONAL_PERIODS = [
   { index: 1, start: '09:00', end: '10:00' },
@@ -37,6 +38,24 @@ function buildPlaceholders(count, startAt = 1) {
 }
 
 async function getFacilityAvailability(filters = {}) {
+  const key = `availability:overview:${JSON.stringify({
+    sem: filters.semesterId || 'ALL',
+    d: filters.dayOfWeek || 'MONDAY',
+    dt: filters.bookingDate || '',
+    p: filters.periodIndex || 1,
+    dur: filters.duration || 1,
+    ft: filters.facilityType || 'ALL',
+    dept: filters.departmentId || 'ALL',
+    sch: filters.schoolId || 'ALL',
+    st: filters.statusFilter || 'ALL',
+    q: filters.searchQuery || '',
+    eq: filters.equipmentQuery || '',
+    cap: filters.minCapacity || 0
+  })}`;
+  return getOrSet(key, 15, () => loadFacilityAvailability(filters));
+}
+
+async function loadFacilityAvailability(filters = {}) {
   const {
     semesterId = 'ALL',
     dayOfWeek = 'MONDAY',
@@ -520,6 +539,10 @@ async function getFacilityAvailability(filters = {}) {
 }
 
 async function getFacilityWeeklySchedule(facilityId) {
+  return getOrSet(`availability:weekly:${String(facilityId || '').trim()}`, 15, () => loadFacilityWeeklySchedule(facilityId));
+}
+
+async function loadFacilityWeeklySchedule(facilityId) {
   const [room, lab] = await Promise.all([
     db.get('SELECT * FROM rooms WHERE room_id = $1', [facilityId]),
     db.get(
@@ -884,6 +907,7 @@ async function createFacility(data, user = {}, ip = '127.0.0.1') {
     );
   });
 
+  await invalidateAcademicCaches('availability');
   return db.get('SELECT * FROM rooms WHERE room_id = $1', [roomId]);
 }
 
@@ -946,6 +970,7 @@ async function updateFacility(facilityId, updates, user = {}, ip = '127.0.0.1') 
     );
   });
 
+  await invalidateAcademicCaches('availability');
   return db.get('SELECT * FROM rooms WHERE room_id = $1', [facilityId]);
 }
 
@@ -991,10 +1016,21 @@ async function deleteFacility(facilityId, user = {}, ip = '127.0.0.1') {
     );
   });
 
+  await invalidateAcademicCaches('availability');
   return { success: true, facilityId, message: `Facility '${room.room_number}' deleted successfully.` };
 }
 
 async function getRoleSpecificDashboard(user = null, filters = {}) {
+  const day = (filters.dayOfWeek || 'MONDAY').toUpperCase();
+  const pIndex = parseInt(filters.periodIndex, 10) || 1;
+  const role = user ? (user.role || 'GUEST') : 'GUEST';
+  const deptId = (filters.departmentId || (user ? user.departmentId : 'CSE') || 'CSE').toUpperCase();
+  const uid = user ? (user.userId || user.pnr || 'ANON') : 'GUEST';
+  const cacheKey = `dashboard:${role}:${uid}:${deptId}:${day}:${pIndex}:${filters.semester || ''}:${filters.section || ''}`;
+  return getOrSet(cacheKey, 12, () => loadRoleSpecificDashboard(user, filters));
+}
+
+async function loadRoleSpecificDashboard(user = null, filters = {}) {
   const day = (filters.dayOfWeek || 'MONDAY').toUpperCase();
   const pIndex = parseInt(filters.periodIndex, 10) || 1;
   const role = user ? (user.role || 'GUEST') : 'GUEST';
@@ -1140,24 +1176,28 @@ async function getRoleSpecificDashboard(user = null, filters = {}) {
       ? activeSlots.filter((s) => schoolDeptIds.includes(s.sec_dept))
       : [];
 
-    const departmentBreakdown = await Promise.all(
-      schoolDeptIds.map(async (dId) => {
-        const [deptRow, sectionsRow, facultyRow, labsRow] = await Promise.all([
-          db.get('SELECT department_id, name FROM departments WHERE department_id = $1', [dId]),
-          db.get('SELECT COUNT(*)::int as c FROM sections WHERE department_id = $1', [dId]),
-          db.get("SELECT COUNT(*)::int as c FROM staff WHERE department_id = $1 AND category = 'TEACHING'", [dId]),
-          db.get('SELECT COUNT(*)::int as c FROM laboratories WHERE department_id = $1', [dId])
-        ]);
-        return {
-          departmentId: dId,
-          departmentName: deptRow ? deptRow.name : dId,
-          sectionsCount: sectionsRow.c,
-          facultyCount: facultyRow.c,
-          laboratoriesCount: labsRow.c,
-          activeSlotsNow: schoolSlots.filter((s) => s.sec_dept === dId).length
-        };
-      })
-    );
+    const [deptRows, secAgg, facAgg, labAgg] = schoolDeptIds.length
+      ? await Promise.all([
+          db.all(`SELECT department_id, name FROM departments WHERE department_id IN (${phs})`, schoolDeptIds),
+          db.all(`SELECT department_id, COUNT(*)::int as c FROM sections WHERE department_id IN (${phs}) GROUP BY department_id`, schoolDeptIds),
+          db.all(`SELECT department_id, COUNT(*)::int as c FROM staff WHERE department_id IN (${phs}) AND category = 'TEACHING' GROUP BY department_id`, schoolDeptIds),
+          db.all(`SELECT department_id, COUNT(*)::int as c FROM laboratories WHERE department_id IN (${phs}) GROUP BY department_id`, schoolDeptIds)
+        ])
+      : [[], [], [], []];
+
+    const deptNameMap = new Map(deptRows.map((r) => [r.department_id, r.name]));
+    const secCountMap = new Map(secAgg.map((r) => [r.department_id, r.c]));
+    const facCountMap = new Map(facAgg.map((r) => [r.department_id, r.c]));
+    const labCountMap = new Map(labAgg.map((r) => [r.department_id, r.c]));
+
+    const departmentBreakdown = schoolDeptIds.map((dId) => ({
+      departmentId: dId,
+      departmentName: deptNameMap.get(dId) || dId,
+      sectionsCount: secCountMap.get(dId) || 0,
+      facultyCount: facCountMap.get(dId) || 0,
+      laboratoriesCount: labCountMap.get(dId) || 0,
+      activeSlotsNow: schoolSlots.filter((s) => s.sec_dept === dId).length
+    }));
 
     const [substRow, labRow, fbRow] = schoolDeptIds.length
       ? await Promise.all([

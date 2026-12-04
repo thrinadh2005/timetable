@@ -1,74 +1,98 @@
 const { db } = require('../config/database');
+const { getOrSet } = require('./cacheService');
 
 async function getStaffByDepartment(deptId, category = 'TEACHING') {
-  const query = `
-    SELECT 
-      s.staff_id,
-      s.user_id,
-      COALESCE(u.pnrno, REPLACE(s.staff_id, 'staff_', '')) as pnrno,
-      s.department_id,
-      s.full_name,
-      s.category,
-      s.designation,
-      s.official_email,
-      s.photo_url,
-      s.lab_responsibility,
-      s.display_approved,
-      (SELECT COUNT(ts.slot_id)::int FROM timetable_slots ts WHERE ts.faculty_id = s.staff_id) as total_periods_per_week,
-      (SELECT COUNT(ts.slot_id)::int FROM timetable_slots ts WHERE ts.faculty_id = s.staff_id AND ts.is_laboratory = 0) as theory_periods,
-      (SELECT COUNT(ts.slot_id)::int FROM timetable_slots ts WHERE ts.faculty_id = s.staff_id AND ts.is_laboratory = 1) as lab_periods,
-      (SELECT CASE WHEN COUNT(ts.slot_id) > 18 THEN 1 ELSE 0 END FROM timetable_slots ts WHERE ts.faculty_id = s.staff_id) as is_overloaded
-    FROM staff s
-    LEFT JOIN users u ON s.user_id = u.user_id
-    WHERE s.department_id = $1 
-      AND s.category = $2
-      AND s.display_approved = 1
-    ORDER BY LOWER(s.full_name) ASC
-  `;
-
-  return db.all(query, [deptId.toUpperCase(), category.toUpperCase()]);
+  const cleanDept = deptId.toUpperCase();
+  const cleanCat = category.toUpperCase();
+  return getOrSet(`staff:dept:${cleanDept}:${cleanCat}`, 25, async () => {
+    const query = `
+      SELECT 
+        s.staff_id,
+        s.user_id,
+        COALESCE(u.pnrno, REPLACE(s.staff_id, 'staff_', '')) as pnrno,
+        s.department_id,
+        s.full_name,
+        s.category,
+        s.designation,
+        s.official_email,
+        s.photo_url,
+        s.lab_responsibility,
+        s.display_approved,
+        COALESCE(ts_agg.total_periods_per_week, 0)::int as total_periods_per_week,
+        COALESCE(ts_agg.theory_periods, 0)::int as theory_periods,
+        COALESCE(ts_agg.lab_periods, 0)::int as lab_periods,
+        CASE WHEN COALESCE(ts_agg.total_periods_per_week, 0) > 18 THEN 1 ELSE 0 END as is_overloaded
+      FROM staff s
+      LEFT JOIN users u ON s.user_id = u.user_id
+      LEFT JOIN (
+        SELECT faculty_id,
+               COUNT(*)::int as total_periods_per_week,
+               SUM(CASE WHEN is_laboratory = 0 THEN 1 ELSE 0 END)::int as theory_periods,
+               SUM(CASE WHEN is_laboratory = 1 THEN 1 ELSE 0 END)::int as lab_periods
+        FROM timetable_slots
+        GROUP BY faculty_id
+      ) ts_agg ON ts_agg.faculty_id = s.staff_id
+      WHERE s.department_id = $1 
+        AND s.category = $2
+        AND s.display_approved = 1
+      ORDER BY LOWER(s.full_name) ASC
+    `;
+    return db.all(query, [cleanDept, cleanCat]);
+  });
 }
 
 async function getAllStaff(category = null, schoolId = null) {
-  let query = `
-    SELECT 
-      s.staff_id,
-      s.user_id,
-      COALESCE(u.pnrno, REPLACE(s.staff_id, 'staff_', '')) as pnrno,
-      s.department_id,
-      d.name as department_name,
-      s.full_name,
-      s.category,
-      s.designation,
-      s.official_email,
-      s.photo_url,
-      s.lab_responsibility,
-      s.display_approved,
-      (SELECT COUNT(ts.slot_id)::int FROM timetable_slots ts WHERE ts.faculty_id = s.staff_id) as total_periods_per_week,
-      (SELECT COUNT(ts.slot_id)::int FROM timetable_slots ts WHERE ts.faculty_id = s.staff_id AND ts.is_laboratory = 0) as theory_periods,
-      (SELECT COUNT(ts.slot_id)::int FROM timetable_slots ts WHERE ts.faculty_id = s.staff_id AND ts.is_laboratory = 1) as lab_periods,
-      (SELECT CASE WHEN COUNT(ts.slot_id) > 18 THEN 1 ELSE 0 END FROM timetable_slots ts WHERE ts.faculty_id = s.staff_id) as is_overloaded
-    FROM staff s
-    JOIN departments d ON s.department_id = d.department_id
-    LEFT JOIN users u ON s.user_id = u.user_id
-  `;
+  const cleanCat = category ? category.toUpperCase() : null;
+  const cleanSchool = schoolId ? schoolId.toUpperCase() : null;
+  return getOrSet(`staff:all:${cleanCat || 'ALL'}:${cleanSchool || 'ALL'}`, 25, async () => {
+    let query = `
+      SELECT 
+        s.staff_id,
+        s.user_id,
+        COALESCE(u.pnrno, REPLACE(s.staff_id, 'staff_', '')) as pnrno,
+        s.department_id,
+        d.name as department_name,
+        s.full_name,
+        s.category,
+        s.designation,
+        s.official_email,
+        s.photo_url,
+        s.lab_responsibility,
+        s.display_approved,
+        COALESCE(ts_agg.total_periods_per_week, 0)::int as total_periods_per_week,
+        COALESCE(ts_agg.theory_periods, 0)::int as theory_periods,
+        COALESCE(ts_agg.lab_periods, 0)::int as lab_periods,
+        CASE WHEN COALESCE(ts_agg.total_periods_per_week, 0) > 18 THEN 1 ELSE 0 END as is_overloaded
+      FROM staff s
+      JOIN departments d ON s.department_id = d.department_id
+      LEFT JOIN users u ON s.user_id = u.user_id
+      LEFT JOIN (
+        SELECT faculty_id,
+               COUNT(*)::int as total_periods_per_week,
+               SUM(CASE WHEN is_laboratory = 0 THEN 1 ELSE 0 END)::int as theory_periods,
+               SUM(CASE WHEN is_laboratory = 1 THEN 1 ELSE 0 END)::int as lab_periods
+        FROM timetable_slots
+        GROUP BY faculty_id
+      ) ts_agg ON ts_agg.faculty_id = s.staff_id
+    `;
 
-  const where = [];
-  const params = [];
-  if (category) {
-    params.push(category.toUpperCase());
-    where.push(`s.category = $${params.length}`);
-  }
-  if (schoolId) {
-    params.push(schoolId.toUpperCase());
-    where.push(`d.school_id = $${params.length}`);
-  }
-  if (where.length > 0) {
-    query += ' WHERE ' + where.join(' AND ');
-  }
-  query += ' ORDER BY LOWER(s.full_name) ASC';
+    const where = [];
+    const params = [];
+    if (cleanCat) {
+      params.push(cleanCat);
+      where.push(`s.category = $${params.length}`);
+    }
+    if (cleanSchool) {
+      params.push(cleanSchool);
+      where.push(`d.school_id = $${params.length}`);
+    }
+    if (where.length > 0) {
+      query += ' WHERE ' + where.join(' AND ');
+    }
+    query += ' ORDER BY LOWER(s.full_name) ASC';
 
-  return db.all(query, params);
+    return db.all(query, params);
+  });
 }
 
 async function resolveStaffRecord(identifier) {
@@ -91,6 +115,10 @@ async function resolveStaffRecord(identifier) {
 }
 
 async function getFacultyTimetable(staffId) {
+  return getOrSet(`staff:tt:${String(staffId || '').trim().toUpperCase()}`, 20, async () => loadFacultyTimetable(staffId));
+}
+
+async function loadFacultyTimetable(staffId) {
   const faculty = await resolveStaffRecord(staffId);
   if (!faculty) {
     return null;

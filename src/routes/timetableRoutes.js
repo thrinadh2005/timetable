@@ -12,6 +12,7 @@ const { validateSlotConflict } = require('../services/conflictService');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { db } = require('../config/database');
 const { getDeanSchoolScope, getSchoolDepartments, assertDepartmentScope } = require('../services/departmentService');
+const { getOrSet, invalidateAcademicCaches } = require('../services/cacheService');
 
 // Student Personal Section Timetable (auto-scoped to enrolled cohort)
 router.get('/my-section', requireAuth, async (req, res) => {
@@ -64,8 +65,8 @@ router.get('/my-section', requireAuth, async (req, res) => {
 // Faculty Workload Matrix & Overload Analysis (AICTE / Autonomous Governance)
 router.get('/faculty-workload', async (req, res) => {
   try {
-    const dept = req.query.department || req.query.dept || 'CSE';
-    const workload = await getFacultyWorkloadMatrix(dept);
+    const dept = String(req.query.department || req.query.dept || 'CSE').trim().toUpperCase();
+    const workload = await getOrSet(`workload:${dept}`, 25, () => getFacultyWorkloadMatrix(dept));
     res.json({
       success: true,
       department: dept,
@@ -84,22 +85,26 @@ router.get('/faculty-workload', async (req, res) => {
 router.get('/subjects', async (req, res) => {
   try {
     const { department, semester } = req.query;
-    let query = 'SELECT * FROM subjects';
-    const params = [];
-    const clauses = [];
-    if (department && department !== 'ALL') {
-      params.push(department.toUpperCase());
-      clauses.push(`department_id = $${params.length}`);
-    }
-    if (semester && semester !== 'ALL') {
-      params.push(semester.toUpperCase());
-      clauses.push(`semester_id = $${params.length}`);
-    }
-    if (clauses.length > 0) {
-      query += ' WHERE ' + clauses.join(' AND ');
-    }
-    query += ' ORDER BY subject_code ASC';
-    const subjects = await db.all(query, params);
+    const normDept = department && department !== 'ALL' ? String(department).trim().toUpperCase() : 'ALL';
+    const normSem = semester && semester !== 'ALL' ? String(semester).trim().toUpperCase() : 'ALL';
+    const subjects = await getOrSet(`subjects:${normDept}:${normSem}`, 45, async () => {
+      let query = 'SELECT * FROM subjects';
+      const params = [];
+      const clauses = [];
+      if (normDept !== 'ALL') {
+        params.push(normDept);
+        clauses.push(`department_id = $${params.length}`);
+      }
+      if (normSem !== 'ALL') {
+        params.push(normSem);
+        clauses.push(`semester_id = $${params.length}`);
+      }
+      if (clauses.length > 0) {
+        query += ' WHERE ' + clauses.join(' AND ');
+      }
+      query += ' ORDER BY subject_code ASC';
+      return db.all(query, params);
+    });
     res.json({
       success: true,
       data: subjects
@@ -118,20 +123,24 @@ router.get('/subjects', async (req, res) => {
 router.get('/sections', async (req, res) => {
   try {
     const { department, semester } = req.query;
-    const clauses = [];
-    const params = [];
-    if (department && department !== 'ALL') {
-      params.push(department.toUpperCase());
-      clauses.push(`department_id = $${params.length}`);
-    }
-    if (semester && semester !== 'ALL') {
-      params.push(semester.toUpperCase());
-      clauses.push(`semester_id = $${params.length}`);
-    }
-    let query = 'SELECT section_id, department_id, semester_id, section_name, student_count FROM sections';
-    if (clauses.length > 0) query += ' WHERE ' + clauses.join(' AND ');
-    query += ' ORDER BY department_id ASC, semester_id ASC, section_name ASC';
-    const sections = await db.all(query, params);
+    const normDept = department && department !== 'ALL' ? String(department).trim().toUpperCase() : 'ALL';
+    const normSem = semester && semester !== 'ALL' ? String(semester).trim().toUpperCase() : 'ALL';
+    const sections = await getOrSet(`sections:${normDept}:${normSem}`, 45, async () => {
+      const clauses = [];
+      const params = [];
+      if (normDept !== 'ALL') {
+        params.push(normDept);
+        clauses.push(`department_id = $${params.length}`);
+      }
+      if (normSem !== 'ALL') {
+        params.push(normSem);
+        clauses.push(`semester_id = $${params.length}`);
+      }
+      let query = 'SELECT section_id, department_id, semester_id, section_name, student_count FROM sections';
+      if (clauses.length > 0) query += ' WHERE ' + clauses.join(' AND ');
+      query += ' ORDER BY department_id ASC, semester_id ASC, section_name ASC';
+      return db.all(query, params);
+    });
     res.json({
       success: true,
       count: sections.length,
@@ -150,14 +159,17 @@ router.get('/sections', async (req, res) => {
 router.get('/versions', async (req, res) => {
   try {
     const { department } = req.query;
-    let query = 'SELECT version_id, department_id, academic_session, version_number, status, effective_from FROM timetable_versions';
-    const params = [];
-    if (department && department !== 'ALL') {
-      params.push(department.toUpperCase());
-      query += ` WHERE department_id = $${params.length}`;
-    }
-    query += ' ORDER BY department_id ASC, version_number DESC';
-    const versions = await db.all(query, params);
+    const normDept = department && department !== 'ALL' ? String(department).trim().toUpperCase() : 'ALL';
+    const versions = await getOrSet(`versions:${normDept}`, 45, async () => {
+      let query = 'SELECT version_id, department_id, academic_session, version_number, status, effective_from FROM timetable_versions';
+      const params = [];
+      if (normDept !== 'ALL') {
+        params.push(normDept);
+        query += ` WHERE department_id = $${params.length}`;
+      }
+      query += ' ORDER BY department_id ASC, version_number DESC';
+      return db.all(query, params);
+    });
     res.json({
       success: true,
       count: versions.length,
@@ -314,6 +326,7 @@ router.post('/subjects', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_
     );
 
     const created = await db.get('SELECT * FROM subjects WHERE subject_id = $1', [id]);
+    await invalidateAcademicCaches('subjects');
     res.status(201).json({
       success: true,
       message: `Subject "${cleanCode}" saved successfully.`,
@@ -352,6 +365,7 @@ router.delete('/subjects/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 
       });
     }
     await db.run('DELETE FROM subjects WHERE subject_id = $1', [req.params.id]);
+    await invalidateAcademicCaches('subjects');
     res.json({ success: true, message: `Subject "${existing.subject_code}" removed.`, data: { deleted: true, subject_id: req.params.id } });
   } catch (err) {
     res.status(500).json({ success: false, error: 'SERVER_ERROR', message: err.message });

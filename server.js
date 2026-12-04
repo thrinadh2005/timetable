@@ -62,7 +62,7 @@ async function bootstrap() {
 }
 
 // Global Middlewares
-app.use(compression());
+app.use(compression({ threshold: 512, level: 6 }));
 
 // CORS: only explicitly allowed origins may call the API cross-origin. Same-origin
 // requests (the bundled SPA) carry no Origin header and are always permitted.
@@ -97,12 +97,14 @@ app.use(authenticateToken);
 // Production-ready static asset serving with fast edge/browser caching
 const enableCache = NODE_ENV === 'production' && process.env.ENABLE_STATIC_CACHE !== 'false';
 const staticOptions = {
-  maxAge: enableCache ? '1h' : 0,
+  maxAge: enableCache ? '1d' : 0,
   etag: true,
   lastModified: true,
   setHeaders: (res, filePath) => {
     if (!enableCache || filePath.endsWith('.html')) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    } else if (/\.(js|css|svg|png|woff2?)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
     } else {
       res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
     }
@@ -247,6 +249,8 @@ if (require.main === module) {
         console.log(`  Health Check: http://localhost:${PORT}/api/v1/health`);
         console.log(`================================================================`);
       });
+      server.keepAliveTimeout = 65000;
+      server.headersTimeout = 66000;
     })
     .catch((err) => {
       console.error('Failed to bootstrap GMRITDU Timetable Server:', err);

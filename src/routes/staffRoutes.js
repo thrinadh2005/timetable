@@ -132,6 +132,8 @@ router.post('/', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 
     );
 
     const created = await db.get('SELECT * FROM staff WHERE staff_id = $1', [id]);
+    const { invalidateAcademicCaches } = require('../services/cacheService');
+    await invalidateAcademicCaches('staff');
     res.status(201).json({
       success: true,
       message: `Staff member "${full_name.trim()}" saved successfully.`,
@@ -182,6 +184,8 @@ router.put('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN'
        RETURNING *`,
       [fullName, category, designation, departmentId, officialEmail, labResp, staffId]
     );
+    const { invalidateAcademicCaches } = require('../services/cacheService');
+    await invalidateAcademicCaches('staff');
     res.json({ status: 'success', data: updated.rows[0] });
   } catch (err) {
     res.status(err.status || 500).json({ status: 'error', message: err.message });
@@ -203,6 +207,8 @@ router.delete('/:id', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADM
       });
     }
     await db.query('DELETE FROM staff WHERE staff_id = $1', [staffId]);
+    const { invalidateAcademicCaches } = require('../services/cacheService');
+    await invalidateAcademicCaches('staff');
     res.json({ status: 'success', data: { deleted: true, staff_id: staffId } });
   } catch (err) {
     res.status(err.status || 500).json({ status: 'error', message: err.message });

@@ -1,8 +1,18 @@
 const crypto = require('crypto');
 const { db } = require('../config/database');
 const { NOTIFICATION_TYPES, notifyRole, notifyDepartment } = require('./notificationService');
+const { getOrSet, invalidateAcademicCaches } = require('./cacheService');
 
 async function getAcademicEvents(filter = {}) {
+  const cacheKey = `events:list:${JSON.stringify({
+    e: filter.eventType || 'ALL',
+    d: filter.departmentIds || filter.departmentId || 'ALL',
+    dt: filter.date || ''
+  })}`;
+  return getOrSet(cacheKey, 30, async () => loadAcademicEvents(filter));
+}
+
+async function loadAcademicEvents(filter = {}) {
   let query = `
     SELECT 
       ae.event_id,
@@ -188,6 +198,7 @@ async function createAcademicEvent(data, adminUser, ipAddress = '127.0.0.1') {
     }
   }
 
+  await invalidateAcademicCaches('events');
   return { event_id: eventId, ...data };
 }
 
@@ -233,6 +244,7 @@ async function deleteAcademicEvent(eventId, adminUser, ipAddress = '127.0.0.1') 
     );
   });
 
+  await invalidateAcademicCaches('events');
   return { success: true, eventId, message: `Academic event "${existing.title}" deleted successfully.` };
 }
 
@@ -286,6 +298,7 @@ async function updateAcademicEvent(eventId, updates = {}) {
      RETURNING *`,
     [title, description, eventType, eventDate, endDate, startTime, endTime, venue, departmentId, affectsSchedule, coordinator, status, eventId]
   );
+  await invalidateAcademicCaches('events');
   return res.rows[0];
 }
 
@@ -300,6 +313,7 @@ module.exports = {
   createEvent: (data, user, ip) => createAcademicEvent(data, user, ip),
   updateEventStatus: async (id, status) => {
     await db.run('UPDATE academic_events SET status = $1 WHERE event_id = $2', [status, id]);
+    await invalidateAcademicCaches('events');
     return { success: true };
   }
 };

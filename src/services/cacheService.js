@@ -167,13 +167,19 @@ function clearAllCache() {
 }
 
 async function invalidateAcademicCaches(scope = 'all') {
-  const prefixes = scope === 'departments'
-    ? ['departments:', 'schools:', 'hierarchy:']
-    : scope === 'timetable'
-      ? ['timetable:', 'hierarchy:', 'availability:']
-      : scope === 'availability'
-        ? ['availability:', 'hierarchy:']
-        : ['departments:', 'schools:', 'hierarchy:', 'timetable:', 'availability:'];
+  const scopeMap = {
+    departments: ['departments:', 'schools:', 'hierarchy:', 'dashboard:'],
+    timetable: ['timetable:', 'hierarchy:', 'availability:', 'workload:', 'staff:', 'labs:', 'dashboard:'],
+    availability: ['availability:', 'hierarchy:', 'labs:', 'dashboard:'],
+    staff: ['staff:', 'workload:', 'hierarchy:', 'departments:', 'dashboard:'],
+    labs: ['labs:', 'availability:', 'hierarchy:', 'departments:', 'dashboard:'],
+    events: ['events:', 'dashboard:'],
+    subjects: ['subjects:', 'hierarchy:', 'timetable:']
+  };
+  const prefixes = scopeMap[scope] || [
+    'departments:', 'schools:', 'hierarchy:', 'timetable:', 'availability:',
+    'staff:', 'labs:', 'events:', 'subjects:', 'sections:', 'versions:', 'workload:', 'dashboard:'
+  ];
   return invalidatePrefix(...prefixes);
 }
 
