@@ -311,17 +311,39 @@ async function getLaboratorySchedule(labId) {
     }
   });
 
-  const bookings = await db.all(
-    `
-      SELECT booking_id, lab_id, title, description, booking_type, booking_date, day_of_week,
-             period_index, start_time, end_time, coordinator_name, status
-      FROM lab_bookings
-      WHERE lab_id = $1
-        AND status IN ('CONFIRMED', 'APPROVED', 'PENDING')
-      ORDER BY booking_date ASC, period_index ASC
-    `,
-    [lab.lab_id]
-  ).catch(() => []);
+  const [labBookings, facBookings] = await Promise.all([
+    db.all(
+      `
+        SELECT booking_id, lab_id, title, description, booking_type, booking_date, day_of_week,
+               period_index, start_time, end_time, coordinator_name, status
+        FROM lab_bookings
+        WHERE lab_id = $1
+          AND status IN ('CONFIRMED', 'APPROVED', 'PENDING')
+        ORDER BY booking_date ASC, period_index ASC
+      `,
+      [lab.lab_id]
+    ).catch(() => []),
+    db.all(
+      `
+        SELECT booking_id, facility_id as lab_id, title, description, COALESCE(facility_type, 'WORKSHOP') as booking_type,
+               booking_date, day_of_week, period_index, start_time, end_time, coordinator_name, status, club_name
+        FROM facility_bookings
+        WHERE facility_id IN ($1, $2, $3)
+          AND status IN ('CONFIRMED', 'APPROVED', 'PENDING')
+        ORDER BY booking_date ASC, period_index ASC
+      `,
+      [lab.lab_id, lab.room_id || '', lab.room_number || '']
+    ).catch(() => [])
+  ]);
+
+  const bookingMap = new Map();
+  facBookings.forEach((b) => bookingMap.set(b.booking_id, { ...b, lab_id: lab.lab_id }));
+  labBookings.forEach((b) => bookingMap.set(b.booking_id, { ...(bookingMap.get(b.booking_id) || {}), ...b }));
+  const bookings = Array.from(bookingMap.values()).sort((a, b) => {
+    const dCmp = String(a.booking_date || '').localeCompare(String(b.booking_date || ''));
+    if (dCmp !== 0) return dCmp;
+    return Number(a.period_index || 0) - Number(b.period_index || 0);
+  });
 
   return {
     laboratory: lab,

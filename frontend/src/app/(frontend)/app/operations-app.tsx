@@ -1212,6 +1212,45 @@ function LoadingSkeleton() {
    TIMETABLE VIEWS (Weekly Matrix Grid + Day List + Continuous Lab Highlighting)
    ========================================================================= */
 
+function mapBookingsToTimetableRecords(
+  bookings: Array<any>,
+  context?: { roomLabel?: string; labId?: string; labName?: string; isLab?: boolean }
+): AcademicRecord[] {
+  return (bookings || [])
+    .filter(
+      (b) =>
+        ['CONFIRMED', 'APPROVED'].includes(String(b.status || '').toUpperCase()) &&
+        b.day_of_week &&
+        b.period_index != null
+    )
+    .map((b, idx) => {
+      const bType = String(b.booking_type || b.club_name || 'EVENT').toUpperCase()
+      const roomLabel = String(context?.roomLabel || b.room_number || b.room_id || b.facility_id || '')
+      return {
+        id: String(b.booking_id || `BK-${idx}`),
+        title: String(b.title || 'Confirmed Reservation'),
+        subtitle: `${b.booking_date ? `${b.booking_date} · ` : ''}${b.coordinator_name || 'Reserved Session'}${bType ? ` · ${bType}` : ''}`,
+        status: 'BOOKED',
+        meta: {
+          day_of_week: String(b.day_of_week).toUpperCase(),
+          period_index: Number(b.period_index),
+          subject_code: `BOOKED · ${bType}`,
+          faculty_name: b.coordinator_name || b.club_name || 'Reserved Session',
+          room_id: roomLabel,
+          room_number: roomLabel,
+          lab_id: context?.labId || b.lab_id || undefined,
+          lab_name: context?.labName || b.lab_name || undefined,
+          is_laboratory: context?.isLab ? 1 : 0,
+          is_extra_booking: true,
+          booking_id: b.booking_id,
+          booking_date: b.booking_date,
+          booking_type: bType,
+          booking_status: b.status,
+        },
+      }
+    })
+}
+
 function TimetableMasterView({
   records,
   canDelete,
@@ -1219,6 +1258,7 @@ function TimetableMasterView({
   department,
   semester,
   section,
+  onAddSlot,
 }: {
   records: AcademicRecord[]
   canDelete: boolean
@@ -1226,11 +1266,25 @@ function TimetableMasterView({
   department?: string
   semester?: string
   section?: string
+  onAddSlot?: (prefill: { day_of_week: string; period_index: string }) => void
 }) {
   const [viewMode, setViewMode] = useState<'matrix' | 'list'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'list' : 'matrix'
   )
   const [searchFilter, setSearchFilter] = useState('')
+
+  const filteredRecords = useMemo(() => {
+    if (!searchFilter.trim()) return records
+    const q = searchFilter.toLowerCase()
+    return records.filter(
+      (r) =>
+        r.title.toLowerCase().includes(q) ||
+        (r.subtitle && r.subtitle.toLowerCase().includes(q)) ||
+        String(r.meta?.room_id || '').toLowerCase().includes(q) ||
+        String(r.meta?.subject_code || '').toLowerCase().includes(q) ||
+        String(r.meta?.faculty_name || '').toLowerCase().includes(q)
+    )
+  }, [records, searchFilter])
 
   const slotsByDay = useMemo(() => {
     const map: Record<string, AcademicRecord[]> = {
@@ -1242,7 +1296,7 @@ function TimetableMasterView({
       SATURDAY: [],
     }
 
-    records.forEach((record) => {
+    filteredRecords.forEach((record) => {
       const rawDay = String(record.meta?.day_of_week || record.meta?.day || '').toUpperCase()
       const dayKey = ACADEMIC_DAYS.includes(rawDay as any) ? rawDay : 'MONDAY'
       map[dayKey].push(record)
@@ -1252,27 +1306,19 @@ function TimetableMasterView({
       map[day].sort((a, b) => {
         const pA = Number(a.meta?.period_index ?? 0)
         const pB = Number(b.meta?.period_index ?? 0)
-        return pA - pB
+        if (pA !== pB) return pA - pB
+        const bkA = a.meta?.is_extra_booking ? 1 : 0
+        const bkB = b.meta?.is_extra_booking ? 1 : 0
+        return bkA - bkB
       })
     })
 
     return map
-  }, [records])
+  }, [filteredRecords])
 
-  const filteredRecords = useMemo(() => {
-    if (!searchFilter.trim()) return records
-    const q = searchFilter.toLowerCase()
-    return records.filter(
-      (r) =>
-        r.title.toLowerCase().includes(q) ||
-        (r.subtitle && r.subtitle.toLowerCase().includes(q)) ||
-        String(r.meta?.room_id || '').toLowerCase().includes(q) ||
-        String(r.meta?.subject_code || '').toLowerCase().includes(q)
-    )
-  }, [records, searchFilter])
-
-  const totalSlotsCount = records.length
-  const labSlotsCount = records.filter((r) => Boolean(r.meta?.is_laboratory || r.meta?.lab_name)).length
+  const extraBookingsCount = records.filter((r) => Boolean(r.meta?.is_extra_booking)).length
+  const totalSlotsCount = records.length - extraBookingsCount
+  const labSlotsCount = records.filter((r) => !r.meta?.is_extra_booking && Boolean(r.meta?.is_laboratory || r.meta?.lab_name)).length
 
   return (
     <div className="space-y-3">
@@ -1296,6 +1342,7 @@ function TimetableMasterView({
           )}
           <span className="text-xs text-[#7a898c] dark:text-[#7ba09d] font-medium">
             {totalSlotsCount} weekly periods ({labSlotsCount} lab sessions)
+            {extraBookingsCount > 0 ? ` · ${extraBookingsCount} confirmed booking${extraBookingsCount === 1 ? '' : 's'}` : ''}
           </span>
         </div>
 
@@ -1349,11 +1396,13 @@ function TimetableMasterView({
           slotsByDay={slotsByDay}
           activePeriod={activePeriod}
           canDelete={canDelete}
+          onAddSlot={onAddSlot}
         />
       ) : (
         <DayByDayListView
           records={filteredRecords}
           canDelete={canDelete}
+          onAddSlot={onAddSlot}
         />
       )}
     </div>
@@ -1364,10 +1413,12 @@ function WeeklyMatrixGrid({
   slotsByDay,
   activePeriod,
   canDelete,
+  onAddSlot,
 }: {
   slotsByDay: Record<string, AcademicRecord[]>
   activePeriod: number | null
   canDelete: boolean
+  onAddSlot?: (prefill: { day_of_week: string; period_index: string }) => void
 }) {
   return (
     <Panel className="overflow-hidden">
@@ -1441,7 +1492,9 @@ function WeeklyMatrixGrid({
               const slotByPeriod: Record<number, AcademicRecord> = {}
               daySlots.forEach((s) => {
                 const idx = Number(s.meta?.period_index)
-                if (idx) slotByPeriod[idx] = s
+                if (idx && (!slotByPeriod[idx] || (slotByPeriod[idx].meta?.is_extra_booking && !s.meta?.is_extra_booking))) {
+                  slotByPeriod[idx] = s
+                }
               })
 
               return (
@@ -1451,23 +1504,23 @@ function WeeklyMatrixGrid({
                     <span className="hidden sm:inline">{day.slice(3)}</span>
                   </td>
 
-                  <GridCell slot={slotByPeriod[1]} canDelete={canDelete} isLive={activePeriod === 1} />
-                  <GridCell slot={slotByPeriod[2]} canDelete={canDelete} isLive={activePeriod === 2} />
+                  <GridCell slot={slotByPeriod[1]} day={day} period={1} canDelete={canDelete} isLive={activePeriod === 1} onAddSlot={onAddSlot} />
+                  <GridCell slot={slotByPeriod[2]} day={day} period={2} canDelete={canDelete} isLive={activePeriod === 2} onAddSlot={onAddSlot} />
 
                   <td className="border-l border-r border-[#dce4e3] dark:border-[#124349] bg-[#f0f4f3]/60 dark:bg-[#02181b] text-center text-[10px] font-semibold text-[#92a1a0]">
                     ·
                   </td>
 
-                  <GridCell slot={slotByPeriod[3]} canDelete={canDelete} isLive={activePeriod === 3} />
-                  <GridCell slot={slotByPeriod[4]} canDelete={canDelete} isLive={activePeriod === 4} />
+                  <GridCell slot={slotByPeriod[3]} day={day} period={3} canDelete={canDelete} isLive={activePeriod === 3} onAddSlot={onAddSlot} />
+                  <GridCell slot={slotByPeriod[4]} day={day} period={4} canDelete={canDelete} isLive={activePeriod === 4} onAddSlot={onAddSlot} />
 
                   <td className="border-l border-r border-[#dce4e3] dark:border-[#124349] bg-[#e8efee]/60 dark:bg-[#02181b] text-center text-[10px] font-semibold text-[#076970]/60 dark:text-[#55d6dc]/60">
                     ·
                   </td>
 
-                  <GridCell slot={slotByPeriod[5]} canDelete={canDelete} isLive={activePeriod === 5} />
-                  <GridCell slot={slotByPeriod[6]} canDelete={canDelete} isLive={activePeriod === 6} />
-                  <GridCell slot={slotByPeriod[7]} canDelete={canDelete} isLive={activePeriod === 7} />
+                  <GridCell slot={slotByPeriod[5]} day={day} period={5} canDelete={canDelete} isLive={activePeriod === 5} onAddSlot={onAddSlot} />
+                  <GridCell slot={slotByPeriod[6]} day={day} period={6} canDelete={canDelete} isLive={activePeriod === 6} onAddSlot={onAddSlot} />
+                  <GridCell slot={slotByPeriod[7]} day={day} period={7} canDelete={canDelete} isLive={activePeriod === 7} onAddSlot={onAddSlot} />
                 </tr>
               )
             })}
@@ -1480,12 +1533,18 @@ function WeeklyMatrixGrid({
 
 function GridCell({
   slot,
+  day,
+  period,
   canDelete,
   isLive,
+  onAddSlot,
 }: {
   slot?: AcademicRecord
+  day: string
+  period: number
   canDelete: boolean
   isLive: boolean
+  onAddSlot?: (prefill: { day_of_week: string; period_index: string }) => void
 }) {
   if (!slot) {
     return (
@@ -1493,13 +1552,26 @@ function GridCell({
         className={`border-l border-[#e8efee] dark:border-[#124349] p-1 text-center text-[10px] text-[#9ba8a9] ${isLive ? 'bg-[#f4faf9] dark:bg-[#063137]' : ''
           }`}
       >
-        <span className="inline-block py-1 text-[#b9cac7] dark:text-[#426466]">—</span>
+        {canDelete && onAddSlot ? (
+          <button
+            type="button"
+            onClick={() => onAddSlot({ day_of_week: day, period_index: String(period) })}
+            title={`Add timetable slot for ${day} Period ${period}`}
+            className="mx-auto inline-flex items-center gap-0.5 rounded-md border border-dashed border-[#c7d9d7] dark:border-[#19535a] bg-[#f8fbfa] dark:bg-[#042125] px-2 py-1 text-[9px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#e8f5f4] dark:hover:bg-[#08383f] hover:border-[#08747c] transition cursor-pointer"
+          >
+            <Plus size={10} />
+            Add
+          </button>
+        ) : (
+          <span className="inline-block py-1 text-[#b9cac7] dark:text-[#426466]">—</span>
+        )}
       </td>
     )
   }
 
+  const isExtraBooking = Boolean(slot.meta?.is_extra_booking)
   const isContinuous = Boolean(slot.meta?.is_continuous)
-  const isLab = Boolean(slot.meta?.is_laboratory || slot.meta?.lab_name)
+  const isLab = !isExtraBooking && Boolean(slot.meta?.is_laboratory || slot.meta?.lab_name)
   const continuousLabel = slot.meta?.continuous_label ? String(slot.meta.continuous_label) : null
 
   return (
@@ -1508,23 +1580,30 @@ function GridCell({
         }`}
     >
       <div
-        className={`flex flex-col justify-between rounded-md border p-1.5 text-left h-full min-h-[58px] ${isContinuous
-            ? 'border-[#08747c]/30 dark:border-[#0fa4af]/40 bg-[#ebf7f6] dark:bg-[#06343a]'
-            : isLab
-              ? 'border-[#c9e3d9] dark:border-[#13493b] bg-[#f2f9f6] dark:bg-[#052924]'
-              : 'border-[#e0e7e6] dark:border-[#124349] bg-white dark:bg-[#082a2f]'
+        className={`flex flex-col justify-between rounded-md border p-1.5 text-left h-full min-h-[58px] ${
+          isExtraBooking
+            ? 'border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-[#2a1f0b]'
+            : isContinuous
+              ? 'border-[#08747c]/30 dark:border-[#0fa4af]/40 bg-[#ebf7f6] dark:bg-[#06343a]'
+              : isLab
+                ? 'border-[#c9e3d9] dark:border-[#13493b] bg-[#f2f9f6] dark:bg-[#052924]'
+                : 'border-[#e0e7e6] dark:border-[#124349] bg-white dark:bg-[#082a2f]'
           }`}
       >
         <div>
           <div className="flex items-center justify-between gap-1">
-            <span className="font-mono text-[9px] font-bold text-[#08747c] dark:text-[#55d6dc]">
+            <span className={`font-mono text-[9px] font-bold truncate ${isExtraBooking ? 'text-amber-800 dark:text-amber-300' : 'text-[#08747c] dark:text-[#55d6dc]'}`}>
               {String(slot.meta?.subject_code || slot.id.split('-').slice(-2).join('-'))}
             </span>
-            {isLab && (
+            {isExtraBooking ? (
+              <span className="rounded bg-amber-200/80 dark:bg-amber-900/60 px-1 py-0.2 text-[8px] font-bold text-amber-900 dark:text-amber-200 shrink-0">
+                BOOKED
+              </span>
+            ) : isLab ? (
               <span className="rounded bg-[#08747c]/10 dark:bg-[#08747c]/30 px-1 py-0.2 text-[8px] font-bold text-[#08747c] dark:text-[#55d6dc]">
                 LAB
               </span>
-            )}
+            ) : null}
           </div>
           <p className="mt-0.5 line-clamp-1 text-[10px] font-semibold text-[#172326] dark:text-[#e2f0ef] leading-tight" title={slot.title}>
             {slot.title}
@@ -1537,7 +1616,9 @@ function GridCell({
           </p>
           <div className="flex items-center justify-between mt-0.5">
             <span className="truncate font-mono text-[8px] text-[#7a898c] dark:text-[#7ba09d]">
-              {String(slot.meta?.room_id || slot.meta?.room_number || '')}
+              {isExtraBooking
+                ? String(slot.meta?.booking_date || slot.meta?.room_id || 'CONFIRMED')
+                : String(slot.meta?.room_id || slot.meta?.room_number || '')}
             </span>
             {continuousLabel && (
               <span className="text-[8px] font-semibold text-[#08747c] dark:text-[#55d6dc]" title={continuousLabel}>
@@ -1547,7 +1628,7 @@ function GridCell({
           </div>
         </div>
 
-        {canDelete && (
+        {canDelete && !isExtraBooking && (
           <div className="mt-0.5 flex items-center justify-end gap-2">
             <EditSlotButton slot={slot} />
             <DeleteSlotButton slotId={slot.id} />
@@ -1561,9 +1642,11 @@ function GridCell({
 function DayByDayListView({
   records,
   canDelete,
+  onAddSlot,
 }: {
   records: AcademicRecord[]
   canDelete: boolean
+  onAddSlot?: (prefill: { day_of_week: string; period_index: string }) => void
 }) {
   const groups = useMemo(() => {
     return records.reduce<Record<string, AcademicRecord[]>>((res, r) => {
@@ -1578,68 +1661,98 @@ function DayByDayListView({
     <div className="space-y-4">
       {ACADEMIC_DAYS.map((day) => {
         const daySlots = groups[day] || []
-        if (daySlots.length === 0) return null
+        if (daySlots.length === 0 && !(canDelete && onAddSlot)) return null
+        const occupiedPeriods = new Set(daySlots.map((s) => Number(s.meta?.period_index)).filter(Boolean))
+        const freePeriods = [1, 2, 3, 4, 5, 6, 7].filter((p) => !occupiedPeriods.has(p))
 
         return (
           <Panel key={day} className="overflow-hidden p-4 sm:p-5">
-            <h3 className="mb-3 text-sm font-semibold text-[#003135] dark:text-[#55d6dc] flex items-center gap-2">
-              <CalendarDays size={16} className="text-[#08747c]" />
-              {day}
-              <span className="rounded-full bg-[#f0f4f3] dark:bg-[#0b3339] px-2 py-0.5 text-[10px] font-medium text-[#647376] dark:text-[#8ea5a3]">
-                {daySlots.length} sessions
-              </span>
-            </h3>
-
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 stagger-grid">
-              {daySlots.map((slot) => {
-                const isContinuous = Boolean(slot.meta?.is_continuous)
-                const isLab = Boolean(slot.meta?.is_laboratory || slot.meta?.lab_name)
-                return (
-                  <div
-                    key={slot.id}
-                    className={`rounded-lg border p-3.5 transition ${isContinuous
-                        ? 'border-[#08747c]/30 dark:border-[#0fa4af]/40 bg-[#ebf7f6] dark:bg-[#06343a]'
-                        : isLab
-                          ? 'border-[#c9e3d9] dark:border-[#13493b] bg-[#f2f9f6] dark:bg-[#052924]'
-                          : 'border-[#e0e7e6] dark:border-[#124349] bg-white dark:bg-[#082a2f]'
-                      }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono text-[10px] font-semibold text-[#08747c] dark:text-[#55d6dc]">
-                        {String(slot.meta?.period || `Period ${slot.meta?.period_index}`)}
-                      </span>
-                      {isLab && (
-                        <span className="rounded bg-[#08747c]/10 dark:bg-[#08747c]/30 px-1.5 py-0.5 text-[9px] font-bold text-[#08747c] dark:text-[#55d6dc]">
-                          PRACTICAL LAB
-                        </span>
-                      )}
-                    </div>
-                    <h4 className="mt-1 text-xs font-semibold text-[#172326] dark:text-[#e2f0ef] leading-tight">
-                      {slot.title}
-                    </h4>
-                    <p className="mt-2 text-[11px] text-[#647376] dark:text-[#8ea5a3]">
-                      {String(slot.meta?.faculty_name || slot.subtitle || '')}
-                    </p>
-                    <div className="mt-3 flex items-center justify-between border-t border-black/5 dark:border-white/5 pt-2 text-[10px] text-[#7a898c] dark:text-[#7ba09d]">
-                      <span className="font-mono">
-                        {String(slot.meta?.room_id || slot.meta?.room_number || '')}
-                      </span>
-                      {slot.meta?.continuous_label && (
-                        <span className="font-semibold text-[#08747c] dark:text-[#55d6dc]">
-                          {String(slot.meta.continuous_label)}
-                        </span>
-                      )}
-                    </div>
-                    {canDelete && (
-                      <div className="mt-2 pt-1 flex items-center gap-3">
-                        <EditSlotButton slot={slot} />
-                        <DeleteSlotButton slotId={slot.id} />
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#003135] dark:text-[#55d6dc] flex items-center gap-2">
+                <CalendarDays size={16} className="text-[#08747c]" />
+                {day}
+                <span className="rounded-full bg-[#f0f4f3] dark:bg-[#0b3339] px-2 py-0.5 text-[10px] font-medium text-[#647376] dark:text-[#8ea5a3]">
+                  {daySlots.length} sessions
+                </span>
+              </h3>
+              {canDelete && onAddSlot && freePeriods.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {freePeriods.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => onAddSlot({ day_of_week: day, period_index: String(p) })}
+                      className="inline-flex items-center gap-0.5 rounded border border-dashed border-[#b6cfcd] dark:border-[#19535a] bg-[#f6fbfa] dark:bg-[#042125] px-1.5 py-0.5 text-[10px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#e8f5f4] cursor-pointer"
+                    >
+                      <Plus size={10} /> P{p}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {daySlots.length > 0 && (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 stagger-grid">
+                {daySlots.map((slot) => {
+                  const isExtraBooking = Boolean(slot.meta?.is_extra_booking)
+                  const isContinuous = Boolean(slot.meta?.is_continuous)
+                  const isLab = !isExtraBooking && Boolean(slot.meta?.is_laboratory || slot.meta?.lab_name)
+                  return (
+                    <div
+                      key={slot.id}
+                      className={`rounded-lg border p-3.5 transition ${
+                        isExtraBooking
+                          ? 'border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-[#2a1f0b]'
+                          : isContinuous
+                            ? 'border-[#08747c]/30 dark:border-[#0fa4af]/40 bg-[#ebf7f6] dark:bg-[#06343a]'
+                            : isLab
+                              ? 'border-[#c9e3d9] dark:border-[#13493b] bg-[#f2f9f6] dark:bg-[#052924]'
+                              : 'border-[#e0e7e6] dark:border-[#124349] bg-white dark:bg-[#082a2f]'
+                        }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className={`font-mono text-[10px] font-semibold ${isExtraBooking ? 'text-amber-800 dark:text-amber-300' : 'text-[#08747c] dark:text-[#55d6dc]'}`}>
+                          {String(slot.meta?.period || `Period ${slot.meta?.period_index}`)}
+                        </span>
+                        {isExtraBooking ? (
+                          <span className="rounded bg-amber-200/80 dark:bg-amber-900/60 px-1.5 py-0.5 text-[9px] font-bold text-amber-900 dark:text-amber-200">
+                            BOOKED ({String(slot.meta?.booking_type || 'EVENT')})
+                          </span>
+                        ) : isLab ? (
+                          <span className="rounded bg-[#08747c]/10 dark:bg-[#08747c]/30 px-1.5 py-0.5 text-[9px] font-bold text-[#08747c] dark:text-[#55d6dc]">
+                            PRACTICAL LAB
+                          </span>
+                        ) : null}
+                      </div>
+                      <h4 className="mt-1 text-xs font-semibold text-[#172326] dark:text-[#e2f0ef] leading-tight">
+                        {slot.title}
+                      </h4>
+                      <p className="mt-2 text-[11px] text-[#647376] dark:text-[#8ea5a3]">
+                        {String(slot.subtitle || slot.meta?.faculty_name || '')}
+                      </p>
+                      <div className="mt-3 flex items-center justify-between border-t border-black/5 dark:border-white/5 pt-2 text-[10px] text-[#7a898c] dark:text-[#7ba09d]">
+                        <span className="font-mono">
+                          {isExtraBooking
+                            ? String(slot.meta?.booking_date || slot.meta?.room_id || '')
+                            : String(slot.meta?.room_id || slot.meta?.room_number || '')}
+                        </span>
+                        {slot.meta?.continuous_label && (
+                          <span className="font-semibold text-[#08747c] dark:text-[#55d6dc]">
+                            {String(slot.meta.continuous_label)}
+                          </span>
+                        )}
+                      </div>
+                      {canDelete && !isExtraBooking && (
+                        <div className="mt-2 pt-1 flex items-center gap-3">
+                          <EditSlotButton slot={slot} />
+                          <DeleteSlotButton slotId={slot.id} />
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </Panel>
         )
       })}
@@ -17978,24 +18091,35 @@ function LabTimetableView({
   const rawSlots = scheduleRes.data?.data?.slots || []
   const labBookings = scheduleRes.data?.data?.bookings || []
 
-  const slotRecords: AcademicRecord[] = useMemo(
-    () =>
-      rawSlots.map((s: any, idx: number) => ({
-        id: String(s.slot_id || idx),
-        title: String(s.subject_name || s.subject_code || 'Assigned Lab Class'),
-        subtitle: `${s.department_id || s.section_dept || dept} · Sem ${s.semester_number || ''} Sec ${s.section_name || ''} · ${s.faculty_name || s.faculty_incharge_name || 'Faculty'}`,
-        status: 'LAB',
-        meta: {
-          ...s,
-          is_laboratory: 1,
-          lab_id: s.lab_id || selectedLabId,
-          lab_name: activeLab?.name || s.lab_name,
-          room_id: s.room_id || activeLab?.room_id || '',
-          department_id: s.department_id || s.section_dept || dept,
-        },
-      })),
-    [rawSlots, dept, selectedLabId, activeLab]
-  )
+  const slotRecords: AcademicRecord[] = useMemo(() => {
+    const regularRecords: AcademicRecord[] = rawSlots.map((s: any, idx: number) => ({
+      id: String(s.slot_id || idx),
+      title: String(s.subject_name || s.subject_code || 'Assigned Lab Class'),
+      subtitle: `${s.department_id || s.section_dept || dept} · Sem ${s.semester_number || ''} Sec ${s.section_name || ''} · ${s.faculty_name || s.faculty_incharge_name || 'Faculty'}`,
+      status: 'LAB',
+      meta: {
+        ...s,
+        is_laboratory: 1,
+        lab_id: s.lab_id || selectedLabId,
+        lab_name: activeLab?.name || s.lab_name,
+        room_id: s.room_id || activeLab?.room_id || '',
+        department_id: s.department_id || s.section_dept || dept,
+      },
+    }))
+
+    const bookingRecords = mapBookingsToTimetableRecords(labBookings, {
+      roomLabel: activeLab?.room_number || activeLab?.room_id || selectedLabId,
+      labId: selectedLabId,
+      labName: activeLab?.name,
+      isLab: true,
+    })
+
+    return [...regularRecords, ...bookingRecords]
+  }, [rawSlots, labBookings, dept, selectedLabId, activeLab])
+
+  const confirmedBookingsCount = labBookings.filter((b: any) =>
+    ['CONFIRMED', 'APPROVED'].includes(String(b.status || '').toUpperCase())
+  ).length
 
   return (
     <div className="space-y-4">
@@ -18011,10 +18135,10 @@ function LabTimetableView({
               </span>
             </div>
             <h3 className="mt-1 text-base font-bold text-[#003135] dark:text-[#e0f2fe]">
-              {activeLab?.name || 'Select a Laboratory'} — Assigned Classes Timetable
+              {activeLab?.name || 'Select a Laboratory'} — Assigned Classes &amp; Bookings Timetable
             </h3>
             <p className="text-[11px] text-[#647376] dark:text-[#8ea5a3]">
-              {rawSlots.length} Regular Weekly Lab Periods Assigned · {labBookings.length} Active / Pending Extra Reservations
+              {rawSlots.length} Regular Weekly Lab Periods · {confirmedBookingsCount} Confirmed Extra Bookings Reflected in Grid
             </p>
           </div>
 
@@ -18098,6 +18222,17 @@ function LabTimetableView({
           canDelete={allowEdit}
           activePeriod={clockState.period}
           department={activeLab?.department_id || dept}
+          onAddSlot={
+            allowEdit && onAddSlot && selectedLabId
+              ? (cell) =>
+                  onAddSlot({
+                    ...cell,
+                    is_laboratory: 'true',
+                    lab_id: selectedLabId,
+                    room_id: activeLab?.room_id || '',
+                  })
+              : undefined
+          }
         />
       )}
 
@@ -18159,11 +18294,12 @@ function LiveTimetableStudioView({
 }) {
   const { isGlobal, allowedDepts, defaultDept, canGovernDept } = useRoleScopeDepts(user)
   const singleDeptMode = !isGlobal && user.role !== 'DEAN'
-  const [studioMode, setStudioMode] = useState<'section' | 'faculty' | 'lab'>('section')
+  const [studioMode, setStudioMode] = useState<'section' | 'faculty' | 'classroom' | 'lab'>('section')
   const [department, setDepartment] = useState<string>(() => defaultDept || 'CSE')
   const [semester, setSemester] = useState<string>('SEM_3')
   const [section, setSection] = useState<string>('A')
   const [selectedStaffId, setSelectedStaffId] = useState<string>('')
+  const [selectedRoomId, setSelectedRoomId] = useState<string>('')
 
   useEffect(() => {
     if (singleDeptMode && defaultDept && department !== defaultDept) {
@@ -18256,6 +18392,104 @@ function LiveTimetableStudioView({
     }))
   }, [facultyTimetableRes.data, selectedStaffId, department])
 
+  // Department classrooms, seminar halls & rooms directory for Classroom Timetable mode
+  const roomsListRes = useLiveResource<{
+    data?: {
+      facilities?: Array<{
+        room_id: string
+        room_number?: string
+        name?: string
+        facility_type?: string
+        capacity?: number
+        department_id?: string
+      }>
+    }
+  }>(
+    studioMode === 'classroom'
+      ? `/api/v1/availability?department=${encodeURIComponent(department)}`
+      : null
+  )
+
+  const classroomList = useMemo(() => {
+    const all = roomsListRes.data?.data?.facilities || []
+    const nonLab = all.filter((f) => String(f.facility_type || '').toUpperCase() !== 'LABORATORY')
+    return nonLab.length > 0 ? nonLab : all
+  }, [roomsListRes.data])
+
+  useEffect(() => {
+    if (studioMode !== 'classroom') return
+    if (classroomList.length === 0) {
+      setSelectedRoomId('')
+      return
+    }
+    if (!selectedRoomId || !classroomList.some((r) => r.room_id === selectedRoomId)) {
+      setSelectedRoomId(classroomList[0].room_id)
+    }
+  }, [studioMode, classroomList, selectedRoomId])
+
+  const activeClassroom = useMemo(
+    () => classroomList.find((r) => r.room_id === selectedRoomId) || null,
+    [classroomList, selectedRoomId]
+  )
+
+  const classroomWeeklyRes = useLiveResource<{
+    data?: {
+      facility?: { room_id: string; lab_id?: string | null; name?: string; room_number?: string; facility_type?: string; capacity?: number }
+      grid?: Record<string, Record<number, { period_index: number; status: string; slot?: any; booking?: any }>>
+    }
+  }>(
+    studioMode === 'classroom' && selectedRoomId
+      ? `/api/v1/availability/facility/${encodeURIComponent(selectedRoomId)}/weekly`
+      : null
+  )
+
+  const classroomRecords: AcademicRecord[] = useMemo(() => {
+    const grid = classroomWeeklyRes.data?.data?.grid || {}
+    const fac = classroomWeeklyRes.data?.data?.facility
+    const roomLabel = fac?.room_number || activeClassroom?.room_number || selectedRoomId
+    const regularList: AcademicRecord[] = []
+    const bookingRows: any[] = []
+
+    ACADEMIC_DAYS.forEach((day) => {
+      const dayRow = grid[day] || {}
+      ;[1, 2, 3, 4, 5, 6, 7].forEach((p) => {
+        const cell = dayRow[p]
+        if (!cell) return
+        if (cell.status === 'OCCUPIED' && cell.slot) {
+          const s = cell.slot
+          regularList.push({
+            id: String(s.slot_id || `${day}-${p}`),
+            title: String(s.subject_name || s.subject_code || 'Assigned Class'),
+            subtitle: `${s.sec_dept || s.department_id || department} · Sem ${s.semester_number || ''} Sec ${s.section_name || ''} · ${s.faculty_name || 'Faculty'}`,
+            status: s.is_laboratory ? 'LAB' : 'THEORY',
+            meta: {
+              ...s,
+              day_of_week: day,
+              period_index: p,
+              room_id: s.room_id || selectedRoomId,
+              room_number: roomLabel,
+              department_id: s.department_id || s.sec_dept || department,
+            },
+          })
+        } else if ((cell.status === 'EVENT' || cell.status === 'RESERVED') && cell.booking) {
+          bookingRows.push({
+            ...cell.booking,
+            day_of_week: cell.booking.day_of_week || day,
+            period_index: cell.booking.period_index || p,
+            status: cell.booking.status || 'CONFIRMED',
+          })
+        }
+      })
+    })
+
+    const extraBookingRecords = mapBookingsToTimetableRecords(bookingRows, {
+      roomLabel,
+      isLab: false,
+    })
+
+    return [...regularList, ...extraBookingRecords]
+  }, [classroomWeeklyRes.data, activeClassroom, selectedRoomId, department])
+
   return (
     <div className="space-y-4">
       <Panel className="p-4 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-3.5 shadow-xs">
@@ -18264,6 +18498,7 @@ function LiveTimetableStudioView({
             {[
               { id: 'section' as const, label: 'Class / Section Timetable' },
               { id: 'faculty' as const, label: 'Faculty Timetable' },
+              { id: 'classroom' as const, label: 'Assigned Classrooms & Halls' },
               { id: 'lab' as const, label: 'Particular Lab Timetable' },
             ].map((t) => (
               <button
@@ -18389,6 +18624,41 @@ function LiveTimetableStudioView({
             )}
           </div>
         )}
+
+        {studioMode === 'classroom' && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-[#edf2f1] dark:border-[#124349]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold text-[#526164] dark:text-[#8ea5a3]">Classroom / Hall:</span>
+              <select
+                aria-label="Select assigned classroom or hall timetable"
+                value={selectedRoomId}
+                onChange={(e) => setSelectedRoomId(e.target.value)}
+                className="h-9 min-w-[260px] rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+              >
+                {classroomList.length === 0 ? (
+                  <option value="">No classrooms found in {department}</option>
+                ) : (
+                  classroomList.map((r) => (
+                    <option key={r.room_id} value={r.room_id}>
+                      {r.room_number || r.name || r.room_id} · {String(r.facility_type || 'CLASSROOM').replaceAll('_', ' ')} ({r.capacity || 70} seats)
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            {canEdit && selectedRoomId && (
+              <button
+                type="button"
+                onClick={() => onAddSlot({ is_laboratory: 'false', room_id: selectedRoomId })}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#024950] px-3.5 text-xs font-semibold text-white hover:bg-[#003135] cursor-pointer"
+              >
+                <Plus size={14} />
+                Add Class in Room
+              </button>
+            )}
+          </div>
+        )}
       </Panel>
 
       {studioMode === 'section' && (
@@ -18402,6 +18672,17 @@ function LiveTimetableStudioView({
             department={department}
             semester={semester}
             section={section}
+            onAddSlot={
+              canEdit
+                ? (cell) =>
+                    onAddSlot({
+                      ...cell,
+                      section_id: `${department}-${semester}-${section}`,
+                      version_id: sectionRes.data?.data?.version?.version_id || '',
+                      is_laboratory: 'false',
+                    })
+                : undefined
+            }
           />
         )
       )}
@@ -18415,6 +18696,39 @@ function LiveTimetableStudioView({
             canDelete={canEdit}
             activePeriod={clockState.period}
             department={department}
+            onAddSlot={
+              canEdit && selectedStaffId
+                ? (cell) =>
+                    onAddSlot({
+                      ...cell,
+                      faculty_id: selectedStaffId,
+                      is_laboratory: 'false',
+                    })
+                : undefined
+            }
+          />
+        )
+      )}
+
+      {studioMode === 'classroom' && (
+        classroomWeeklyRes.loading && !classroomWeeklyRes.data ? (
+          <LoadingSkeleton />
+        ) : (
+          <TimetableMasterView
+            records={classroomRecords}
+            canDelete={canEdit}
+            activePeriod={clockState.period}
+            department={department}
+            onAddSlot={
+              canEdit && selectedRoomId
+                ? (cell) =>
+                    onAddSlot({
+                      ...cell,
+                      is_laboratory: 'false',
+                      room_id: selectedRoomId,
+                    })
+                : undefined
+            }
           />
         )
       )}
@@ -21227,6 +21541,8 @@ function ContinuousLabBookingDialog({
   const selectedBookingDay = values.day_of_week || 'MONDAY'
   const selectedBookingPeriod = values.period_index || '1'
 
+  const selectedBookingDuration = values.duration_periods || '1'
+
   const selectedLabMeta = useMemo(
     () => (labsRes.data?.data ?? []).find((l) => l.lab_id === selectedLabId) ?? null,
     [labsRes.data, selectedLabId]
@@ -21236,7 +21552,7 @@ function ContinuousLabBookingDialog({
     data: { facilities?: any[] }
   }>(
     isLabBookingFlow && selectedLabId
-      ? `/api/v1/availability?type=LABORATORY&date=${encodeURIComponent(selectedBookingDate)}&day=${encodeURIComponent(selectedBookingDay)}&period=${encodeURIComponent(selectedBookingPeriod)}`
+      ? `/api/v1/availability?type=LABORATORY&date=${encodeURIComponent(selectedBookingDate)}&day=${encodeURIComponent(selectedBookingDay)}&period=${encodeURIComponent(selectedBookingPeriod)}&duration=${encodeURIComponent(selectedBookingDuration)}`
       : null,
   )
 
@@ -21285,7 +21601,9 @@ function ContinuousLabBookingDialog({
     if (screen === 'calendar' && scopedDept) {
       seeded.department_id = scopedDept
     }
-    if (screen === 'labs' || screen === 'bookings') {
+    if (screen === 'timetable') {
+      seeded.is_laboratory = 'false'
+    } else if (screen === 'labs' || screen === 'bookings') {
       const todayIso = new Date().toLocaleDateString('en-CA')
       const dayIdx = new Date(`${todayIso}T12:00:00`).getDay()
       const days = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY']
@@ -21451,9 +21769,17 @@ function ContinuousLabBookingDialog({
       if (screen === 'timetable' && name === 'is_laboratory' && value === 'false') {
         delete next.lab_id
       }
-      // Any dependent field must be re-selected when its parent changes.
+      // Any dependent field must be re-selected when its parent changes,
+      // while preserving prefilled laboratory/room selections in the same department.
+      const newSec = name === 'section_id' ? sections.find((s) => s.section_id === value) : null
       for (const f of fields) {
-        if (f.dependsOn === name) delete next[f.name]
+        if (f.dependsOn === name) {
+          if (f.name === 'lab_id' && next.lab_id) {
+            const matchedLab = (labsRes.data?.data ?? []).find((l) => l.lab_id === next.lab_id)
+            if (matchedLab && (!newSec || matchedLab.department_id === newSec.department_id)) continue
+          }
+          delete next[f.name]
+        }
       }
       return next
     })
@@ -21588,7 +21914,19 @@ function ContinuousLabBookingDialog({
 
                   {isSlotBlocked && (
                     <div className="rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 px-2.5 py-1.5 text-[11px] font-medium text-red-700 dark:text-red-300">
-                      This laboratory is unavailable at {selectedBookingDay} Period P{selectedBookingPeriod} on {selectedBookingDate} ({String(selectedLabLiveStatus?.status || '').replaceAll('_', ' ')}). Choose another period, date, or lab.
+                      {selectedLabLiveStatus?.session ? (
+                        <>
+                          Regular timetable hour active ({selectedLabLiveStatus.session.subject_code} — {selectedLabLiveStatus.session.subject_name} · {selectedLabLiveStatus.session.cohort_label || selectedLabLiveStatus.session.section_name} · {selectedLabLiveStatus.session.faculty_name}). Regular timetable hours cannot be booked.
+                        </>
+                      ) : selectedLabLiveStatus?.event ? (
+                        <>
+                          Laboratory already booked ({selectedLabLiveStatus.event.title}) at {selectedBookingDay} Period P{selectedBookingPeriod} on {selectedBookingDate}. Choose another period, date, or lab.
+                        </>
+                      ) : (
+                        <>
+                          This laboratory is unavailable at {selectedBookingDay} Period P{selectedBookingPeriod} on {selectedBookingDate} ({String(selectedLabLiveStatus?.status || '').replaceAll('_', ' ')}). Choose another period, date, or lab.
+                        </>
+                      )}
                     </div>
                   )}
 

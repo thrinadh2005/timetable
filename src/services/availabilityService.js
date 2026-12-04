@@ -99,6 +99,14 @@ async function getFacilityAvailability(filters = {}) {
     WHERE ts.day_of_week = $1
       AND ts.period_index IN (${periodPh})
       AND tv.status = 'PUBLISHED'
+      AND ts.version_id = (
+        SELECT tv2.version_id
+        FROM timetable_versions tv2
+        WHERE tv2.department_id = tv.department_id
+          AND tv2.status = 'PUBLISHED'
+        ORDER BY tv2.published_at DESC NULLS LAST, tv2.version_number DESC
+        LIMIT 1
+      )
   `;
   const slotParams = [dayOfWeek, ...targetPeriods];
 
@@ -123,13 +131,14 @@ async function getFacilityAvailability(filters = {}) {
   const [allRooms, allLabs, activeSlots, activeSubstitutions, labBookings, facBookings, maintenanceIncidents] = await Promise.all([
     db.all(roomsQuery, roomParams),
     db.all(`
-      SELECT l.lab_id, l.department_id, l.name as lab_name, l.room_id, l.staff_incharge_id,
+      SELECT l.lab_id, l.department_id, l.name as lab_name, l.room_id, r.room_number, l.staff_incharge_id,
              l.assistant_incharge_id, l.equipment_details, l.capacity,
              s1.full_name as incharge_name, s1.designation as incharge_designation,
              s1.official_email as incharge_email, s1.photo_url as incharge_photo,
              s2.full_name as co_incharge_name, s2.designation as co_incharge_designation,
              s2.official_email as co_incharge_email
       FROM laboratories l
+      LEFT JOIN rooms r ON l.room_id = r.room_id
       LEFT JOIN staff s1 ON l.staff_incharge_id = s1.staff_id
       LEFT JOIN staff s2 ON l.assistant_incharge_id = s2.staff_id
     `),
@@ -534,7 +543,8 @@ async function getFacilityWeeklySchedule(facilityId) {
 
   const slots = await db.all(
     `
-      SELECT ts.slot_id, ts.day_of_week, ts.period_index, ts.start_time, ts.end_time,
+      SELECT ts.slot_id, ts.version_id, ts.section_id, ts.subject_id, ts.room_id, ts.lab_id, ts.is_laboratory,
+             tv.department_id, ts.day_of_week, ts.period_index, ts.start_time, ts.end_time,
              sub.subject_code, sub.subject_name, sub.course_type,
              sec.section_name, sec.department_id as sec_dept,
              sem.semester_number,
@@ -1584,6 +1594,23 @@ async function planFacilityEvent(data, currentUser, ipAddress = '127.0.0.1') {
         throw new Error(`Requested booking exceeds daily academic periods (Period ${p} does not exist; maximum is Period 7).`);
       }
 
+      const facMatchIds = Array.from(
+        new Set(
+          [
+            effectiveRoomId,
+            effectiveLabId,
+            room ? room.room_number : null,
+            facilityId
+          ]
+            .map((v) => String(v || '').trim())
+            .filter(Boolean)
+        )
+      );
+      const idPh1 = facMatchIds.map((_, i) => `$${i + 1}`).join(', ');
+      const idPh2 = facMatchIds.map((_, i) => `$${facMatchIds.length + i + 1}`).join(', ');
+      const dayIdx = facMatchIds.length * 2 + 1;
+      const periodIdx = dayIdx + 1;
+
       const timetableSlot = await db.get(
         `
           SELECT ts.*, sub.subject_code, sub.subject_name, sec.section_name, sem.semester_number, st.full_name as faculty_name
@@ -1593,18 +1620,28 @@ async function planFacilityEvent(data, currentUser, ipAddress = '127.0.0.1') {
           JOIN semesters sem ON sec.semester_id = sem.semester_id
           JOIN staff st ON ts.faculty_id = st.staff_id
           JOIN timetable_versions tv ON ts.version_id = tv.version_id
-          WHERE (ts.room_id = $1 OR (ts.lab_id IS NOT NULL AND ts.lab_id = $2))
-            AND ts.day_of_week = $3
-            AND ts.period_index = $4
+          WHERE (ts.room_id IN (${idPh1}) OR ts.lab_id IN (${idPh2}))
+            AND ts.day_of_week = $${dayIdx}
+            AND ts.period_index = $${periodIdx}
             AND tv.status = 'PUBLISHED'
+            AND ts.version_id = (
+              SELECT tv2.version_id
+              FROM timetable_versions tv2
+              WHERE tv2.department_id = tv.department_id
+                AND tv2.status = 'PUBLISHED'
+              ORDER BY tv2.published_at DESC NULLS LAST, tv2.version_number DESC
+              LIMIT 1
+            )
         `,
-        [effectiveRoomId, effectiveLabId || '', dayOfWeek, p]
+        [...facMatchIds, ...facMatchIds, dayOfWeek, p]
       );
 
       if (timetableSlot) {
-        throw new Error(
-          `Facility Conflict: ${facilityName} is already scheduled for regular class ${timetableSlot.subject_code} (${timetableSlot.subject_name}) with faculty ${timetableSlot.faculty_name} in Sem ${timetableSlot.semester_number} Sec ${timetableSlot.section_name} on ${dayOfWeek} Period ${p}. Please select an empty slot or another facility.`
+        const err = new Error(
+          `Facility Conflict: ${facilityName} is already scheduled for regular class ${timetableSlot.subject_code} (${timetableSlot.subject_name}) with faculty ${timetableSlot.faculty_name} in Sem ${timetableSlot.semester_number} Sec ${timetableSlot.section_name} on ${dayOfWeek} Period ${p}. Regular timetable hours cannot be booked.`
         );
+        err.status = 409;
+        throw err;
       }
 
       const existingFacBooking = await db.get(

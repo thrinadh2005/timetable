@@ -1586,5 +1586,174 @@ describe('GMRITDU Timetable & Academic Operations — Comprehensive Suite', () =
       });
       assert.equal((labAfterDel.json.data.slots || []).some((s) => s.slot_id === slotId), false);
     });
+
+    it('regular timetable hours block lab bookings for all roles and confirmed bookings reflect in lab schedule & classroom weekly grid', async () => {
+      const labsRes = await api('/api/v1/laboratories?scope=ALL&department=CSE', { token: tokens.hodCse });
+      const targetLab = (labsRes.json.data || []).find((l) => l.department_id === 'CSE' && !l.has_active_maintenance);
+      assert.ok(targetLab, 'Expected at least one non-maintenance CSE laboratory');
+
+      const subjRes = await api('/api/v1/timetables/subjects?department=CSE&semester=SEM_7', { token: tokens.coordCse });
+      const targetSubj = (subjRes.json.data || [])[0];
+      assert.ok(targetSubj, 'Expected at least one SEM_7 CSE subject');
+
+      const [secSched, facSched, labSched] = await Promise.all([
+        api('/api/v1/timetables/section?department=CSE&semester=SEM_7&section=D', { token: tokens.coordCse }),
+        api('/api/v1/staff/faculty/52171/timetable', { token: tokens.facultyCse }),
+        api(`/api/v1/laboratories/${encodeURIComponent(targetLab.lab_id)}/schedule`, { token: tokens.labStaffCse })
+      ]);
+
+      const busySat = new Set([
+        ...(secSched.json.data.slots || []).filter((s) => s.day_of_week === 'SATURDAY').map((s) => Number(s.period_index)),
+        ...(facSched.json.data.slots || []).filter((s) => s.day_of_week === 'SATURDAY').map((s) => Number(s.period_index)),
+        ...(labSched.json.data.slots || []).filter((s) => s.day_of_week === 'SATURDAY').map((s) => Number(s.period_index)),
+        ...(labSched.json.data.bookings || []).filter((b) => b.day_of_week === 'SATURDAY' && b.period_index != null).map((b) => Number(b.period_index))
+      ]);
+
+      // Find two adjacent free periods (pFree followed by pClass) on SATURDAY
+      const pairStart = [1, 2, 3, 4, 5, 6].find((p) => !busySat.has(p) && !busySat.has(p + 1));
+      assert.ok(pairStart, 'Expected two adjacent free SATURDAY periods');
+      const pFree = pairStart;
+      const pClass = pairStart + 1;
+
+      // 1) Student submits a PENDING booking on pClass while pClass is still free
+      const preSlotPending = await api(`/api/v1/laboratories/${encodeURIComponent(targetLab.lab_id)}/bookings`, {
+        method: 'POST',
+        token: tokens.studentCse,
+        body: {
+          title: 'Pre-Timetable Pending Request',
+          bookingDate: '2026-12-05',
+          dayOfWeek: 'SATURDAY',
+          periodIndex: pClass,
+          durationPeriods: 1
+        }
+      });
+      assert.equal(preSlotPending.status, 201, `Pre-slot booking failed: ${preSlotPending.text}`);
+      const pendingId = preSlotPending.json.data.bookingId || preSlotPending.json.data.booking_id;
+
+      // 2) Coordinator schedules a regular published timetable class at pClass
+      const slotRes = await api('/api/v1/admin/slots', {
+        method: 'POST',
+        token: tokens.coordCse,
+        body: {
+          section_id: 'CSE-SEM_7-D',
+          day_of_week: 'SATURDAY',
+          period_index: pClass,
+          subject_id: targetSubj.subject_id,
+          faculty_id: '52171',
+          room_id: targetLab.room_id
+        }
+      });
+      assert.equal(slotRes.status, 201, `Slot creation failed: ${slotRes.text}`);
+      const regularSlotId = slotRes.json.data.slot_id;
+
+      // 3) Approving the previously pending request MUST fail with 409 because a regular timetable hour now occupies pClass
+      const approveBlocked = await api(`/api/v1/laboratories/bookings/${encodeURIComponent(pendingId)}/approval`, {
+        method: 'PUT',
+        token: tokens.hodCse,
+        body: { action: 'APPROVE' }
+      });
+      assert.equal(approveBlocked.status, 409, `Expected 409 approval conflict, got ${approveBlocked.status}: ${approveBlocked.text}`);
+
+      // Clean up the pending request
+      await api(`/api/v1/laboratories/bookings/${encodeURIComponent(pendingId)}`, {
+        method: 'DELETE',
+        token: tokens.studentCse
+      });
+
+      // 4) Direct booking attempts on pClass MUST return 409 across all roles and endpoints
+      for (const [label, tok] of [
+        ['STUDENT', tokens.studentCse],
+        ['TEACHING_STAFF', tokens.facultyCse],
+        ['NON_TEACHING_STAFF', tokens.labStaffCse],
+        ['DEPT_ADMIN', tokens.hodCse]
+      ]) {
+        const blocked = await api(`/api/v1/laboratories/${encodeURIComponent(targetLab.lab_id)}/bookings`, {
+          method: 'POST',
+          token: tok,
+          body: {
+            title: `Blocked ${label} Booking`,
+            bookingDate: '2026-12-05',
+            dayOfWeek: 'SATURDAY',
+            periodIndex: pClass,
+            durationPeriods: 1
+          }
+        });
+        assert.equal(blocked.status, 409, `${label} booking during regular hour should return 409, got ${blocked.status}`);
+      }
+
+      const planEventBlocked = await api('/api/v1/availability/plan-event', {
+        method: 'POST',
+        token: tokens.coordCse,
+        body: {
+          facilityId: targetLab.room_id,
+          title: 'Blocked Event Over Class',
+          bookingDate: '2026-12-05',
+          dayOfWeek: 'SATURDAY',
+          periodIndex: pClass,
+          duration: 1
+        }
+      });
+      assert.equal(planEventBlocked.status, 409);
+
+      // Continuous block starting on pFree covering pClass MUST also fail with 409
+      const spanBlocked = await api(`/api/v1/laboratories/${encodeURIComponent(targetLab.lab_id)}/bookings`, {
+        method: 'POST',
+        token: tokens.hodCse,
+        body: {
+          title: 'Overlapping 2-Hour Block',
+          bookingDate: '2026-12-05',
+          dayOfWeek: 'SATURDAY',
+          periodIndex: pFree,
+          durationPeriods: 2
+        }
+      });
+      assert.equal(spanBlocked.status, 409);
+
+      // 5) Confirmed extra booking on truly vacant pFree MUST appear inside lab schedule bookings & weekly grid
+      const confirmedBook = await api(`/api/v1/laboratories/${encodeURIComponent(targetLab.lab_id)}/bookings`, {
+        method: 'POST',
+        token: tokens.hodCse,
+        body: {
+          title: 'IEEE Robotics Workshop',
+          bookingType: 'WORKSHOP',
+          bookingDate: '2026-12-05',
+          dayOfWeek: 'SATURDAY',
+          periodIndex: pFree,
+          durationPeriods: 1
+        }
+      });
+      assert.equal(confirmedBook.status, 201, `Confirmed booking failed: ${confirmedBook.text}`);
+      const confirmedBookingId = confirmedBook.json.data.bookingId || confirmedBook.json.data.booking_id;
+      assert.equal(confirmedBook.json.data.status, 'CONFIRMED');
+
+      const [schedWithBooking, facWeekly] = await Promise.all([
+        api(`/api/v1/laboratories/${encodeURIComponent(targetLab.lab_id)}/schedule`, { token: tokens.labStaffCse }),
+        api(`/api/v1/availability/facility/${encodeURIComponent(targetLab.room_id)}/weekly`, { token: tokens.coordCse })
+      ]);
+
+      const reflectedBooking = (schedWithBooking.json.data.bookings || []).find((b) => b.booking_id === confirmedBookingId);
+      assert.ok(reflectedBooking, 'Confirmed booking must be returned in /laboratories/:id/schedule for weekly grid');
+      assert.equal(reflectedBooking.status, 'CONFIRMED');
+      assert.equal(Number(reflectedBooking.period_index), pFree);
+
+      const gridCellClass = facWeekly.json.data.grid?.SATURDAY?.[pClass];
+      assert.equal(gridCellClass?.status, 'OCCUPIED');
+      assert.equal(gridCellClass?.slot?.slot_id, regularSlotId);
+      assert.equal(gridCellClass?.slot?.section_id, 'CSE-SEM_7-D');
+
+      const gridCellEvent = facWeekly.json.data.grid?.SATURDAY?.[pFree];
+      assert.equal(gridCellEvent?.status, 'EVENT');
+      assert.equal(gridCellEvent?.booking?.title, 'IEEE Robotics Workshop');
+
+      // Clean up test booking & slot
+      await api(`/api/v1/laboratories/bookings/${encodeURIComponent(confirmedBookingId)}`, {
+        method: 'DELETE',
+        token: tokens.hodCse
+      });
+      await api(`/api/v1/admin/slots/${encodeURIComponent(regularSlotId)}`, {
+        method: 'DELETE',
+        token: tokens.coordCse
+      });
+    });
   });
 });
