@@ -115,6 +115,10 @@ export function AcademicCalendarTableView({
   const [editError, setEditError] = useState<string | null>(null)
   const { allowedDepts, canGovernDept } = useRoleScopeDepts(user)
   const canManageEvents = ['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR'].includes(user.role)
+  const canEditCalendarEvent = useCallback(
+    (deptVal?: unknown) => canManageEvents && (!deptVal || canGovernDept(String(deptVal))),
+    [canManageEvents, canGovernDept]
+  )
 
   const handleSaveEditEvent = async (e: FormEvent) => {
     e.preventDefault()
@@ -206,10 +210,10 @@ export function AcademicCalendarTableView({
     () =>
       canManageEvents
         ? filtered
-            .filter((r) => canGovernDept(r.meta?.department_id ? String(r.meta.department_id) : null))
+            .filter((r) => canEditCalendarEvent(r.meta?.department_id))
             .map((r) => String(r.meta?.event_id || r.id))
         : [],
-    [canManageEvents, filtered, canGovernDept]
+    [canManageEvents, filtered, canEditCalendarEvent]
   )
   const eventSel = useBulkSelection(deletableEventIds)
   const [bulkDeletingEvents, setBulkDeletingEvents] = useState(false)
@@ -360,7 +364,7 @@ export function AcademicCalendarTableView({
                   <span className={affectsTimetable ? 'font-semibold text-amber-600 dark:text-amber-400' : 'font-semibold text-emerald-600 dark:text-emerald-400'}>
                     {affectsTimetable ? 'Suspends Classes' : 'Regular Schedule'} · {dept}
                   </span>
-                  {canManageEvents && canGovernDept(meta.department_id ? String(meta.department_id) : null) && (
+                  {canEditCalendarEvent(meta.department_id) && (
                     <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
@@ -449,7 +453,7 @@ export function AcademicCalendarTableView({
                   const description = String(meta.description || r.subtitle || '')
 
                   const evtId = String(meta.event_id || r.id)
-                  const canGovRow = canGovernDept(meta.department_id ? String(meta.department_id) : null)
+                  const canGovRow = canEditCalendarEvent(meta.department_id)
                   return (
                     <tr key={r.id} className="border-b border-[#e8efee] dark:border-[#124349] last:border-0 hover:bg-[#fafcfc] dark:hover:bg-[#082e34] transition-colors">
                       {canManageEvents && (
@@ -520,7 +524,7 @@ export function AcademicCalendarTableView({
                       </td>
                       {canManageEvents && (
                         <td className="p-3 text-right">
-                          {canGovernDept(meta.department_id ? String(meta.department_id) : null) ? (
+                          {canGovRow ? (
                             <div className="inline-flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
@@ -617,7 +621,7 @@ export function AcademicCalendarTableView({
                     onChange={(e) => setEditingEvent((ev) => ev ? { ...ev, event_type: e.target.value } : ev)}
                     className={`${FORM_INPUT_CLASS} font-semibold`}
                   >
-                    {['HOLIDAY', 'EXAM', 'SEMINAR', 'FEST', 'WORKSHOP', 'GENERAL'].map((t) => (
+                    {['HOLIDAY', 'EXAM', 'EXAMINATION', 'COMMENCEMENT', 'SYMPOSIUM', 'SEMINAR', 'FEST', 'WORKSHOP', 'GENERAL'].map((t) => (
                       <option key={t} value={t}>{t}</option>
                     ))}
                   </select>
@@ -626,12 +630,12 @@ export function AcademicCalendarTableView({
                   <label className={FORM_LABEL_CLASS}>Target Department</label>
                   <select
                     value={editingEvent.department_id}
-                    disabled={!['SUPER_ADMIN', 'DEAN'].includes(user.role)}
+                    disabled={!canManageEvents}
                     onChange={(e) => setEditingEvent((ev) => ev ? { ...ev, department_id: e.target.value } : ev)}
                     className={`${FORM_INPUT_CLASS} font-semibold`}
                   >
                     <DepartmentOptions
-                      showAllOption={user.role === 'SUPER_ADMIN'}
+                      showAllOption={canManageEvents}
                       allLabel="University-Wide"
                       includeValue={editingEvent.department_id}
                       allowedDepts={allowedDepts}

@@ -123,6 +123,13 @@ async function checkDateScheduleStatus(dateString, departmentId = null, semester
   };
 }
 
+function normalizeEventDepartment(raw) {
+  if (raw === undefined || raw === null) return null;
+  const normalized = String(raw).trim().toUpperCase();
+  if (!normalized || normalized === 'ALL') return null;
+  return normalized;
+}
+
 async function createAcademicEvent(data, adminUser, ipAddress = '127.0.0.1') {
   const title = (data.title || '').trim();
   const description = data.description || '';
@@ -132,7 +139,7 @@ async function createAcademicEvent(data, adminUser, ipAddress = '127.0.0.1') {
   const start_time = data.start_time || data.startTime || null;
   const end_time = data.end_time || data.endTime || null;
   const venue = data.venue || 'Campus Wide';
-  const department_id = data.department_id || data.departmentId || null;
+  const department_id = normalizeEventDepartment(data.department_id ?? data.departmentId);
   const affects_schedule = data.affects_schedule || data.affectsSchedule || false;
   const target_semester = data.target_semester || data.targetSemester || 'ALL';
   const exam_halls = data.exam_halls || data.examHalls || null;
@@ -275,7 +282,7 @@ async function updateAcademicEvent(eventId, updates = {}) {
     : cur.end_time;
   const venue = updates.venue !== undefined ? (String(updates.venue || '').trim() || null) : cur.venue;
   const departmentId = updates.departmentId !== undefined || updates.department_id !== undefined
-    ? (String(updates.departmentId ?? updates.department_id ?? '').trim().toUpperCase() || null)
+    ? normalizeEventDepartment(updates.departmentId ?? updates.department_id)
     : cur.department_id;
   const affectsSchedule = updates.affectsSchedule !== undefined || updates.affects_schedule !== undefined
     ? (Number(updates.affectsSchedule ?? updates.affects_schedule) === 1 || updates.affectsSchedule === true ? 1 : 0)

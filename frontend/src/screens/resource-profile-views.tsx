@@ -89,7 +89,7 @@ import { FacilityAvailabilityHub, LaboratoriesRegisterView } from './infrastruct
 import { FacultyDirectoryTableView, SubstitutionsWorkflowView, DepartmentsDirectoryView, LabBookingsTableView } from './academic-governance-views'
 import { AcademicCalendarTableView, UsersDirectoryTableView, SubmitOnlyFeedbackView, FeedbackLogsTableView, RecommendationsTableView } from './campus-community-views'
 import { IngestionAuditStagingTableView, SystemHealthAuditTableView, TimetableIngestionHeader } from './ingestion-audit-views'
-import { getAvatarInitials, OperatingBellSimulatorRail, StudentAcademicView, FacultyScheduleView, LabTimetableView, LiveTimetableStudioView, FacultyNavigatorView, NotificationsScreenView } from './timetable-studio-views'
+import { getAvatarInitials, StudentAcademicView, FacultyScheduleView, LabTimetableView, LiveTimetableStudioView, FacultyNavigatorView, NotificationsScreenView } from './timetable-studio-views'
 import { RoleAdaptiveOverviewDashboard } from './overview-decks'
 export function ResourceScreen({
   screen,
@@ -350,13 +350,7 @@ export function ResourceScreen({
         retry={resource.retry}
       />
 
-      {['availability'].includes(screen) && (
-        <OperatingBellSimulatorRail
-          currentPeriod={baseClockState.period}
-          simulatedPeriod={simulatedPeriod}
-          onSelectPeriod={onSetSimulatedPeriod}
-        />
-      )}
+      {/* Active Workspace Views */}
 
       {screen === 'overview' ? (
         <RoleAdaptiveOverviewDashboard
@@ -1109,12 +1103,10 @@ export function ContinuousLabBookingDialog({
               const loading = isLiveSelect ? sourceLoading(field.source as MutationFieldSource) : false
               const wide = field.type === 'textarea' || isLiveSelect
               const isCalendarDeptField = screen === 'calendar' && field.name === 'department_id'
-              const isRequired = Boolean(field.required || (isCalendarDeptField && user.role === 'DEAN'))
-              const isDeptLocked = isCalendarDeptField && Boolean(scopedDept)
+              const isRequired = isCalendarDeptField ? false : Boolean(field.required)
+              const isDeptLocked = false
               const resolvedLabel = isCalendarDeptField
-                ? (user.role === 'SUPER_ADMIN'
-                    ? 'Department Scope (optional — leave blank for Campus Wide)'
-                    : 'Target Department Scope')
+                ? 'Department Scope (leave blank for Campus Wide)'
                 : field.label
 
               return (
@@ -1164,7 +1156,7 @@ export function ContinuousLabBookingDialog({
                       <option value="">
                         {loading
                           ? 'Loading options…'
-                          : isCalendarDeptField && user.role === 'SUPER_ADMIN'
+                          : isCalendarDeptField
                             ? 'Campus Wide (All Autonomous Departments)'
                             : isLiveSelect && options.length === 0
                               ? 'No records available for your scope'

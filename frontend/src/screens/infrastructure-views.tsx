@@ -329,39 +329,22 @@ export function FacilityAvailabilityHub({
       {/* 1. Master Temporal & Spatial Control Suite */}
       <Panel className="p-3 border border-[#dce4e3] dark:border-[#124349] bg-white dark:bg-[#062327] rounded-xl space-y-2 shadow-xs">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 border-b border-[#e8efee] dark:border-[#124349] pb-2">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-[9px] font-bold px-1.5 py-0.2 rounded bg-[#ebf7f6] dark:bg-[#07363d] text-[#08747c] dark:text-[#55d6dc] uppercase tracking-wider">
-                CAMPUS SPACE MATRIX
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigate('faculty_navigator')}
-                className="rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] px-2.5 py-0.5 text-[10px] font-bold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] transition cursor-pointer"
-              >
-                Need Free Faculty? Open Faculty Navigator →
-              </button>
-              {isLiveBell ? (
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  Synced with Live Campus Bell
-                </span>
-              ) : (
-                <button
-                  onClick={() => {
-                    setSelectedDay(currentDay)
-                    setSelectedPeriod(currentPeriod)
-                  }}
-                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:underline"
-                >
-                  <Clock size={11} />
-                  Reset to Live Bell Now
-                </button>
-              )}
-            </div>
-            <h2 className="mt-0.5 text-sm font-bold text-[#003135] dark:text-[#55d6dc]">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-bold text-[#003135] dark:text-[#55d6dc]">
               Evaluate Facility Vacancy at Any Academic Time
             </h2>
+            {!isLiveBell && (
+              <button
+                onClick={() => {
+                  setSelectedDay(currentDay)
+                  setSelectedPeriod(currentPeriod)
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-[#d6dfde] dark:border-[#124349] bg-[#f5f7f6] dark:bg-[#031c1f] px-2 py-0.5 text-[10px] font-semibold text-[#08747c] dark:text-[#55d6dc] hover:bg-[#ebf7f6] cursor-pointer"
+              >
+                <Clock size={11} />
+                Reset to Live Bell
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">

@@ -12,26 +12,21 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 const { getSchoolDepartments, assertDepartmentScope } = require('../services/departmentService');
 const { db } = require('../config/database');
 
+function normalizeEventDepartment(raw) {
+  if (raw === undefined || raw === null) return null;
+  const normalized = String(raw).trim().toUpperCase();
+  if (!normalized || normalized === 'ALL') return null;
+  return normalized;
+}
+
 async function resolveCreateEventScope(reqUser, body = {}) {
   const payload = { ...body };
-  const rawDept = payload.department_id ?? payload.departmentId;
-  const normalizedDept =
-    rawDept && String(rawDept).trim().toUpperCase() !== 'ALL'
-      ? String(rawDept).trim().toUpperCase()
-      : null;
+  const normalizedDept = normalizeEventDepartment(payload.department_id ?? payload.departmentId);
+  payload.departmentId = normalizedDept;
+  payload.department_id = normalizedDept;
 
-  if (reqUser.role === 'SUPER_ADMIN') {
-    return payload;
-  }
-
-  if (!normalizedDept) {
-    if (reqUser.role === 'DEAN') {
-      const err = new Error('Forbidden: Deans must target a department inside their assigned school.');
-      err.status = 403;
-      throw err;
-    }
-    payload.departmentId = reqUser.departmentId;
-    payload.department_id = reqUser.departmentId;
+  if (reqUser.role === 'SUPER_ADMIN' || !normalizedDept) {
+    // Allow Coordinator, HOD, Dean, and Admin roles to publish Campus-Wide Official Holidays & Academic Calendar Milestones.
     return payload;
   }
 
@@ -52,22 +47,23 @@ async function assertExistingEventScope(reqUser, eventId, requestedBody = null) 
   }
 
   if (reqUser.role !== 'SUPER_ADMIN') {
-    await assertDepartmentScope(
-      reqUser,
-      cur.department_id,
-      'Forbidden: Academic event is outside your department or school scope.'
-    );
-    if (requestedBody && (requestedBody.departmentId !== undefined || requestedBody.department_id !== undefined)) {
-      const nextRaw = requestedBody.departmentId ?? requestedBody.department_id;
-      const nextDept =
-        nextRaw && String(nextRaw).trim().toUpperCase() !== 'ALL'
-          ? String(nextRaw).trim().toUpperCase()
-          : null;
+    // Campus-wide Official Holidays & Milestones (department_id IS NULL) are editable by Coordinator, HOD, and Dean roles.
+    if (cur.department_id) {
       await assertDepartmentScope(
         reqUser,
-        nextDept,
-        'Forbidden: Cannot reassign an academic event outside your department or school scope.'
+        cur.department_id,
+        'Forbidden: Academic event is outside your department or school scope.'
       );
+    }
+    if (requestedBody && (requestedBody.departmentId !== undefined || requestedBody.department_id !== undefined)) {
+      const nextDept = normalizeEventDepartment(requestedBody.departmentId ?? requestedBody.department_id);
+      if (nextDept) {
+        await assertDepartmentScope(
+          reqUser,
+          nextDept,
+          'Forbidden: Cannot reassign an academic event outside your department or school scope.'
+        );
+      }
     }
   }
   return cur;
@@ -145,7 +141,7 @@ router.post('/', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 
 });
 
 // PATCH /api/v1/events/:id/status
-router.patch('/:id/status', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN']), async (req, res) => {
+router.patch('/:id/status', requireAuth, requireRole(['SUPER_ADMIN', 'DEAN', 'DEPT_ADMIN', 'COORDINATOR']), async (req, res) => {
   try {
     await assertExistingEventScope(req.user, req.params.id);
     const { status } = req.body;
