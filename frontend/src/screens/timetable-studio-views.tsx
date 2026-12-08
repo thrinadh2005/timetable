@@ -1531,7 +1531,7 @@ export function LiveTimetableStudioView({
     }))
   }, [facultyTimetableRes.data, selectedStaffId, department])
 
-  // Department classrooms, seminar halls & rooms directory for Classroom Timetable mode
+  // Campus classrooms, seminar halls & rooms directory (supports cross-branch & multi-semester room allocation)
   const roomsListRes = useLiveResource<{
     data?: {
       facilities?: Array<{
@@ -1541,19 +1541,82 @@ export function LiveTimetableStudioView({
         facility_type?: string
         capacity?: number
         department_id?: string
+        equipment_details?: string
+        assigned_sections?: Array<{
+          section_id: string
+          department_id: string
+          semester_id: string
+          semester_number?: number
+          section_name: string
+        }>
       }>
     }
   }>(
     studioMode === 'classroom' || (studioMode === 'section' && canEdit)
-      ? `/api/v1/availability?department=${encodeURIComponent(department)}`
+      ? '/api/v1/availability?facilityType=ALL'
       : null
   )
 
-  const classroomList = useMemo(() => {
+  const { classroomList, deptPrimaryRooms, otherCampusRooms } = useMemo(() => {
     const all = roomsListRes.data?.data?.facilities || []
     const nonLab = all.filter((f) => String(f.facility_type || '').toUpperCase() !== 'LABORATORY')
-    return nonLab.length > 0 ? nonLab : all
-  }, [roomsListRes.data])
+    const pool = nonLab.length > 0 ? nonLab : all
+    const isPriorityRoom = (f: typeof pool[number]) => {
+      const owner = String(f.department_id || '').toUpperCase()
+      const notes = String(f.equipment_details || '').toUpperCase()
+      if (owner === department) return true
+      if (notes.includes(department)) return true
+      if (department === 'AIDS' && owner === 'AIML') return true
+      if (department === 'CYBER' && (owner === 'CSE' || owner === 'IT')) return true
+      if (department === 'IT' && String(f.room_number || '').toUpperCase() === '6-S-10') return true
+      return false
+    }
+    const primary = pool
+      .filter(isPriorityRoom)
+      .sort((a, b) => String(a.room_number || a.room_id).localeCompare(String(b.room_number || b.room_id)))
+    const others = pool
+      .filter((f) => !isPriorityRoom(f))
+      .sort((a, b) =>
+        `${a.department_id || ''}-${a.room_number || a.room_id}`.localeCompare(
+          `${b.department_id || ''}-${b.room_number || b.room_id}`
+        )
+      )
+    return {
+      classroomList: [...primary, ...others],
+      deptPrimaryRooms: primary,
+      otherCampusRooms: others,
+    }
+  }, [roomsListRes.data, department])
+
+  const renderRoomOptions = (includeType: boolean) => {
+    const fmt = (r: typeof classroomList[number], prefix = '') => {
+      const allocs = (r.assigned_sections || [])
+        .map((s) => `${s.department_id} S${s.semester_number || s.semester_id.replace('SEM_', '')}-${s.section_name}`)
+        .join(', ')
+      const base = includeType
+        ? `${r.room_number || r.name || r.room_id} · ${String(r.facility_type || 'CLASSROOM').replaceAll('_', ' ')} (${r.capacity || 66} seats)`
+        : `${r.room_number || r.room_id} (${r.capacity || 66})`
+      return `${prefix}${base}${allocs ? ` · ${includeType ? `[${allocs}]` : allocs}` : ''}`
+    }
+    return (
+      <>
+        {deptPrimaryRooms.length > 0 && (
+          <optgroup label={`${department} & Shared Rooms`}>
+            {deptPrimaryRooms.map((r) => (
+              <option key={r.room_id} value={r.room_id}>{fmt(r)}</option>
+            ))}
+          </optgroup>
+        )}
+        {otherCampusRooms.length > 0 && (
+          <optgroup label="Other Campus Blocks (Shared / Cross-Semester)">
+            {otherCampusRooms.map((r) => (
+              <option key={r.room_id} value={r.room_id}>{fmt(r, `[${r.department_id || 'CAMPUS'}] `)}</option>
+            ))}
+          </optgroup>
+        )}
+      </>
+    )
+  }
 
   useEffect(() => {
     if (studioMode !== 'classroom') return
@@ -1736,14 +1799,10 @@ export function LiveTimetableStudioView({
                           window.dispatchEvent(new CustomEvent('gmritdu:toast', { detail: { message: err?.message || 'Unable to assign room', type: 'error' } }))
                         }
                       }}
-                      className="h-9 max-w-[190px] rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                      className="h-9 max-w-[230px] rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
                     >
                       <option value="">Unassigned Room</option>
-                      {classroomList.map((r) => (
-                        <option key={r.room_id} value={r.room_id}>
-                          {r.room_number || r.room_id} {r.capacity ? `(${r.capacity})` : ''}
-                        </option>
-                      ))}
+                      {renderRoomOptions(false)}
                     </select>
                   </label>
                 )}
@@ -1809,18 +1868,21 @@ export function LiveTimetableStudioView({
                 aria-label="Select assigned classroom or hall timetable"
                 value={selectedRoomId}
                 onChange={(e) => setSelectedRoomId(e.target.value)}
-                className="h-9 min-w-[260px] rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
+                className="h-9 min-w-[280px] rounded-lg border border-[#d6dfde] dark:border-[#124349] bg-white dark:bg-[#072a2f] px-2.5 text-xs font-semibold text-[#003135] dark:text-[#55d6dc] outline-none"
               >
                 {classroomList.length === 0 ? (
-                  <option value="">No classrooms found in {department}</option>
+                  <option value="">No classrooms found</option>
                 ) : (
-                  classroomList.map((r) => (
-                    <option key={r.room_id} value={r.room_id}>
-                      {r.room_number || r.name || r.room_id} · {String(r.facility_type || 'CLASSROOM').replaceAll('_', ' ')} ({r.capacity || 70} seats)
-                    </option>
-                  ))
+                  renderRoomOptions(true)
                 )}
               </select>
+              {activeClassroom && (
+                <span className="text-[11px] text-[#526164] dark:text-[#8ea5a3]">
+                  {(activeClassroom.assigned_sections || []).length > 0
+                    ? `Assigned sections: ${(activeClassroom.assigned_sections || []).map((s) => `${s.department_id} Sem ${s.semester_number || s.semester_id.replace('SEM_', '')} Sec ${s.section_name}`).join(' · ')}`
+                    : 'Not yet locked as a Home Room for any section'}
+                </span>
+              )}
             </div>
 
             {canEdit && selectedRoomId && (

@@ -1,71 +1,20 @@
 ﻿block,floor,ref_no,room_number,room_number_short,room_or_lab_name,room_category,owning_department,length_ft,width_ft,area_sqm,observed_capacity_or_stations,equipment_or_notes,source
-Block I,Ground Floor,1,1-G-01,1G01,Seminar hall,Seminar Hall,IT,32,21,62,NOT_PUBLISHED,Ground floor plan: 9.75 x 6.40 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
 Block I,Ground Floor,3,,,Unix Lab,Laboratory,IT,32,21,62,NOT_PUBLISHED,Ground floor plan: 9.75 x 6.40 m,GMRIT_Buildings_certificate.pdf
 Block I,Ground Floor,4,,,NT Lab (Windows NT Lab),Laboratory,IT,43,36,144,NOT_PUBLISHED,Ground floor plan: 13.00 x 10.97 m,GMRIT_Buildings_certificate.pdf
-Block I,Ground Floor,5,,,Server Room,Server Room,COMMON,24,18,40,NOT_PUBLISHED,Ground floor plan: 5.45 x 7.15 m,GMRIT_Buildings_certificate.pdf
 Block I,Ground Floor,6,,,Language Lab (E-Learning/Language Lab),Laboratory,BS & H,35,28,88,NOT_PUBLISHED,Ground floor plan: 10.47 x 8.4 m,GMRIT_Buildings_certificate.pdf
 Block I,Ground Floor,8,,,Interactive Lab,Laboratory,IT,43,36,144,NOT_PUBLISHED,Ground floor plan: 10.97 x 13.00 m,GMRIT_Buildings_certificate.pdf
-Block I,First Floor,12,,,A Dean (A) Room / Dean Academics,Admin/Office,Central,20,20,37,,First floor plan: Dean Academics 4.49 x 4.25 m,GMRIT_Buildings_certificate.pdf
-Block I,First Floor,15,,,3D Specialization Lab,Laboratory,CSE,32,21,62,NOT_PUBLISHED,First floor plan: 9.75 x 6.40 m,GMRIT_Buildings_certificate.pdf
-Block I,First Floor,18,,,Principal Office,Admin/Office,Central,61,43,244,,First floor plan,GMRIT_Buildings_certificate.pdf
-Block I,First Floor,19,1-F-09,1F09,Programming Lab,Laboratory,CSE,43,36,144,NOT_PUBLISHED,First floor plan: 10.97 x 13.00 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block I,First Floor,20,Pool: 1-F-11,Pool: 1F11,Class Room / Dept. Library,Class Room / Dept. Library,IT,32,21,62,NOT_PUBLISHED,First floor plan: 6.40 x 9.75 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block I,First Floor,22,Pool: 1-F-11,Pool: 1F11,Class Room-1,Class Room,IT,32,21,62,NOT_PUBLISHED,First floor plan: 6.40 x 9.75 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block I,Second Floor,23,,,IT HOD Room,HOD Room,IT,20,20,37,,Second floor plan: 4.49 x 4.25 m,GMRIT_Buildings_certificate.pdf
-Block I,Second Floor,31,Pool: 1-S-11 / 1-S-12,Pool: 1S11 / 1S12,Class Room-2,Class Room,IT,32,21,62,NOT_PUBLISHED,Second floor plan: 6.40 x 9.75 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block I,Second Floor,33,Pool: 1-S-11 / 1-S-12,Pool: 1S11 / 1S12,Class Room-3,Class Room,IT,32,21,62,NOT_PUBLISHED,Second floor plan: 6.40 x 9.75 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block I,Second Floor,26-30,,,Examination Section (5 rooms),Exam Section,Central,32-43,21-36,416 (sum),,"Rooms 26,27,29,30 (62+144+70+70+70)",GMRIT_Buildings_certificate.pdf
 Block II,Ground Floor,1,,,Machine Tool Lab,Laboratory,Mechanical,100,30,279,NOT_PUBLISHED,Ground floor plan: 9.15 x 30.50 m,GMRIT_Buildings_certificate.pdf
 Block II,Ground Floor,2,,,Heat Transfer lab / ICS LAB,Laboratory,Mechanical,50,30,140,NOT_PUBLISHED,Ground floor plan: 15.10 x 9.15 m,GMRIT_Buildings_certificate.pdf
 Block II,Ground Floor,3,,,FM & HM Lab (Fluid Mechanics Lab),Laboratory,Mechanical,75,30,209,NOT_PUBLISHED,Ground floor plan: 22.70 x 9.15 m,GMRIT_Buildings_certificate.pdf
-Block II,Ground Floor,4,2-G-08,2G08,Class room-1 (GF),Class Room,Mechanical,12,30,33,NOT_PUBLISHED,Ground floor plan: 9.15 x 3.65 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
 Block II,Ground Floor,5,,,Metallurgy/Dynamics lab,Laboratory,Mechanical,37,30,103,NOT_PUBLISHED,Ground floor plan: 9.15 x 11.20 m,GMRIT_Buildings_certificate.pdf
 Block II,Ground Floor,6,,,Mechatronics and CAM Lab,Laboratory,Mechanical,25,30,70,NOT_PUBLISHED,Ground floor plan: 9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf
 Block II,Ground Floor,7,,,Metrology lab,Laboratory,Mechanical,25,30,70,NOT_PUBLISHED,Ground floor plan: 9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf
-Block II,First Floor,8,Pool: 2-F-01 / 2-F-02 / 2-F-03 / 2-F-10 / 2-F-12 (Seminar Hall: 2-F-11),Pool: 2F01 / 2F02 / 2F03 / 2F10 / 2F12 (2F11),Class Room 1 (CL-1),Class Room,Mechanical,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,First Floor,9,Pool: 2-F-01 / 2-F-02 / 2-F-03 / 2-F-10 / 2-F-12 (Seminar Hall: 2-F-11),Pool: 2F01 / 2F02 / 2F03 / 2F10 / 2F12 (2F11),Class Room 2 (CL-2),Class Room,Mechanical,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,First Floor,10,Pool: 2-F-01 / 2-F-02 / 2-F-03 / 2-F-10 / 2-F-12 (Seminar Hall: 2-F-11),Pool: 2F01 / 2F02 / 2F03 / 2F10 / 2F12 (2F11),Class Room 3 (CL-3),Class Room,Mechanical,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,First Floor,12,Pool: 2-F-01 / 2-F-02 / 2-F-03 / 2-F-10 / 2-F-12 (Seminar Hall: 2-F-11),Pool: 2F01 / 2F02 / 2F03 / 2F10 / 2F12 (2F11),DEPT Library/PG Class Room,PG Class Room / Dept. Library,Mechanical,12,30,33,NOT_PUBLISHED,9.15 x 3.60 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,First Floor,13,,,Dept. office/HOD Room,HOD Room,Mechanical,25,30,70,,7.40 x 9.15 m,GMRIT_Buildings_certificate.pdf
 Block II,First Floor,15,,,CAD Lab,Laboratory,Mechanical,52,30,145,NOT_PUBLISHED,15.10 x 9.15 m,GMRIT_Buildings_certificate.pdf
-Block II,First Floor,18,Pool: 2-F-01 / 2-F-02 / 2-F-03 / 2-F-10 / 2-F-12 (Seminar Hall: 2-F-11),Pool: 2F01 / 2F02 / 2F03 / 2F10 / 2F12 (2F11),Class Room 4 (CL-4),Class Room,Mechanical,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,First Floor,19,Pool: 2-F-01 / 2-F-02 / 2-F-03 / 2-F-10 / 2-F-12 (Seminar Hall: 2-F-11),Pool: 2F01 / 2F02 / 2F03 / 2F10 / 2F12 (2F11),Class Room 5 (CL-5),Class Room,Mechanical,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,First Floor,20,Pool: 2-F-01 / 2-F-02 / 2-F-03 / 2-F-10 / 2-F-12 (Seminar Hall: 2-F-11),Pool: 2F01 / 2F02 / 2F03 / 2F10 / 2F12 (2F11),Class Room 6 (CL-6),Class Room,Mechanical,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,Second Floor,21,Pool: 2-S-01 / 2-S-02 / 2-S-03 / 2-S-08 / 2-S-11 (2020 CRE Lab: 2-S-10),Pool: 2S01 / 2S02 / 2S03 / 2S08 / 2S11,Class Room 7 (CL-1 on SF plan),Class Room,Mechanical,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,Second Floor,22,Pool: 2-S-01 / 2-S-02 / 2-S-03 / 2-S-08 / 2-S-11 (2020 CRE Lab: 2-S-10),Pool: 2S01 / 2S02 / 2S03 / 2S08 / 2S11,Class Room 8 (CL-2 on SF plan),Class Room,Mechanical,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,Second Floor,23,Pool: 2-S-01 / 2-S-02 / 2-S-03 / 2-S-08 / 2-S-11 (2020 CRE Lab: 2-S-10),Pool: 2S01 / 2S02 / 2S03 / 2S08 / 2S11,Class Room 9 (CL-3 on SF plan),Class Room,Mechanical,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,Second Floor,25,,,Dept. office/HOD Room,HOD Room,AIML,25,30,70,,7.40 x 9.15 m,GMRIT_Buildings_certificate.pdf
 Block II,Second Floor,26,,,3D Experience Lab / Computer Lab (2 rooms on SF plan),Laboratory,AIML,47,30,131,NOT_PUBLISHED,SF plan shows two computer labs (67+64=131 sqm),GMRIT_Buildings_certificate.pdf
-Block II,Second Floor,28,Pool: 2-S-01 / 2-S-02 / 2-S-03 / 2-S-08 / 2-S-11 (2020 CRE Lab: 2-S-10),Pool: 2S01 / 2S02 / 2S03 / 2S08 / 2S11,Class Room 10 (CL-4 on SF plan),Class Room,AIML,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,Second Floor,29,Pool: 2-S-01 / 2-S-02 / 2-S-03 / 2-S-08 / 2-S-11 (2020 CRE Lab: 2-S-10),Pool: 2S01 / 2S02 / 2S03 / 2S08 / 2S11,Class Room 11 (CL-5 on SF plan),Class Room,AIML,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,Second Floor,30,Pool: 2-S-01 / 2-S-02 / 2-S-03 / 2-S-08 / 2-S-11 (2020 CRE Lab: 2-S-10),Pool: 2S01 / 2S02 / 2S03 / 2S08 / 2S11,Class Room 12 (CL-6 on SF plan),Class Room,AIML,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block II,Second Floor,31,Pool: 2-S-01 / 2-S-02 / 2-S-03 / 2-S-08 / 2-S-11 (2020 CRE Lab: 2-S-10),Pool: 2S01 / 2S02 / 2S03 / 2S08 / 2S11,Class Room 13 (CL-7 on SF plan),Class Room,AIML,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
 Block II,Second Floor,32,,,DEPT Library,Dept. Library,AIML,12,30,33,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
-Block III,Ground Floor,1,,,Ele. Machines Lab (Electrical Machines Lab),Laboratory,EEE,100,30,279,NOT_PUBLISHED,9.15 x 30.50 m,GMRIT_Buildings_certificate.pdf
-Block III,Ground Floor,2,,,EEE PID LAB,Laboratory,EEE,37,30,103,NOT_PUBLISHED,11.30 x 9.15 m,GMRIT_Buildings_certificate.pdf
-Block III,Ground Floor,3,,,PS LAB-1 (Power Systems Lab),Laboratory,EEE,43,30,120,NOT_PUBLISHED,13.15 x 9.15 m,GMRIT_Buildings_certificate.pdf
 Block III,Ground Floor,4,,,Drawing Hall,Drawing Hall,CIVIL (CE),43,30,120,NOT_PUBLISHED,13.15 x 9.15 m,GMRIT_Buildings_certificate.pdf
-Block III,Ground Floor,6,Pool: 3-G-04 / 3-G-07 / 3-G-08,Pool: 3G04 / 3G07 / 3G08,Class Room 1,Class Room,CIVIL,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,Ground Floor,7,Pool: 3-G-04 / 3-G-07 / 3-G-08,Pool: 3G04 / 3G07 / 3G08,Class Room 2,Class Room,CIVIL,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,Ground Floor,8,Pool: 3-G-04 / 3-G-07 / 3-G-08,Pool: 3G04 / 3G07 / 3G08,Class Room 3,Class Room,CIVIL,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,Ground Floor,9,Pool: 3-G-04 / 3-G-07 / 3-G-08,Pool: 3G04 / 3G07 / 3G08,Class Room 4,Class Room,CIVIL,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,First Floor,10,Pool: 3-F-01 / 3-F-02 / 3-F-03,Pool: 3F01 / 3F02 / 3F03,Class Room 1 (FF),Class Room,CIVIL,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,First Floor,11,Pool: 3-F-01 / 3-F-02 / 3-F-03,Pool: 3F01 / 3F02 / 3F03,Class Room 2 (FF),Class Room,CIVIL,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,First Floor,12,Pool: 3-F-01 / 3-F-02 / 3-F-03,Pool: 3F01 / 3F02 / 3F03,Class Room 3 (FF),Class Room,CIVIL,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,First Floor,15,,,Dept. office/HOD Room,HOD Room,CIVIL,25,30,70,,7.40 x 9.15 m,GMRIT_Buildings_certificate.pdf
-Block III,First Floor,17,Pool: 3-F-01 / 3-F-02 / 3-F-03,Pool: 3F01 / 3F02 / 3F03,PG Class room/Research Room,PG Class Room,CIVIL,12,30,33,NOT_PUBLISHED,3.60 x 9.15 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
 Block III,First Floor,19,,,CAAD Lab (CAD Lab),Laboratory,CIVIL,38,30,106,NOT_PUBLISHED,11.65 x 9.15 m,GMRIT_Buildings_certificate.pdf
-Block III,First Floor,20,,,SIMULATION LAB,Laboratory,EEE,43,30,120,80 Nos (shown on FF plan),9.15 x 12.60 m; plan labels 80 Nos,GMRIT_Buildings_certificate.pdf
-Block III,First Floor,21,3-F-10,3F10,SEMINAR HALL,Seminar Hall,CIVIL,50,30,140,NOT_PUBLISHED,9.15 x 15.15 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,Second Floor,22,Pool: 3-S-01 / 3-S-02 / 3-S-03 / 3-S-07 / 3-S-10 / 3-S-11 / 3-S-12,Pool: 3S01 / 3S02 / 3S03 / 3S07 / 3S10 / 3S11 / 3S12,Class Room 5,Class Room,EEE,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,Second Floor,23,Pool: 3-S-01 / 3-S-02 / 3-S-03 / 3-S-07 / 3-S-10 / 3-S-11 / 3-S-12,Pool: 3S01 / 3S02 / 3S03 / 3S07 / 3S10 / 3S11 / 3S12,Class Room 6,Class Room,EEE,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,Second Floor,24,Pool: 3-S-01 / 3-S-02 / 3-S-03 / 3-S-07 / 3-S-10 / 3-S-11 / 3-S-12,Pool: 3S01 / 3S02 / 3S03 / 3S07 / 3S10 / 3S11 / 3S12,Class Room 7,Class Room,EEE,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,Second Floor,26,,,Dept. office/HOD Room,HOD Room,EEE,25,30,70,,7.40 x 9.15 m,GMRIT_Buildings_certificate.pdf
-Block III,Second Floor,28,Pool: 3-S-01 / 3-S-02 / 3-S-03 / 3-S-07 / 3-S-10 / 3-S-11 / 3-S-12,Pool: 3S01 / 3S02 / 3S03 / 3S07 / 3S10 / 3S11 / 3S12,Class Room 8,Class Room,EEE,23,30,64,NOT_PUBLISHED,7.10 x 9.15 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
 Block III,Second Floor,30,,,Computer Lab,Laboratory,EEE,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf
-Block III,Second Floor,31,Pool: 3-S-01 / 3-S-02 / 3-S-03 / 3-S-07 / 3-S-10 / 3-S-11 / 3-S-12,Pool: 3S01 / 3S02 / 3S03 / 3S07 / 3S10 / 3S11 / 3S12,Class Room (SF-1),Class Room,EEE,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,Second Floor,32,Pool: 3-S-01 / 3-S-02 / 3-S-03 / 3-S-07 / 3-S-10 / 3-S-11 / 3-S-12,Pool: 3S01 / 3S02 / 3S03 / 3S07 / 3S10 / 3S11 / 3S12,Class Room (SF-2),Class Room,EEE,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block III,Second Floor,33,Pool: 3-S-01 / 3-S-02 / 3-S-03 / 3-S-07 / 3-S-10 / 3-S-11 / 3-S-12,Pool: 3S01 / 3S02 / 3S03 / 3S07 / 3S10 / 3S11 / 3S12,Class Room (SF-3),Class Room,EEE,25,30,70,NOT_PUBLISHED,9.15 x 7.45 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
 Block IV,Ground Floor,1,,,Board Room - 1,Board Room,Central,37,30,103,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Block IV,Ground Floor,2,,,Board Room - 2,Board Room,Central,37,30,103,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Block IV,Ground Floor,7,,,Auditorium A/c (+ Balcony ref 16: 173 sqm),Auditorium,Central,72,62,415 (+173 balcony),264 seats,"infrastructure.php: 264 seating, 17000W audio, AC",GMRIT_Buildings_certificate.pdf + infrastructure.php
@@ -74,75 +23,11 @@ Block IV,First Floor,14,,,PG Class Room,PG Class Room,CIVIL,23,15,32,NOT_PUBLISH
 Block IV,First Floor,15,,,DEPT Library,Dept. Library,CIVIL,22,15,31,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Block IV,Second Floor,22,,,EEE- Library & M.Tech (PG Class Room),PG Class Room / Dept. Library,EEE,14,30,39,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Block IV,Second Floor,23,,,Seminar Hall,Seminar Hall,EEE,50,36,167,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
-Block V,Ground Floor,1,,,BS & H Office,Admin/Office,BS & H,19,14,25,,,GMRIT_Buildings_certificate.pdf
-Block V,Ground Floor,2,Pool: 5-G-03..5-G-07 & 5-G-12..5-G-16 (10 BS&H classrooms),Pool: 5G03..5G07 & 5G12..5G16,Class Room 1,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Ground Floor,3,Pool: 5-G-03..5-G-07 & 5-G-12..5-G-16 (10 BS&H classrooms),Pool: 5G03..5G07 & 5G12..5G16,Class Room 2,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Ground Floor,4,Pool: 5-G-03..5-G-07 & 5-G-12..5-G-16 (10 BS&H classrooms),Pool: 5G03..5G07 & 5G12..5G16,Class Room 3,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Ground Floor,5,Pool: 5-G-03..5-G-07 & 5-G-12..5-G-16 (10 BS&H classrooms),Pool: 5G03..5G07 & 5G12..5G16,Class Room 4,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Ground Floor,6,Pool: 5-G-03..5-G-07 & 5-G-12..5-G-16 (10 BS&H classrooms),Pool: 5G03..5G07 & 5G12..5G16,Class Room 5,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
 Block V,Ground Floor,11,5-G-09,5G09,Central computing centre (Computer Lab),Laboratory,BS & H / Central,24,55,123,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
 Block V,Ground Floor,12,5-G-08,5G08,Seminar hall/e-class room,Seminar Hall / E-Class Room,CSE,35,32,104,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Ground Floor,13,Pool: 5-G-03..5-G-07 & 5-G-12..5-G-16 (10 BS&H classrooms),Pool: 5G03..5G07 & 5G12..5G16,Class Room 6,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Ground Floor,14,Pool: 5-G-03..5-G-07 & 5-G-12..5-G-16 (10 BS&H classrooms),Pool: 5G03..5G07 & 5G12..5G16,Class Room 7,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Ground Floor,15,Pool: 5-G-03..5-G-07 & 5-G-12..5-G-16 (10 BS&H classrooms),Pool: 5G03..5G07 & 5G12..5G16,Class Room 8,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Ground Floor,16,Pool: 5-G-03..5-G-07 & 5-G-12..5-G-16 (10 BS&H classrooms),Pool: 5G03..5G07 & 5G12..5G16,Class Room 9,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Ground Floor,17,Pool: 5-G-03..5-G-07 & 5-G-12..5-G-16 (10 BS&H classrooms),Pool: 5G03..5G07 & 5G12..5G16,Class Room 10,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,First Floor,20,,,Data Analytic Lab,Laboratory,CSE,55,30,153,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
-Block V,First Floor,21,Pool: 5-F-01..5-F-03 (CSE) & 5-F-10..5-F-14 (BS&H),Pool: 5F01..5F03 & 5F10..5F14,Class Room 11,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,First Floor,22,Pool: 5-F-01..5-F-03 (CSE) & 5-F-10..5-F-14 (BS&H),Pool: 5F01..5F03 & 5F10..5F14,Class Room 12,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,First Floor,23,Pool: 5-F-01..5-F-03 (CSE) & 5-F-10..5-F-14 (BS&H),Pool: 5F01..5F03 & 5F10..5F14,Class Room 13,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,First Floor,24,Pool: 5-F-01..5-F-03 (CSE) & 5-F-10..5-F-14 (BS&H),Pool: 5F01..5F03 & 5F10..5F14,Class Room 14,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,First Floor,25,Pool: 5-F-01..5-F-03 (CSE) & 5-F-10..5-F-14 (BS&H),Pool: 5F01..5F03 & 5F10..5F14,Class Room 15,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,First Floor,30,5-F-15,5F15,Drawing hall,Drawing Hall,CSE,55,24,123,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,First Floor,31,,,CA Lab (Computer Lab),Laboratory,CSE,35,32,104,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
-Block V,First Floor,32,,,Networks Lab,Laboratory,CSE,23,32,68,47 (TOTAL 47 Nos on FF plan),,GMRIT_Buildings_certificate.pdf
 Block V,First Floor,33,,,IoT Lab,Laboratory,CSE,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
-Block V,First Floor,34,Pool: 5-F-01..5-F-03 (CSE) & 5-F-10..5-F-14 (BS&H),Pool: 5F01..5F03 & 5F10..5F14,Class Room 1 (CSE FF),Class Room,CSE,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,First Floor,35,Pool: 5-F-01..5-F-03 (CSE) & 5-F-10..5-F-14 (BS&H),Pool: 5F01..5F03 & 5F10..5F14,Class Room 16,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,First Floor,36,Pool: 5-F-01..5-F-03 (CSE) & 5-F-10..5-F-14 (BS&H),Pool: 5F01..5F03 & 5F10..5F14,Class Room 17,Class Room,BS & H,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
 Block V,Second Floor,39,5-S-14,5S14,Seminar hall,Seminar Hall,Central,71,30,198,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Second Floor,40,Pool: 5-S-02..5-S-04 & 5-S-10..5-S-12 (6 CSE classrooms),Pool: 5S02..5S04 & 5S10..5S12,Class Room (SF-1),Class Room,CSE,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Second Floor,41,,,Dept. Library,Dept. Library,CSE,22,32,65,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
-Block V,Second Floor,42,Pool: 5-S-02..5-S-04 & 5-S-10..5-S-12 (6 CSE classrooms),Pool: 5S02..5S04 & 5S10..5S12,Class Room 4,Class Room,CSE,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Second Floor,43,Pool: 5-S-02..5-S-04 & 5-S-10..5-S-12 (6 CSE classrooms),Pool: 5S02..5S04 & 5S10..5S12,Class Room 5,Class Room,CSE,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Second Floor,44,Pool: 5-S-02..5-S-04 & 5-S-10..5-S-12 (6 CSE classrooms),Pool: 5S02..5S04 & 5S10..5S12,Class Room 6,Class Room,CSE,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Second Floor,45,Pool: 5-S-02..5-S-04 & 5-S-10..5-S-12 (6 CSE classrooms),Pool: 5S02..5S04 & 5S10..5S12,Class Room 7,Class Room,CSE,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Second Floor,48,,,CSE Dept Office/HoD Room,HOD Room,CSE,22,24,49,,,GMRIT_Buildings_certificate.pdf
-Block V,Second Floor,49,5-S-06,5S06,Project Lab,Laboratory,CSE,32,24,71,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Second Floor,52,Pool: 5-S-02..5-S-04 & 5-S-10..5-S-12 (6 CSE classrooms),Pool: 5S02..5S04 & 5S10..5S12,Class Room 8,Class Room,CSE,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Second Floor,53,Pool: 5-S-02..5-S-04 & 5-S-10..5-S-12 (6 CSE classrooms),Pool: 5S02..5S04 & 5S10..5S12,Class Room 9,Class Room,CSE,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block V,Second Floor,54,Pool: 5-S-02..5-S-04 & 5-S-10..5-S-12 (6 CSE classrooms),Pool: 5S02..5S04 & 5S10..5S12,Class Room 10,Class Room,CSE,23,32,68,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,Ground Floor,1,,,Office Room & HoD Room,Admin/HOD Room,ECE,14+13,22+15,28+18,,,GMRIT_Buildings_certificate.pdf
-Block VI,Ground Floor,2,,,DSP Lab,Laboratory,ECE,51,30,142,NOT_PUBLISHED,15520 x 9150 mm,GMRIT_Buildings_certificate.pdf
-Block VI,Ground Floor,4,,,Microprocessor Lab,Laboratory,ECE,38,30,107,NOT_PUBLISHED,11840 x 9150 mm,GMRIT_Buildings_certificate.pdf
-Block VI,Ground Floor,7,,,EDC Lab,Laboratory,ECE,49,25,115,NOT_PUBLISHED,14800 x 7720 mm,GMRIT_Buildings_certificate.pdf
-Block VI,Ground Floor,10,,,Microwave Lab,Laboratory,ECE,25,30,70,NOT_PUBLISHED,7620 x 9260 mm,GMRIT_Buildings_certificate.pdf
-Block VI,Ground Floor,11,,,PDC Lab,Laboratory,ECE,36,30,101,NOT_PUBLISHED,10950 x 9260 mm,GMRIT_Buildings_certificate.pdf
-Block VI,Ground Floor,12,,,ECE PROJECT Lab,Laboratory,ECE,25,30,70,NOT_PUBLISHED,7620 x 9260 mm,GMRIT_Buildings_certificate.pdf
-Block VI,First Floor,14,Pool: 6-F-01 / 6-F-03..6-F-05 / 6-F-08 / 6-F-12 / 6-F-13,Pool: 6F01 / 6F03..6F05 / 6F08 / 6F12 / 6F13,Dept. Library/PG Class Room,PG Class Room / Dept. Library,ECE,15,30,42,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,First Floor,15,Pool: 6-F-01 / 6-F-03..6-F-05 / 6-F-08 / 6-F-12 / 6-F-13,Pool: 6F01 / 6F03..6F05 / 6F08 / 6F12 / 6F13,Class room 1,Class Room,ECE,28,30,78,NOT_PUBLISHED,8000 x 9760 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,First Floor,16,Pool: 6-F-01 / 6-F-03..6-F-05 / 6-F-08 / 6-F-12 / 6-F-13,Pool: 6F01 / 6F03..6F05 / 6F08 / 6F12 / 6F13,Class room 2,Class Room,ECE,25,30,70,NOT_PUBLISHED,7620 x 9150 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,First Floor,17,Pool: 6-F-01 / 6-F-03..6-F-05 / 6-F-08 / 6-F-12 / 6-F-13,Pool: 6F01 / 6F03..6F05 / 6F08 / 6F12 / 6F13,Class room 3,Class Room,ECE,25,30,70,NOT_PUBLISHED,7620 x 9150 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,First Floor,19,6-F-11,6F11,E CAD Lab,Laboratory,ECE,51,30,142,NOT_PUBLISHED,15480 x 9150 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,First Floor,23,Pool: 6-F-01 / 6-F-03..6-F-05 / 6-F-08 / 6-F-12 / 6-F-13,Pool: 6F01 / 6F03..6F05 / 6F08 / 6F12 / 6F13,Class Room (FF-4),Class Room,ECE,14,25,33,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,First Floor,25,Pool: 6-F-01 / 6-F-03..6-F-05 / 6-F-08 / 6-F-12 / 6-F-13,Pool: 6F01 / 6F03..6F05 / 6F08 / 6F12 / 6F13,PG Class Room,PG Class Room,ECE,15,30,42,NOT_PUBLISHED,8000 x 4570 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,First Floor,26,,,AC/DC Lab (Analog & Digital Communications Lab),Laboratory,ECE,46,30,128,NOT_PUBLISHED,13830 x 9260 mm,GMRIT_Buildings_certificate.pdf
-Block VI,First Floor,27,Pool: 6-F-01 / 6-F-03..6-F-05 / 6-F-08 / 6-F-12 / 6-F-13,Pool: 6F01 / 6F03..6F05 / 6F08 / 6F12 / 6F13,Class room 5,Class Room,ECE,23,30,64,NOT_PUBLISHED,7020 x 9260 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,First Floor,28,Pool: 6-F-01 / 6-F-03..6-F-05 / 6-F-08 / 6-F-12 / 6-F-13,Pool: 6F01 / 6F03..6F05 / 6F08 / 6F12 / 6F13,Class room 6,Class Room,ECE,25,30,70,NOT_PUBLISHED,7620 x 9260 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,First Floor,29,Pool: 6-F-01 / 6-F-03..6-F-05 / 6-F-08 / 6-F-12 / 6-F-13,Pool: 6F01 / 6F03..6F05 / 6F08 / 6F12 / 6F13,Class room 7,Class Room,ECE,25,30,70,NOT_PUBLISHED,7620 x 9260 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,Second Floor,30,6-S-12,6S12,Seminar Hall,Seminar Hall,ECE,43,30,120,NOT_PUBLISHED,8000 x 14880 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,Second Floor,31,Pool: 6-S-01..6-S-04 & 6-S-07..6-S-11,Pool: 6S01..6S04 & 6S07..6S11,Class room 8,Class Room,ECE,25,30,70,NOT_PUBLISHED,7620 x 9150 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,Second Floor,32,Pool: 6-S-01..6-S-04 & 6-S-07..6-S-11,Pool: 6S01..6S04 & 6S07..6S11,Class room 9,Class Room,ECE,25,30,70,NOT_PUBLISHED,7620 x 9150 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,Second Floor,34,Pool: 6-S-01..6-S-04 & 6-S-07..6-S-11,Pool: 6S01..6S04 & 6S07..6S11,PG Class Room,PG Class Room,ECE,25,30,70,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,Second Floor,35,Pool: 6-S-01..6-S-04 & 6-S-07..6-S-11,Pool: 6S01..6S04 & 6S07..6S11,Class room 10,Class Room,ECE,25,30,70,NOT_PUBLISHED,7620 x 9150 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,Second Floor,36,Pool: 6-S-01..6-S-04 & 6-S-07..6-S-11,Pool: 6S01..6S04 & 6S07..6S11,Class Room (SF-A),Class Room,ECE,15,30,42,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,Second Floor,38,Pool: 6-S-01..6-S-04 & 6-S-07..6-S-11,Pool: 6S01..6S04 & 6S07..6S11,Class room 11,Class Room,ECE,26,25,60,NOT_PUBLISHED,7840 x 7660 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
 Block VI,Second Floor,39,,,Broad Casting Lab/CRS,Laboratory,ECE,26,25,60,NOT_PUBLISHED,7840 x 7660 mm,GMRIT_Buildings_certificate.pdf
-Block VI,Second Floor,40,,,Hod Office (SF),HOD Room,ECE,30,25,70,,7590 x 9260 mm,GMRIT_Buildings_certificate.pdf
-Block VI,Second Floor,42,Pool: 6-S-01..6-S-04 & 6-S-07..6-S-11,Pool: 6S01..6S04 & 6S07..6S11,Class Room (SF-B),Class Room,ECE,15,30,42,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,Second Floor,43,Pool: 6-S-01..6-S-04 & 6-S-07..6-S-11,Pool: 6S01..6S04 & 6S07..6S11,Class room 1 (SF),Class Room,ECE,25,30,70,NOT_PUBLISHED,7620 x 9150 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,Second Floor,44,Pool: 6-S-01..6-S-04 & 6-S-07..6-S-11,Pool: 6S01..6S04 & 6S07..6S11,Class room 2 (SF),Class Room,ECE,25,30,70,NOT_PUBLISHED,7620 x 9260 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
-Block VI,Second Floor,45,Pool: 6-S-01..6-S-04 & 6-S-07..6-S-11,Pool: 6S01..6S04 & 6S07..6S11,Class room 3 (SF),Class Room,ECE,25,30,70,NOT_PUBLISHED,7620 x 9260 mm,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
 Block VI,Ground/Open,52,,,Open Auditorium/Hall,Open Auditorium,ECE / Central,100,49,1367,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Workshop Complex I,Ground,1,,,Thermal Engg. Lab,Laboratory,Mechanical,58,42,227,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Workshop Complex I,Ground,2,,,Workshop & PT Lab,Laboratory / Workshop,Mechanical,116,42,453,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
@@ -151,11 +36,8 @@ Workshop Complex I,Ground,4,,,Engineering Geology Lab,Laboratory,CIVIL,39,42,152
 Workshop Complex I,Ground,5,,,Environmental Lab,Laboratory,CIVIL,39,32,116,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Workshop Complex I,Ground,6,,,Chemistry Lab,Laboratory,BS & H,58,32,173,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Workshop Complex II,Ground,1,,,Soil Mechanics Lab,Laboratory,CIVIL,39,32,116,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
-Workshop Complex II,Ground,2,,,Survey Stores,Lab Store,CIVIL,19,32,57,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Workshop Complex II,Ground,3,,,Transportation Lab,Laboratory,CIVIL,39,32,116,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Workshop Complex II,Ground,4,,,Concrete Technology Lab,Laboratory,CIVIL,39,32,116,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
-Workshop Complex II,Ground,5E,,,Power Electronics lab,Laboratory,MECH / EEE,23,43,90,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
-Workshop Complex II,Ground,6,,,Electrical Measurements Lab,Laboratory,EEE,23,43,90,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Workshop Complex II,Ground,7,,,Electronics Home Lab,Laboratory,MECH,23,43,90,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Workshop Complex II,Ground,8,,,Electrical Home Lab,Laboratory,MECH,27,43,108,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
 Workshop Complex II,Ground,9,,,Computer Based Training Lab,Laboratory,CSE,27,43,108,NOT_PUBLISHED,,GMRIT_Buildings_certificate.pdf
@@ -167,3 +49,92 @@ Research Center 3,Campus,-,,,Center for Nano Technology & Testing,Research Lab,R
 Research Center 4,Campus,-,,,Center for Renewable Energy & Aero Space Applications,Research Lab,EEE / Research,-,-,-,NOT_PUBLISHED,OPAL-RT Hardware-in-loop testing (60L),research-labs.php
 Research Center 5,Campus,-,,,Center for Advanced Computation & Engineering Simulations,Research Lab,ECE / CSE / MECH,-,-,-,NOT_PUBLISHED,"CADENCE (15L), MATLAB & SIMULINK (10L), Vivado Software (5L), FEA ANSYS (5L), 3D Modeling Software (5L)",research-labs.php
 Research Center 6,Campus,-,,,Center for CLSI and IOT,Research Lab,ECE / CSE,-,-,-,NOT_PUBLISHED,NI Rio Boards (20L),research-labs.php
+Block II,Ground Floor,4,2-G-08,2G08,Class room-1 (GF),Class Room,Mechanical,12,30,33,NOT_PUBLISHED,Ground floor plan: 9.15 x 3.65 m,GMRIT_Buildings_certificate.pdf; NAAC 4.1.1/4.1.3b
+Block V,Ground Floor,5021,5-G-16,5021,Lecture Hall 5-G-16,Class Room,BS & H,,,68,66,"ICT Projector, Green Board; Initial 1st-Year Allocation: Section G | Block-5 Lat 18.465604, Long 83.661301",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Ground Floor,5020,5-G-15,5020,Lecture Hall 5-G-15,Class Room,BS & H,,,68,66,"ICT Projector, Green Board; Initial 1st-Year Allocation: Section F | Block-5 Lat 18.465604, Long 83.661301",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Ground Floor,5019,5-G-14,5019,Lecture Hall 5-G-14,Class Room,BS & H,,,68,66,"ICT Projector, Green Board; Initial 1st-Year Allocation: Section E | Block-5 Lat 18.465604, Long 83.661301",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Ground Floor,GEO-04,5-G-13,,Lecture Hall 5-G-13,Class Room,BS & H,,,68,66,"ICT Projector, Green Board | Block-5 Lat 18.465371, Long 83.661399",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Ground Floor,GEO-05,5-G-12,,Lecture Hall 5-G-12,Class Room,BS & H,,,68,66,"ICT Projector, Green Board; Initial 1st-Year Allocation: Section K | Block-5 Lat 18.465370, Long 83.661410",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Ground Floor,5004,5-G-03,5004,Lecture Hall 5-G-03,Class Room,BS & H,,,68,66,"ICT Projector, Green Board; Initial 1st-Year Allocation: Section A | Block-5 Lat 18.465477, Long 83.661307",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,First Floor,GEO-07,5-F-01,,Lecture Hall 5-F-01,Class Room,BS & H,,,68,66,"ICT Projector, Green Board; Initial 1st-Year Allocation: Section C | Block-5 Lat 18.465477, Long 83.661307",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,First Floor,5120,5-F-14,5120,Lecture Hall 5-F-14,Class Room,BS & H,,,68,66,"ICT Projector, Green Board; Initial 1st-Year Allocation: Section M | Block-5 Lat 18.465477, Long 83.661307",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,First Floor,5118,5-F-12,5118,Lecture Hall 5-F-12,Class Room,BS & H,,,68,66,"ICT Projector, Green Board; Initial 1st-Year Allocation: Section O | Block-5 Lat 18.465377, Long 83.661377",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,First Floor,5117,5-F-11,5117,Lecture Hall 5-F-11,Class Room,BS & H,,,68,66,"ICT Projector, Green Board; Initial 1st-Year Allocation: Section N | Block-5 Lat 18.465450, Long 83.661496",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,First Floor,5116,5-F-10,5116,Lecture Hall 5-F-10,Class Room,BS & H,,,68,66,"ICT Projector, Green Board; Initial 1st-Year Allocation: Section P | Block-5 Lat 18.465447, Long 83.661490",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Ground Floor,3006,3-G-05,3006,Lecture Hall 3-G-05,Class Room,CIVIL,,,70,66,"ICT Projector, Motorized Screen, Green Board | Block-3 Lat 18.465281, Long 83.659569",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Ground Floor,3010,3-G-07,3010,Lecture Hall 3-G-07,Class Room,CIVIL,,,70,66,"ICT Projector, Motorized Screen, Green Board | Block-3 Lat 18.465365, Long 83.659468",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,First Floor,3101,3-F-01,3101,Lecture Hall-1 (3-F-01),Class Room,CIVIL,,,70,66,"ICT Projector, Screen, Green Board | Block-3 Lat 18.465317, Long 83.659663",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,First Floor,3102,3-F-02,3102,Lecture Hall-2 LCS (3-F-02),Class Room,CIVIL,,,70,66,"Lecture Capturing System (LCS), ICT Projector, Screen | Block-3 Lat 18.465343, Long 83.659620",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,First Floor,3103,3-F-03,3103,Lecture Hall-3 (3-F-03),Class Room,CIVIL,,,70,66,"ICT Projector, Screen, Green Board | Block-3 Lat 18.465322, Long 83.659375",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,First Floor,3104,3-F-04,3104,Lecture Hall 3-F-04,Class Room,CIVIL,,,70,66,"ICT Projector, Screen, Green Board | Block-3 Lat 18.465268, Long 83.659546",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,First Floor,3115,3-F-10,3115,Civil Seminar Hall (3-F-10),Seminar Hall,CIVIL,,,140,140,"9.15 x 15.15 m; ICT Projector, Drop Screen | Block-3 Lat 18.465340, Long 83.659536",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,First Floor,5105,5-F-03,5105,Lecture Hall 5-F-03,Class Room,CSE,,,68,66,"ICT Projector, Screen, Tiered Benches | Block-5 Lat 18.466448, Long 83.661663",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Second Floor,5203,5-S-02,5203,Lecture Hall 5-S-02 (LCS),Class Room,CSE,,,68,66,"Lecture Capturing System (LCS), ICT Projector | Block-5 Lat 18.465566, Long 83.661372",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Second Floor,5204,5-S-03,5204,Lecture Hall 5-S-03,Class Room,CSE,,,68,66,"ICT Projector, Screen, Green Board | Block-5 Lat 18.465531, Long 83.661490",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Second Floor,5205,5-S-04,5205,Lecture Hall 5-S-04,Class Room,CSE,,,68,66,"ICT Projector, Screen, Green Board | Block-5 Lat 18.465558, Long 83.661368",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Second Floor,5213,5-S-09,5213,Lecture Hall 5-S-09,Class Room,CSE,,,68,66,"ICT Projector, Screen, Green Board | Block-5 Lat 18.465408, Long 83.661561",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Second Floor,5214,5-S-10,5214,Lecture Hall 5-S-10,Class Room,CSE,,,68,66,"ICT Projector, Screen, Green Board | Block-5 Lat 18.465585, Long 83.661419",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Second Floor,5215,5-S-11,5215,Lecture Hall 5-S-11,Class Room,CSE,,,68,66,"ICT Projector, Screen, Green Board | Block-5 Lat 18.465370, Long 83.661458",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Second Floor,5216,5-S-12,5216,Lecture Hall 5-S-12,Class Room,CSE,,,68,66,"ICT Projector, Screen, Green Board | Block-5 Lat 18.465497, Long 83.661501",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Second Floor,GEO-27,5-S-13,,Lecture Hall 5-S-13 (LCS),Class Room,CSE,,,68,66,"Lecture Capturing System (LCS), ICT Projector | Block-5 Lat 18.465345, Long 83.661533",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Second Floor,GEO-28,5-S-15,,CSE Department Library,Dept. Library,CSE,,,65,40,"CSE Departmental Library | Block-5 Lat 18.465345, Long 83.661533",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,First Floor,5101,5-F-15,5101,Data Analytics Lab (DA Lab),Laboratory,CSE,,,153,76,"AC, Dual Projector, LAN Desktops (Shared SOAC Computing Lab) | Block-5 Lat 18.465471, Long 83.661362",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,First Floor,5108,5-F-06,5108,CA Lab,Laboratory,CSE,,,104,52,"AC, Projector, LAN Desktops | Block-5 Lat 18.465527, Long 83.661544",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,First Floor,5107,5-F-05,5107,Networks Lab (MODROBS Data Mining),Laboratory,CSE,,,68,36,"AICTE MODROBS Data Mining / Networks Lab, AC, Projector | Block-5 Lat 18.465597, Long 83.661546",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block V,Second Floor,GEO-32,5-S-06,,CSE Project Lab,Laboratory,CSE,,,71,36,"AC, Projector, Computing Workstations | Block-5 Lat 18.465474, Long 83.661546",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block I,First Floor,1114,1-F-09,1114,Programming Lab,Laboratory,CSE,,,144,72,"AC, Multi-Cluster Desktops (Shared CSE/CYBER/SOAC) | Block-1 Lat 18.464929, Long 83.660407",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block I,First Floor,1107,1-F-07,1107,3D Specialization Lab (AI Lab - MODROBS),Laboratory,CSE,,,62,36,"AICTE MODROBS 3D & Artificial Intelligence Lab, AC, Projector (Shared CSE/AIML/AIDS) | Block-1 Lat 18.464864, Long 83.660313",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,Second Floor,2202,2-S-02,2202,Lecture Hall - III (2-S-02),Class Room,AIML,,,70,66,"ICT Projector, Motorized Screen; Shared AIML & AIDS | Block-2 Lat 18.464713, Long 83.659578",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,Second Floor,2203,2-S-03,2203,Lecture Hall - II (2-S-03),Class Room,AIML,,,70,66,"ICT Projector, Motorized Screen; Shared AIML & AIDS | Block-2 Lat 18.464756, Long 83.659522",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,Second Floor,2211,2-S-08,2211,Lecture Hall 2-S-08,Class Room,AIML,,,70,66,"ICT Projector, Screen; Shared AIML & AIDS | Block-2 Lat 18.464862, Long 83.659454",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,Second Floor,2212,2-S-09,2212,Lecture Hall 2-S-09,Class Room,AIML,,,70,66,"ICT Projector, Screen; Shared AIML & AIDS | Block-2 Lat 18.464886, Long 83.659536",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,Second Floor,2213,2-S-10,2213,Lecture Hall 2-S-10,Class Room,AIML,,,70,66,"ICT Projector, Screen; Shared AIML & AIDS | Block-2 Lat 18.464887, Long 83.659532",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,Second Floor,2214,2-S-11,2214,Lecture Hall 2-S-11,Class Room,AIML,,,70,66,"ICT Projector, Screen; Shared AIML & AIDS | Block-2 Lat 18.464846, Long 83.659628",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Ground Floor,6007,6-G-05,6007,ECE Project Lab,Laboratory,ECE,,,70,36,"7620x9260mm; Hardware Project Benches, ICT Projector | Block-6 Lat 18.463922, Long 83.660143",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Ground Floor,6008,6-G-06,6008,Pulse & Digital Circuits & LIC Applications Lab,Laboratory,ECE,,,101,50,"10950x9260mm; Oscilloscopes, Function Generators | Block-6 Lat 18.463905, Long 83.660053",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Ground Floor,6011,6-G-07,6011,Microwave & Optical Communication Lab,Laboratory,ECE,,,70,36,"7620x9260mm; Klystron/Optical Benches | Block-6 Lat 18.463840, Long 83.660020",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Ground Floor,6014,6-G-09,6014,Electronic Devices & Circuits Lab,Laboratory,ECE,,,115,58,"14800x7720mm; Analog Electronics Workbenches | Block-6 Lat 18.463837, Long 83.660089",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Ground Floor,6017,6-G-11,6017,Microprocessor Lab,Laboratory,ECE,,,107,54,"11840x9150mm; Projector, Trainer Kits & PCs | Block-6 Lat 18.463908, Long 83.659955",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Ground Floor,6018,6-G-12,6018,Digital Signal Processing Lab (DSP Lab),Laboratory,ECE,,,142,70,"15520x9150mm; AC, MATLAB/DSP Workstations | Block-6 Lat 18.463985, Long 83.660090",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,First Floor,6106,6-F-01,6106,Lecture Hall 6-F-01,Class Room,ECE,,,78,66,"ICT Projector, Screen | Block-6 Lat 18.463903, Long 83.660188",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,First Floor,6107,6-F-02,6107,ECE Department Library,Dept. Library,ECE,,,42,30,"ECE Dept Library | Block-6 Lat 18.463923, Long 83.660149",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,First Floor,6108,6-F-03,6108,Lecture Hall 6-F-03,Class Room,ECE,,,70,66,"ICT Projector, Screen | Block-6 Lat 18.463822, Long 83.660252",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,First Floor,GEO-50,6-F-04,,Lecture Hall 6-F-04,Class Room,ECE,,,70,66,"ICT Projector, Screen | Block-6 Lat 18.463957, Long 83.660162",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,First Floor,6112,6-F-05,6112,Lecture Hall 6-F-05,Class Room,ECE,,,70,66,"ICT Projector, Screen | Block-6 Lat 18.463876, Long 83.660107",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,First Floor,6113,6-F-06,6113,Analog / Digital Communication Lab,Laboratory,ECE,,,128,64,"13830x9260mm; Communication Trainer Benches | Block-6 Lat 18.463997, Long 83.659927",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,First Floor,6122,6-F-11,6122,HDL & Electronic CAD Lab (ECAD Lab),Laboratory,ECE,,,142,70,"15480x9150mm; AC, Projector, VLSI/Cadence Workstations | Block-6 Lat 18.464049, Long 83.659982",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,First Floor,6121,6-F-12,6121,Lecture Hall 6-F-12,Class Room,ECE,,,70,66,"ICT Projector, Screen | Block-6 Lat 18.463983, Long 83.660002",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,First Floor,6103,6-F-13,6103,Lecture Hall 6-F-13,Class Room,ECE,,,70,66,"ICT Projector, Screen | Block-6 Lat 18.463910, Long 83.660163",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Second Floor,6218,6-S-07,6218,Lecture Hall 6-S-07,Class Room,ECE,,,70,66,"ICT Projector, Screen | Block-6 Lat 18.463958, Long 83.659887",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Second Floor,6223,6-S-08,6223,Lecture Hall 6-S-08,Class Room,ECE,,,70,66,"ICT Projector, Screen | Block-6 Lat 18.463988, Long 83.659927",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Second Floor,6225,6-S-09,6225,Lecture Hall 6-S-09,Class Room,ECE,,,70,66,"ICT Projector, Screen | Block-6 Lat 18.464022, Long 83.660061",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Second Floor,6202,6-S-10,6202,Lecture Hall 6-S-10,Class Room,ECE,,,70,66,"ICT Projector, Screen; Shared Classroom (ECE & IT) | Block-6 Lat 18.463990, Long 83.660116",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Second Floor,6204,6-S-11,6204,Lecture Hall 6-S-11 (LCS),Class Room,ECE,,,70,66,"Lecture Capturing System (LCS), ICT Projector, Screen | Block-6 Lat 18.463972, Long 83.660170",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block VI,Second Floor,6205,6-S-12,6205,ECE Seminar Hall (6-S-12),Seminar Hall,ECE,,,120,120,"8000x14880mm; ICT Projector, Drop Screen | Block-6 Lat 18.463922, Long 83.660182",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Second Floor,3201,3-S-01,3201,Lecture Hall 3-S-01,Class Room,EEE,,,70,66,"ICT Projector, Green Board | Block-3 Lat 18.465153, Long 83.659657",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Second Floor,3202,3-S-02,3202,Lecture Hall 3-S-02 (LCS),Class Room,EEE,,,70,66,"Lecture Capturing System (LCS), ICT Projector | Block-3 Lat 18.465192, Long 83.659534",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Second Floor,3203,3-S-03,3203,Lecture Hall 3-S-03,Class Room,EEE,,,70,66,"ICT Projector, Green Board | Block-3 Lat 18.465165, Long 83.659527",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Second Floor,3207,3-S-07,3207,Lecture Hall 3-S-07,Class Room,EEE,,,70,66,"ICT Projector, Green Board | Block-3 Lat 18.465165, Long 83.659526",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Second Floor,3209,3-S-10,3209,M.Tech EEE Lecture Hall (3-S-10),Class Room,EEE,,,70,66,"PG M.Tech EEE Classroom, ICT Projector | Block-3 Lat 18.465168, Long 83.659523",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Second Floor,3210,3-S-11,3210,Lecture Hall 3-S-11,Class Room,EEE,,,70,66,"ICT Projector, Screen | Block-3 Lat 18.465323, Long 83.659569",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Second Floor,3211,3-S-12,3211,Lecture Hall 3-S-12,Class Room,EEE,,,70,66,"ICT Projector, Green Board | Block-3 Lat 18.465302, Long 83.659619",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Ground Floor,3001,3-G-01,3001,Electrical Machines Lab,Laboratory,EEE,,,279,60,"9.15x30.50m; DC/AC Machines Test Beds | Block-3 Lat 18.465512, Long 83.659749",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Ground Floor,3002,3-G-02,3002,Power Electronics & Drives Lab,Laboratory,EEE,,,103,45,"11.30x9.15m; Drives & Converters Workbenches | Block-3 Lat 18.465227, Long 83.659584",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Ground Floor,3003,3-G-03,3003,Power Systems Lab,Laboratory,EEE,,,120,50,"13.15x9.15m; Relays & Grid Protection Benches | Block-3 Lat 18.465502, Long 83.659563",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,First Floor,3114,3-F-09,3114,EEE Simulation Lab,Laboratory,EEE,,,120,80,"9.15x12.60m; AC, Projector, MATLAB/Simulink Desktops | Block-3 Lat 18.465295, Long 83.659604",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Workshop Complex II,Ground,GEO-73,WC2-ECEM,,Electrical Circuits & Electrical Measurements Lab,Laboratory,EEE,,,90,45,"Dual Doorplate EC & EM Lab | Workshop Complex II Lat 18.466271, Long 83.659848",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Workshop Complex II,Ground,GEO-74,WC2-PE,,Power Electronics Lab (Workshop Complex),Laboratory,EEE,,,90,45,"Power Electronics Lab | Workshop Complex II Lat 18.466224, Long 83.659770",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block I,Ground Floor,1012,1-G-01,1012,Seminar Hall - IT (1-G-01),Seminar Hall,IT,,,62,70,"AC, Interactive Smart Board, Ceiling Projector, Tiered Seating | Block-1 Lat 18.479614, Long 83.762267",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block I,Ground Floor,1016,1-G-02,1016,IT Research Lab (1-G-02),Laboratory,IT,,,62,40,"AC, Ceiling Projector, Workstation Cluster | Block-1 Lat 18.479614, Long 83.762267",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block I,First Floor,GEO-77,1-F-10,,Lecture Hall 1-F-10,Class Room,IT,,,62,66,"ICT Projector, Green Board | Block-1 Lat 18.479614, Long 83.762267",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block I,First Floor,GEO-78,1-F-11,,Lecture Hall II IT (1-F-11 LCS),Class Room,IT,,,62,66,"Lecture Capturing System (LCS), ICT Projector | Block-1 Lat 18.479614, Long 83.762267",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block I,Second Floor,GEO-79,1-S-11,,Lecture Hall 1-S-11,Class Room,IT,,,62,66,"ICT Projector, Green Board | Block-1 Lat 18.479614, Long 83.762267",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block I,Second Floor,GEO-80,1-S-12,,Lecture Hall 1-S-12 (LCS),Class Room,IT,,,62,66,"Lecture Capturing System (LCS), ICT Projector | Block-1 Lat 18.479614, Long 83.762267",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block III,Ground Floor,3011,3-G-08,3011,Lecture Hall 3-G-08 (IT),Class Room,IT,,,70,66,"ICT Projector, Green Board; Block-3 Room Allocated to IT | Block-3",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,First Floor,2101,2-F-01,2101,Lecture Hall - I MECH (2-F-01),Class Room,Mechanical,,,70,66,"ICT Projector, Screen | Block-2 Lat 18.464774, Long 83.659740",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,First Floor,2102,2-F-02,2102,Lecture Hall 2-F-02 (LCS),Class Room,Mechanical,,,70,66,"Lecture Capturing System (LCS), ICT Projector | Block-2 Lat 18.464721, Long 83.659699",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,First Floor,2103,2-F-03,2103,Lecture Hall - III MECH (2-F-03),Class Room,Mechanical,,,70,66,"ICT Projector, Screen | Block-2 Lat 18.464774, Long 83.659389",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,First Floor,2113,2-F-10,2113,Lecture Hall 2-F-10 (LCS),Class Room,Mechanical,,,70,66,"Lecture Capturing System (LCS), ICT Projector | Block-2 Lat 18.464703, Long 83.659528",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,First Floor,2114,2-F-11,2114,Lecture Hall - II (2-F-11),Class Room,Mechanical,,,70,66,"ICT Projector, Screen | Block-2 Lat 18.464773, Long 83.659619",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,First Floor,2115,2-F-12,2115,Lecture Hall 2-F-12,Class Room,Mechanical,,,70,66,"ICT Projector, Screen | Block-2 Lat 18.464820, Long 83.659510",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)
+Block II,Second Floor,2201,2-S-01,2201,Lecture Hall - IV (2-S-01),Class Room,Mechanical,,,70,66,"ICT Projector, Screen | Block-2 Lat 18.464689, Long 83.659658",geo_tagged_photos.zip (NAAC 4.1.1 / 4.1.3A Verified)

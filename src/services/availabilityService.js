@@ -147,7 +147,7 @@ async function loadFacilityAvailability(filters = {}) {
     fbDateClause = ` AND (fb.booking_date = $${fbParams.length} OR fb.booking_date IS NULL OR fb.booking_date = '')`;
   }
 
-  const [allRooms, allLabs, activeSlots, activeSubstitutions, labBookings, facBookings, maintenanceIncidents] = await Promise.all([
+  const [allRooms, allLabs, activeSlots, activeSubstitutions, labBookings, facBookings, maintenanceIncidents, assignedSectionRows] = await Promise.all([
     db.all(roomsQuery, roomParams),
     db.all(`
       SELECT l.lab_id, l.department_id, l.name as lab_name, l.room_id, r.room_number, l.staff_incharge_id,
@@ -207,6 +207,15 @@ async function loadFacilityAvailability(filters = {}) {
         FROM lab_incidents
         WHERE status IN ('REPORTED', 'UNDER_INVESTIGATION')
           AND severity IN ('CRITICAL', 'HIGH')
+      `
+    ).catch(() => []),
+    db.all(
+      `
+        SELECT sec.section_id, sec.department_id, sec.semester_id, sem.semester_number, sec.section_name, sec.default_room_id
+        FROM sections sec
+        LEFT JOIN semesters sem ON sec.semester_id = sem.semester_id
+        WHERE sec.default_room_id IS NOT NULL
+        ORDER BY sem.semester_number ASC, sec.department_id ASC, sec.section_name ASC
       `
     ).catch(() => [])
   ]);
@@ -282,6 +291,20 @@ async function loadFacilityAvailability(filters = {}) {
   (maintenanceIncidents || []).forEach((inc) => {
     if (inc.lab_id && !maintenanceByLabId[inc.lab_id]) {
       maintenanceByLabId[inc.lab_id] = inc;
+    }
+  });
+
+  const sectionsByRoomId = {};
+  (assignedSectionRows || []).forEach((sec) => {
+    if (sec.default_room_id) {
+      if (!sectionsByRoomId[sec.default_room_id]) sectionsByRoomId[sec.default_room_id] = [];
+      sectionsByRoomId[sec.default_room_id].push({
+        section_id: sec.section_id,
+        department_id: sec.department_id,
+        semester_id: sec.semester_id,
+        semester_number: sec.semester_number,
+        section_name: sec.section_name
+      });
     }
   });
 
@@ -390,6 +413,7 @@ async function loadFacilityAvailability(filters = {}) {
       department_id: room.department_id,
       capacity: labInfo ? labInfo.capacity : room.capacity,
       equipment_details: labInfo ? labInfo.equipment_details : room.facilities_description,
+      assigned_sections: sectionsByRoomId[room.room_id] || [],
       operating_hours: '09:00 AM - 05:00 PM (Mon-Sat)',
       maintenance_reason: maintIncident ? `${maintIncident.severity}: ${maintIncident.equipment_affected || maintIncident.description}` : null,
       pending_requests_count: labInfo ? (pendingCountByLab[labInfo.lab_id] || 0) : 0,

@@ -360,7 +360,10 @@ async function seedInstitutionalData(tx) {
 
     const dept = mapDepartment(r.owning_department);
     let cap = 66;
-    if (r.area_sqm && !isNaN(Number(r.area_sqm))) {
+    const obsCap = Number(r.observed_capacity_or_stations);
+    if (r.observed_capacity_or_stations && !isNaN(obsCap) && obsCap > 0) {
+      cap = Math.round(obsCap);
+    } else if (r.area_sqm && !isNaN(Number(r.area_sqm))) {
       const area = Number(r.area_sqm);
       if (roomType === 'SEMINAR_HALL') cap = Math.max(60, Math.round(area * 1.0));
       else if (roomType === 'LABORATORY') cap = Math.max(30, Math.round(area * 0.5));
@@ -370,7 +373,9 @@ async function seedInstitutionalData(tx) {
       cap = 264;
     }
 
-    const desc = `${r.room_or_lab_name || r.room_category || 'Academic Room'} (${r.block || ''}, ${r.floor || ''}) ${r.equipment_or_notes || ''}`.trim();
+    const locParts = [r.block, r.floor].filter(Boolean).join(', ');
+    const baseName = r.room_or_lab_name || r.room_category || 'Academic Room';
+    const desc = `${baseName}${locParts ? ` (${locParts})` : ''}${r.equipment_or_notes ? ` | ${r.equipment_or_notes}` : ''}`.trim();
     roomRows.push([roomId, dept, rNum, roomType, cap, desc]);
 
     if (roomType === 'LABORATORY') {
@@ -378,6 +383,37 @@ async function seedInstitutionalData(tx) {
       const labName = r.room_or_lab_name || `${dept} Laboratory (${rNum})`;
       labRows.push([labId, dept, labName, roomId, null, null, r.equipment_or_notes || 'GMRIT Departmental Practical Laboratory', cap]);
     }
+  }
+
+  // Safely detach and remove legacy synthetic placeholder/unnumbered seed rows replaced by geo-tagged room IDs
+  const existingRoomCandidates = await tx.all('SELECT room_id, facilities_description FROM rooms');
+  const activeIdsSet = new Set(roomRows.map((r) => r[0]));
+  const legacySyntheticPattern = /^RM-(B(?:I|II|III|IV|V|VI)-[GFS]-\d+|Workshop_Complex_II-G-(?:156|157))$/;
+  const staleIds = existingRoomCandidates
+    .filter((x) => {
+      if (activeIdsSet.has(x.room_id)) return false;
+      const descTxt = String(x.facilities_description || '');
+      return descTxt.includes('Pool:') || legacySyntheticPattern.test(String(x.room_id || ''));
+    })
+    .map((x) => x.room_id);
+
+  if (staleIds.length > 0) {
+    const phs = staleIds.map((_, i) => `$${i + 1}`).join(', ');
+    await tx.run(`UPDATE sections SET default_room_id = NULL WHERE default_room_id IN (${phs})`, staleIds);
+    await tx.run(
+      `DELETE FROM laboratories
+       WHERE room_id IN (${phs})
+         AND lab_id NOT IN (SELECT DISTINCT lab_id FROM timetable_slots WHERE lab_id IS NOT NULL)
+         AND lab_id NOT IN (SELECT DISTINCT lab_id FROM lab_bookings WHERE lab_id IS NOT NULL)`,
+      staleIds
+    );
+    await tx.run(
+      `DELETE FROM rooms
+       WHERE room_id IN (${phs})
+         AND room_id NOT IN (SELECT DISTINCT room_id FROM timetable_slots WHERE room_id IS NOT NULL)
+         AND room_id NOT IN (SELECT DISTINCT room_id FROM laboratories WHERE room_id IS NOT NULL)`,
+      staleIds
+    );
   }
 
   await multiRowUpsert(
