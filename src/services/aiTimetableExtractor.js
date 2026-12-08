@@ -42,7 +42,7 @@ function getAiProviderConfig() {
       provider: isGroqToken ? 'groq' : 'grok',
       apiKey: grokKey,
       model: isGroqToken
-        ? String(process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim()
+        ? String(process.env.GROQ_MODEL || 'openai/gpt-oss-120b').trim()
         : String(process.env.GROK_MODEL || 'grok-3-mini').trim(),
       baseUrl: isGroqToken
         ? 'https://api.groq.com/openai/v1'
