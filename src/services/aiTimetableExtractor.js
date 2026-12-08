@@ -2,7 +2,7 @@
  * Hybrid AI + Structured Context Timetable Extractor
  * Supports:
  *  - Google Gemini Multimodal Vision (direct native PDF understanding incl. scanned PDFs & Excel text grids)
- *  - OpenAI Chat Completions JSON mode (PDF extracted text & Excel matrix grids)
+ *  - xAI Grok (https://api.x.ai/v1) & Groq / OpenAI-compatible Chat Completions JSON mode
  * Automatically enriches extraction prompts with live department subjects, faculty, rooms, and labs.
  */
 
@@ -31,6 +31,22 @@ function getAiProviderConfig() {
       apiKey: openaiKey,
       model: String(process.env.OPENAI_MODEL || 'gpt-4o-mini').trim(),
       baseUrl: String(process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''),
+      mode
+    };
+  }
+
+  const grokKey = String(process.env.GROK_API_KEY || process.env.XAI_API_KEY || process.env.GROQ_API_KEY || '').trim();
+  if (grokKey) {
+    const isGroqToken = Boolean(process.env.GROQ_API_KEY && !process.env.GROK_API_KEY && !process.env.XAI_API_KEY) || grokKey.startsWith('gsk_');
+    return {
+      provider: isGroqToken ? 'groq' : 'grok',
+      apiKey: grokKey,
+      model: isGroqToken
+        ? String(process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim()
+        : String(process.env.GROK_MODEL || 'grok-3-mini').trim(),
+      baseUrl: isGroqToken
+        ? 'https://api.groq.com/openai/v1'
+        : String(process.env.GROK_BASE_URL || 'https://api.x.ai/v1').replace(/\/$/, ''),
       mode
     };
   }
@@ -175,7 +191,7 @@ async function callOpenAiExtraction({ config, systemPrompt, userPrompt }) {
 
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
-    throw new Error(`OpenAI API ${resp.status}: ${errText.slice(0, 180)}`);
+    throw new Error(`${config.provider.toUpperCase()} API ${resp.status}: ${errText.slice(0, 180)}`);
   }
 
   const json = await resp.json();
