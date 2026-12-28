@@ -18,8 +18,11 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import {
   backendError,
   backendFetch,
+  getActiveApiBaseUrl,
+  isNativeMobileWrapper,
   readAuthSession,
   saveAuthSession,
+  setStoredApiBaseUrl,
   type AuthSession,
 } from '@/lib/backend-client'
 
@@ -54,17 +57,30 @@ export function LoginScreen() {
   const [successMessage, setSuccessMessage] = useState('')
   const [loading, setLoading] = useState(false)
   const [isDark, setIsDark] = useState(false)
+  const [isNativeApk, setIsNativeApk] = useState(false)
+  const [serverUrlInput, setServerUrlInput] = useState('')
+  const [serverStatusMsg, setServerStatusMsg] = useState('')
+  const [editingServerUrl, setEditingServerUrl] = useState(false)
 
-  useEffect(() => {
-    if (readAuthSession()) router.replace('/app')
-    document.title = 'Sign In | GMRITDU Academic Platform'
-    backendFetch('/api/v1/departments')
+  const loadDepartments = () => {
+    backendFetch('/api/v1/departments', {}, { authenticated: false })
       .then((res) => res.json())
       .then((payload: any) => {
         const list = Array.isArray(payload?.data) ? payload.data : []
         setDepartments(list)
       })
       .catch(() => {})
+  }
+
+  useEffect(() => {
+    if (readAuthSession()) router.replace('/app')
+    document.title = 'Sign In | GMRITDU Academic Platform'
+    const nativeApp = isNativeMobileWrapper()
+    setIsNativeApk(nativeApp)
+    if (nativeApp) {
+      setServerUrlInput(getActiveApiBaseUrl())
+    }
+    loadDepartments()
     const saved = localStorage.getItem('gmritdu-theme')
     const dark =
       saved === 'dark' ||
@@ -232,6 +248,55 @@ export function LoginScreen() {
                 ? 'Sign in with your Department Student ID (e.g. STUDENT-CSE), Staff ID, or official @gmrit.edu.in email.'
                 : 'Self-registration is open to enrolled students. Faculty accounts are registered by an Admin or Department Coordinator.'}
             </p>
+            {isNativeApk && (
+              <div className="mt-3 rounded-lg border border-[#d6dfde] dark:border-[#2e4656] bg-[#f7faf9] dark:bg-[#101b23] p-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-[11px] font-medium text-[#526164] dark:text-[#a6bcc9]">
+                    Server: <strong className="text-[#003135] dark:text-[#f4f9fb]">{getActiveApiBaseUrl()}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingServerUrl((v) => !v)}
+                    className="shrink-0 font-semibold text-[#08747c] dark:text-[#38e0d2] cursor-pointer"
+                  >
+                    {editingServerUrl ? 'Close' : 'Change'}
+                  </button>
+                </div>
+                {editingServerUrl && (
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <input
+                      type="url"
+                      value={serverUrlInput}
+                      onChange={(e) => setServerUrlInput(e.target.value)}
+                      placeholder="https://your-service.onrender.com"
+                      className="h-8 flex-1 rounded border border-[#d6dfde] dark:border-[#395467] bg-white dark:bg-[#182732] px-2 text-xs text-[#172326] dark:text-white outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setStoredApiBaseUrl(serverUrlInput)
+                        setServerStatusMsg('Checking...')
+                        try {
+                          const r = await backendFetch('/api/v1/health', {}, { authenticated: false })
+                          if (!r.ok) throw new Error('HTTP ' + r.status)
+                          setServerStatusMsg('Connected')
+                          setEditingServerUrl(false)
+                          loadDepartments()
+                        } catch {
+                          setServerStatusMsg('Saved (server unreachable right now)')
+                        }
+                      }}
+                      className="h-8 rounded bg-[#08747c] px-2.5 text-[11px] font-semibold text-white cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                )}
+                {serverStatusMsg && (
+                  <p className="mt-1 text-[11px] text-[#08747c] dark:text-[#38e0d2]">{serverStatusMsg}</p>
+                )}
+              </div>
+            )}
           </div>
 
           <form className="space-y-4" onSubmit={submit}>

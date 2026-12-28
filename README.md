@@ -47,7 +47,9 @@ An enterprise-grade, multi-instance, real-time academic scheduling, laboratory m
 ├── server.js                          # Express 5 API gateway, static cache, compression, graceful shutdown
 ├── deploy/
 │   ├── nginx.conf                     # Reverse proxy config with SSE streaming (`proxy_buffering off;`)
-│   └── backup-db.sh                   # Automated `pg_dump` + SHA-256 external backup script
+│   ├── backup-db.sh                   # Automated `pg_dump` + SHA-256 external backup script
+│   └── gmritdu-timetable.apk          # Compiled Android APK (generated locally via `npm run build:apk`)
+├── android/                           # Capacitor Android wrapper (`in.edu.gmrit.timetable`)
 ├── scripts/
 │   ├── migrate.js                     # Versioned SQL migration CLI (`npm run db:migrate`)
 │   └── verify.js                      # Clean syntax, migration & zero-fake-data verifier (`npm run verify`)
@@ -134,11 +136,19 @@ Starts PostgreSQL 16 (`db`), Redis 7 (`redis`), and the Node.js application (`ti
 2. Add Environment Variable **`API_BASE_URL`** = `https://<your-service>.onrender.com` (no trailing slash).
 3. Deploy — Vercel serves the React SPA globally while REST API calls, uploads, refresh cookies, and live SSE broadcasts connect directly to your Render backend.
 
+### Android APK (Mobile Wrapper via Capacitor)
+Builds `public/` into a native installable Android APK (`deploy/gmritdu-timetable.apk`, package `in.edu.gmrit.timetable`) that remembers sessions across app switches and includes an in-app **Server Connection** switcher on the Login screen so you can connect directly to your live Render URL or local LAN IP:
+```bash
+npm run build:apk
+```
+*(Requires Android Studio JBR / JDK 21 and Android SDK.)*
+
 ### Useful Scripts
 | Command | Purpose |
 | :--- | :--- |
 | `npm run typecheck` | Run TypeScript strict type checking on frontend sources |
 | `npm run build:frontend` | Compile & minify React + TypeScript UI to `public/js/bundle.js` |
+| `npm run build:apk` | Build frontend bundle, sync Capacitor Android assets, and output `deploy/gmritdu-timetable.apk` |
 | `npm run db:migrate` | Apply versioned SQL migrations from `supabase/migrations/` |
 | `npm run db:archive` | Archive aged `audit_logs` & prune expired telemetry/tokens |
 | `npm run verify` | Check JS syntax across all backend modules, run migrations, and verify clean zero-fake baseline |

@@ -68,6 +68,7 @@ const allowedOrigins = (process.env.CORS_ORIGINS || '')
   .map((origin) => origin.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 const allowVercelPreviews = process.env.ALLOW_VERCEL_PREVIEWS === 'true';
+const allowMobileOrigins = process.env.ALLOW_MOBILE_ORIGINS !== 'false';
 
 function isAllowedOrigin(origin) {
   const cleanOrigin = String(origin || '').trim().replace(/\/+$/, '');
@@ -75,6 +76,9 @@ function isAllowedOrigin(origin) {
   if (allowedOrigins.includes('*') || allowedOrigins.includes(cleanOrigin)) return true;
   try {
     const parsed = new URL(cleanOrigin);
+    if (allowMobileOrigins && (parsed.protocol === 'capacitor:' || parsed.protocol === 'ionic:' || parsed.hostname === 'localhost')) {
+      return true;
+    }
     if (allowVercelPreviews && parsed.protocol === 'https:' && parsed.hostname.endsWith('.vercel.app')) {
       return true;
     }

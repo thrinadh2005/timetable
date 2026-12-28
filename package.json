@@ -7,6 +7,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "build:frontend": "node frontend/build.cjs",
+    "build:apk": "node frontend/build.cjs && npx cap sync android && cmd /c \"cd android && gradlew.bat assembleDebug && copy /Y app\\build\\outputs\\apk\\debug\\app-debug.apk ..\\deploy\\gmritdu-timetable.apk\"",
     "typecheck": "tsc --noEmit --project frontend/tsconfig.json",
     "verify": "node scripts/verify.js",
     "test": "node scripts/verify.js",
@@ -44,6 +45,9 @@
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",

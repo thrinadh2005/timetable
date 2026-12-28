@@ -31,14 +31,47 @@ export type AuthSession = {
 declare const __API_BASE_URL__: string | undefined
 
 const SESSION_KEY = 'gmritdu-auth-session'
+const API_URL_STORAGE_KEY = 'gmritdu-api-base-url'
+const DEFAULT_APK_BACKEND_URL = 'https://gmritdu-timetable.onrender.com'
 export const API_BASE_URL = String(
   (typeof __API_BASE_URL__ !== 'undefined' ? __API_BASE_URL__ : '') || ''
 ).trim().replace(/\/+$/, '')
 
+export function isNativeMobileWrapper(): boolean {
+  if (typeof window === 'undefined') return false
+  const win = window as any
+  if (win.Capacitor?.isNativePlatform?.()) return true
+  if (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:') return true
+  return (
+    !API_BASE_URL &&
+    window.location.hostname === 'localhost' &&
+    !window.location.port
+  )
+}
+
+export function getActiveApiBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const override = String(window.localStorage.getItem(API_URL_STORAGE_KEY) || '').trim().replace(/\/+$/, '')
+    if (override) return override
+  }
+  if (API_BASE_URL) return API_BASE_URL
+  if (isNativeMobileWrapper()) return DEFAULT_APK_BACKEND_URL
+  return ''
+}
+
+export function setStoredApiBaseUrl(url: string) {
+  if (typeof window === 'undefined') return
+  const clean = String(url || '').trim().replace(/\/+$/, '')
+  if (clean) window.localStorage.setItem(API_URL_STORAGE_KEY, clean)
+  else window.localStorage.removeItem(API_URL_STORAGE_KEY)
+}
+
 export function resolveApiUrl(input: string): string {
-  if (!input || /^https?:\/\//i.test(input) || !API_BASE_URL) return input
+  if (!input || /^https?:\/\//i.test(input)) return input
+  const base = getActiveApiBaseUrl()
+  if (!base) return input
   const path = input.startsWith('/') ? input : `/${input}`
-  return `${API_BASE_URL}${path}`
+  return `${base}${path}`
 }
 const BACKEND_ROLES: BackendRole[] = [
   'SUPER_ADMIN',
@@ -53,7 +86,8 @@ const BACKEND_ROLES: BackendRole[] = [
 export function readAuthSession(): AuthSession | null {
   if (typeof window === 'undefined') return null
   try {
-    const value = window.sessionStorage.getItem(SESSION_KEY)
+    const store = isNativeMobileWrapper() ? window.localStorage : window.sessionStorage
+    const value = store.getItem(SESSION_KEY) || window.sessionStorage.getItem(SESSION_KEY)
     if (!value) return null
     const parsed = JSON.parse(value) as Partial<AuthSession>
     if (
@@ -72,12 +106,17 @@ export function readAuthSession(): AuthSession | null {
 }
 
 export function saveAuthSession(session: AuthSession) {
-  window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(session))
+  const serialized = JSON.stringify(session)
+  window.sessionStorage.setItem(SESSION_KEY, serialized)
+  if (isNativeMobileWrapper()) {
+    window.localStorage.setItem(SESSION_KEY, serialized)
+  }
   window.dispatchEvent(new Event('gmritdu:auth-change'))
 }
 
 export function clearAuthSession() {
   window.sessionStorage.removeItem(SESSION_KEY)
+  window.localStorage.removeItem(SESSION_KEY)
   window.dispatchEvent(new Event('gmritdu:auth-change'))
 }
 

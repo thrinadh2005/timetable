@@ -10,6 +10,7 @@ npm-debug.log*
 !.env.example
 
 # Development, deployment tooling & local data files (keep runtime image minimal)
+android/
 deploy/
 frontend/
 scripts/
@@ -19,9 +20,11 @@ data/
 uploads/
 tmp/
 temp/
+capacitor.config.json
 render.yaml
 vercel.json
 docker-compose.yml
+*.apk
 test_screenshots/
 .screenshots/
 *.tsbuildinfo

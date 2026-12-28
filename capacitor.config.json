@@ -1,0 +1,12 @@
+{
+  "appId": "in.edu.gmrit.timetable",
+  "appName": "GMRITDU Timetable",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}
