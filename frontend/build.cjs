@@ -11,6 +11,13 @@ async function build() {
     fs.mkdirSync(publicJsDir, { recursive: true });
   }
 
+  const apiBaseUrl = String(
+    process.env.NEXT_PUBLIC_API_URL ||
+    process.env.VITE_API_URL ||
+    process.env.API_BASE_URL ||
+    ''
+  ).trim().replace(/\/+$/, '');
+
   const result = await esbuild.build({
     entryPoints: [path.resolve(frontendDir, 'entry.tsx')],
     bundle: true,
@@ -28,7 +35,8 @@ async function build() {
     legalComments: 'none',
     define: {
       'process.env.NODE_ENV': '"production"',
-      'process.env.PORT': '3000'
+      'process.env.PORT': '3000',
+      '__API_BASE_URL__': JSON.stringify(apiBaseUrl)
     },
     alias: {
       'next/navigation': path.resolve(frontendDir, 'next-mock.ts'),

@@ -14,26 +14,39 @@ const { requireAuth, blacklistToken, parseCookies } = require('../middleware/aut
 const REFRESH_COOKIE_NAME = 'gmritdu_refresh_token';
 const REFRESH_MAX_AGE_MS = Math.max(1, Number(process.env.JWT_REFRESH_DAYS || 7)) * 24 * 60 * 60 * 1000;
 
+function resolveCookiePolicy(req) {
+  const isHttps = Boolean(req.secure || req.headers['x-forwarded-proto'] === 'https');
+  const originHeader = req.headers.origin;
+  let isCrossSiteHttps = process.env.CROSS_SITE_COOKIES === 'true' && isHttps;
+  if (!isCrossSiteHttps && isHttps && originHeader) {
+    try {
+      const originHost = new URL(originHeader).host;
+      const reqHost = req.get('host');
+      if (originHost && reqHost && originHost !== reqHost) {
+        isCrossSiteHttps = true;
+      }
+    } catch {
+      // Ignore malformed Origin header
+    }
+  }
+  return {
+    httpOnly: true,
+    sameSite: isCrossSiteHttps ? 'none' : 'lax',
+    secure: isHttps,
+    path: '/api/v1/auth'
+  };
+}
+
 function setRefreshCookie(res, req, refreshToken) {
   if (!refreshToken) return;
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
   res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: Boolean(isHttps),
-    path: '/api/v1/auth',
+    ...resolveCookiePolicy(req),
     maxAge: REFRESH_MAX_AGE_MS
   });
 }
 
 function clearRefreshCookie(res, req) {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
-  res.clearCookie(REFRESH_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: Boolean(isHttps),
-    path: '/api/v1/auth'
-  });
+  res.clearCookie(REFRESH_COOKIE_NAME, resolveCookiePolicy(req));
 }
 
 function sanitizeAuthResponse(result) {

@@ -28,7 +28,18 @@ export type AuthSession = {
   user: BackendUser
 }
 
+declare const __API_BASE_URL__: string | undefined
+
 const SESSION_KEY = 'gmritdu-auth-session'
+export const API_BASE_URL = String(
+  (typeof __API_BASE_URL__ !== 'undefined' ? __API_BASE_URL__ : '') || ''
+).trim().replace(/\/+$/, '')
+
+export function resolveApiUrl(input: string): string {
+  if (!input || /^https?:\/\//i.test(input) || !API_BASE_URL) return input
+  const path = input.startsWith('/') ? input : `/${input}`
+  return `${API_BASE_URL}${path}`
+}
 const BACKEND_ROLES: BackendRole[] = [
   'SUPER_ADMIN',
   'DEAN',
@@ -76,7 +87,7 @@ async function attemptTokenRefresh(): Promise<AuthSession | null> {
   if (refreshPromise) return refreshPromise
   refreshPromise = (async () => {
     try {
-      const resp = await fetch('/api/v1/auth/refresh', {
+      const resp = await fetch(resolveApiUrl('/api/v1/auth/refresh'), {
         method: 'POST',
         credentials: 'include',
         cache: 'no-store',
@@ -113,7 +124,8 @@ export async function backendFetch(
     const token = readAuthSession()?.token
     if (token) headers.set('authorization', `Bearer ${token}`)
   }
-  let response = await fetch(input, {
+  const targetUrl = resolveApiUrl(input)
+  let response = await fetch(targetUrl, {
     ...init,
     headers,
     credentials: 'include',
@@ -130,7 +142,7 @@ export async function backendFetch(
     if (refreshed?.token) {
       const retryHeaders = new Headers(headers)
       retryHeaders.set('authorization', `Bearer ${refreshed.token}`)
-      response = await fetch(input, {
+      response = await fetch(targetUrl, {
         ...init,
         headers: retryHeaders,
         credentials: 'include',

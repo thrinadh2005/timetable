@@ -19,6 +19,9 @@ data/
 uploads/
 tmp/
 temp/
+render.yaml
+vercel.json
+docker-compose.yml
 test_screenshots/
 .screenshots/
 *.tsbuildinfo

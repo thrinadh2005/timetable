@@ -80,7 +80,7 @@ import {
   type ScheduleState,
   type TelemetrySnapshot,
 } from '@/lib/academic-contract'
-import { backendFetch, clearAuthSession, readAuthSession, saveAuthSession } from '@/lib/backend-client'
+import { backendFetch, clearAuthSession, readAuthSession, resolveApiUrl, saveAuthSession } from '@/lib/backend-client'
 import { mutateAcademicEndpoint, useLiveResource } from '@/lib/use-live-resource'
 
 import { InstitutionalDirectoryProvider, useInstitutionalDirectory, FORM_MODAL_BACKDROP_CLASS, FORM_MODAL_SCRIM_CLASS, FORM_MODAL_PANEL_CLASS, FORM_MODAL_HEADER_CLASS, FORM_MODAL_CLOSE_CLASS, FORM_CANCEL_BTN_CLASS, FORM_SUBMIT_BTN_CLASS, roleNames, navCatalog, roleNavigation, getRoleNavItemLabel, getRoleNavGroups, BrandMark } from '../../../components/shared/app-primitives'
@@ -580,7 +580,7 @@ function OperationsAppShell({ user }: { user: BackendUser }) {
   useEffect(() => {
     const session = readAuthSession()
     if (!session?.token) return
-    const evt = new EventSource(`/api/v1/notifications/stream?token=${encodeURIComponent(session.token)}`)
+    const evt = new EventSource(resolveApiUrl(`/api/v1/notifications/stream?token=${encodeURIComponent(session.token)}`))
 
     const emitSync = () => {
       window.dispatchEvent(new Event('gmritdu:data-change'))

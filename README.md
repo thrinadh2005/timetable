@@ -42,9 +42,10 @@ An enterprise-grade, multi-instance, real-time academic scheduling, laboratory m
 ├── .github/workflows/ci-cd.yml        # Automated CI/CD (typecheck, build, SQL migrations, syntax & clean-data check)
 ├── Dockerfile                         # Lightweight multi-stage production container (non-root node:20 runtime)
 ├── docker-compose.yml                 # Production multi-container stack (App + PostgreSQL 16 + Redis 7)
+├── render.yaml                        # Render Blueprint (Full-Stack App + Backend + Managed PostgreSQL)
+├── vercel.json                        # Vercel Edge Frontend Deployment (SPA rewrites + bundle build)
 ├── server.js                          # Express 5 API gateway, static cache, compression, graceful shutdown
 ├── deploy/
-│   ├── render.yaml                    # Cloud PaaS deployment blueprint (Docker runtime + /api/v1/health)
 │   ├── nginx.conf                     # Reverse proxy config with SSE streaming (`proxy_buffering off;`)
 │   └── backup-db.sh                   # Automated `pg_dump` + SHA-256 external backup script
 ├── scripts/
@@ -122,6 +123,16 @@ Copy `.env.example` to `.env` and populate secrets cleanly (never commit `.env`)
 docker compose up -d --build
 ```
 Starts PostgreSQL 16 (`db`), Redis 7 (`redis`), and the Node.js application (`timetable-app`) with health checks against `/api/v1/health`.
+
+### Render (Full App + Backend + Managed PostgreSQL)
+1. Push this repo to GitHub and in Render click **New → Blueprint** selecting your repository (auto-reads root `render.yaml`).
+2. Render automatically provisions **Managed PostgreSQL (`gmritdu-postgres`)** + builds the **Docker Web Service (`gmritdu-timetable`)** serving both the web app and `/api/v1/*` backend at `https://<your-service>.onrender.com`.
+3. Add optional secrets in Render Dashboard → **Environment**: `GROQ_API_KEY`, `REDIS_URL`, and `CORS_ORIGINS` (`https://<your-app>.vercel.app` if pairing with Vercel).
+
+### Vercel (Edge Frontend Connected to Render Backend)
+1. In Vercel click **Add New → Project**, import this GitHub repo (`vercel.json` sets build `npm run build:frontend` and output directory `public`).
+2. Add Environment Variable **`API_BASE_URL`** = `https://<your-service>.onrender.com` (no trailing slash).
+3. Deploy — Vercel serves the React SPA globally while REST API calls, uploads, refresh cookies, and live SSE broadcasts connect directly to your Render backend.
 
 ### Useful Scripts
 | Command | Purpose |

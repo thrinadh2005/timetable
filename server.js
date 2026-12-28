@@ -62,28 +62,37 @@ async function bootstrap() {
 // Global Middlewares
 app.use(compression({ threshold: 512, level: 6 }));
 
-// CORS: only explicitly allowed origins may call the API cross-origin. Same-origin
-// requests (the bundled SPA) carry no Origin header and are always permitted.
-// Configure additional origins via the comma-separated CORS_ORIGINS env variable.
+// CORS: allow configured origins (e.g. Vercel frontend URL) and same-origin requests.
 const allowedOrigins = (process.env.CORS_ORIGINS || '')
   .split(',')
-  .map((origin) => origin.trim())
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
   .filter(Boolean);
+const allowVercelPreviews = process.env.ALLOW_VERCEL_PREVIEWS === 'true';
+
+function isAllowedOrigin(origin) {
+  const cleanOrigin = String(origin || '').trim().replace(/\/+$/, '');
+  if (!cleanOrigin) return true;
+  if (allowedOrigins.includes('*') || allowedOrigins.includes(cleanOrigin)) return true;
+  try {
+    const parsed = new URL(cleanOrigin);
+    if (allowVercelPreviews && parsed.protocol === 'https:' && parsed.hostname.endsWith('.vercel.app')) {
+      return true;
+    }
+    if (allowedOrigins.length === 0 && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+      return true;
+    }
+  } catch (e) { /* malformed origin -> reject */ }
+  return false;
+}
 
 app.use(cors({
   origin(origin, callback) {
     if (!origin) return callback(null, true);
-    if (allowedOrigins.includes(origin)) return callback(null, true);
-    // In the default (unconfigured) state only allow local development origins.
-    if (allowedOrigins.length === 0) {
-      try {
-        const host = new URL(origin).hostname;
-        if (host === 'localhost' || host === '127.0.0.1') return callback(null, true);
-      } catch (e) { /* malformed origin -> reject */ }
-    }
-    return callback(null, false);
+    return callback(null, isAllowedOrigin(origin));
   },
-  credentials: true
+  credentials: true,
+  exposedHeaders: ['X-Trace-Id', 'X-Response-Time', 'Content-Disposition'],
+  maxAge: 86400
 }));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));

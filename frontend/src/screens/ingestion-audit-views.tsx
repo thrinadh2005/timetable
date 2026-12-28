@@ -374,12 +374,7 @@ export function TimetableDocumentReviewModal({
     setLoading(true)
     setError(null)
     try {
-      const token = readAuthSession()?.token
-      const res = await fetch(`/api/v1/timetables/ingest/staged/${encodeURIComponent(docId)}`, {
-        headers: {
-          ...(token ? { authorization: `Bearer ${token}` } : {}),
-        },
-      })
+      const res = await backendFetch(`/api/v1/timetables/ingest/staged/${encodeURIComponent(docId)}`)
       const payload = await res.json()
       if (!res.ok || !payload.success || !payload.data) {
         throw new Error(payload.message || 'Failed to load staged timetable details.')
@@ -445,13 +440,8 @@ export function TimetableDocumentReviewModal({
     setSaveSuccess(null)
     setError(null)
     try {
-      const token = readAuthSession()?.token
-      const res = await fetch(`/api/v1/timetables/ingest/staged/${encodeURIComponent(doc.doc_id)}/slots`, {
+      const res = await backendFetch(`/api/v1/timetables/ingest/staged/${encodeURIComponent(doc.doc_id)}/slots`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { authorization: `Bearer ${token}` } : {})
-        },
         body: JSON.stringify({ slots: editableSlots })
       })
       const payload = await res.json()
@@ -2535,13 +2525,9 @@ export function TimetableIngestionHeader({
       const formData = new FormData()
       formData.append('file', file)
       formData.append('departmentId', selectedDept)
-      const token = readAuthSession()?.token
 
-      const res = await fetch('/api/v1/timetables/ingest/upload', {
+      const res = await backendFetch('/api/v1/timetables/ingest/upload', {
         method: 'POST',
-        headers: {
-          ...(token ? { authorization: `Bearer ${token}` } : {}),
-        },
         body: formData,
       })
       const data = await res.json()

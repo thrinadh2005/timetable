@@ -1,9 +1,15 @@
+databases:
+  - name: gmritdu-postgres
+    plan: free
+    databaseName: gmritdu_timetable
+    user: gmritdu
+
 services:
   - type: web
     name: gmritdu-timetable
     runtime: docker
-    dockerfilePath: ../Dockerfile
-    dockerContext: ..
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     healthCheckPath: /api/v1/health
     autoDeploy: true
     envVars:
@@ -16,9 +22,15 @@ services:
       - key: PG_POOL_MAX
         value: "25"
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: gmritdu-postgres
+          property: connectionString
       - key: REDIS_URL
         sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: ALLOW_VERCEL_PREVIEWS
+        value: "true"
       - key: JWT_SECRET
         generateValue: true
       - key: GROQ_API_KEY
