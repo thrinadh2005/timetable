@@ -16,6 +16,7 @@ import {
 import { useRouter } from 'next/navigation'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import {
+  API_BASE_URL,
   backendError,
   backendFetch,
   getActiveApiBaseUrl,
@@ -75,9 +76,10 @@ export function LoginScreen() {
   useEffect(() => {
     if (readAuthSession()) router.replace('/app')
     document.title = 'Sign In | GMRITDU Academic Platform'
-    const nativeApp = isNativeMobileWrapper()
-    setIsNativeApk(nativeApp)
-    if (nativeApp) {
+    // Hide the Server URL bar completely once API_BASE_URL is permanently baked into the APK build
+    const showServerSwitcher = isNativeMobileWrapper() && !API_BASE_URL
+    setIsNativeApk(showServerSwitcher)
+    if (showServerSwitcher) {
       setServerUrlInput(getActiveApiBaseUrl())
     }
     loadDepartments()

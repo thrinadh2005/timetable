@@ -43,6 +43,7 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
+      - "TRUST_PROXY=${TRUST_PROXY:-1}"
       - "JWT_SECRET=${JWT_SECRET:-gmritdu_production_secret_key_2026_autonomous}"
       - "JWT_EXPIRES_IN=${JWT_EXPIRES_IN:-15m}"
       - "JWT_REFRESH_DAYS=${JWT_REFRESH_DAYS:-7}"
@@ -51,6 +52,17 @@ services:
       - "PG_POOL_MAX=${PG_POOL_MAX:-25}"
       - "REDIS_URL=${REDIS_URL:-redis://redis:6379}"
       - "ENABLE_STATIC_CACHE=${ENABLE_STATIC_CACHE:-true}"
+      - "CORS_ORIGINS=${CORS_ORIGINS:-}"
+      - "ALLOW_VERCEL_PREVIEWS=${ALLOW_VERCEL_PREVIEWS:-true}"
+      - "ALLOW_MOBILE_ORIGINS=${ALLOW_MOBILE_ORIGINS:-true}"
+      - "GROQ_API_KEY=${GROQ_API_KEY:-}"
+      - "GROQ_MODEL=${GROQ_MODEL:-openai/gpt-oss-120b}"
+      - "GEMINI_API_KEY=${GEMINI_API_KEY:-}"
+      - "OPENAI_API_KEY=${OPENAI_API_KEY:-}"
+      - "GROK_API_KEY=${GROK_API_KEY:-}"
+      - "INITIAL_ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD:-Admin@GMRIT2026}"
+      - "INITIAL_FACULTY_PASSWORD=${INITIAL_FACULTY_PASSWORD:-Faculty@GMRIT2026}"
+      - "INITIAL_STUDENT_PASSWORD=${INITIAL_STUDENT_PASSWORD:-Student@GMRIT2026}"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
