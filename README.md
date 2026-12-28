@@ -4,7 +4,7 @@ An enterprise-grade, multi-instance, real-time academic scheduling, laboratory m
 
 - **Backend**: Node.js >= 20, Express 5, PostgreSQL / Supabase (`pg` Pool) + Embedded PGlite (`pglite://memory` for ephemeral local mode), Redis (`ioredis` Pub/Sub + L2 cache + distributed rate limits)
 - **Frontend**: React 19, TypeScript, TailwindCSS, Lucide Icons, SWR Resource Hook with Client Request Coalescing, Bundled via ESBuild (`public/js/bundle.js`)
-- **Document Extraction**: Hybrid AI Vision / JSON Extraction (**Google Gemini PDF Vision / OpenAI**) + Merge-Aware Excel & Column-Aware PDF Matrix Parser
+- **Document Extraction**: Hybrid AI Vision / JSON Extraction (**Google Gemini PDF Vision / Groq `openai/gpt-oss-120b` / xAI Grok / OpenAI**) + Merge-Aware Excel & Column-Aware PDF Matrix Parser
 
 ---
 
@@ -30,7 +30,7 @@ An enterprise-grade, multi-instance, real-time academic scheduling, laboratory m
 - **Lab Technician Operations**: Particular lab timetable views, maintenance incident reporting/resolution, and extra workshop bookings.
 
 ### Clean Production Baseline (Zero Fake Data)
-- Bootstraps **4 Schools**, **10 Departments** (including `BSH`), **168 Campus Rooms/Labs**, **1,681 Curriculum Subjects (AR26 & AR23)**, **21 Official Holidays**, governance logins, and **10 Unified Department Student Portal Accounts**.
+- Bootstraps **4 Schools**, **10 Departments** (including `BSH`), **139 Verified Campus Rooms/Labs** (reconciled from geo-tagged campus surveys), **1,681 Curriculum Subjects (AR26 & AR23)**, **21 Official Holidays**, governance logins, and **10 Unified Department Student Portal Accounts**.
 - Starts with **0 pre-loaded fake faculty** and **0 sample timetables** — faculty rosters and schedules are populated cleanly via upload or admin/coordinator creation.
 
 ---
@@ -40,62 +40,26 @@ An enterprise-grade, multi-instance, real-time academic scheduling, laboratory m
 ```
 .
 ├── .github/workflows/ci-cd.yml        # Automated CI/CD (typecheck, build, SQL migrations, syntax & clean-data check)
+├── Dockerfile                         # Lightweight multi-stage production container (non-root node:20 runtime)
 ├── docker-compose.yml                 # Production multi-container stack (App + PostgreSQL 16 + Redis 7)
-├── Dockerfile                         # Container build with frontend bundling
 ├── server.js                          # Express 5 API gateway, static cache, compression, graceful shutdown
+├── deploy/
+│   ├── render.yaml                    # Cloud PaaS deployment blueprint (Docker runtime + /api/v1/health)
+│   ├── nginx.conf                     # Reverse proxy config with SSE streaming (`proxy_buffering off;`)
+│   └── backup-db.sh                   # Automated `pg_dump` + SHA-256 external backup script
 ├── scripts/
 │   ├── migrate.js                     # Versioned SQL migration CLI (`npm run db:migrate`)
-│   ├── verify.js                      # Clean syntax, migration & zero-fake-data verifier (`npm run verify`)
-│   └── backup-db.sh                   # Automated `pg_dump` + SHA-256 external backup script
-├── supabase/migrations/
-│   ├── 20261112000000_initial_schema.sql
-│   ├── 20261204000001_production_scale_tables.sql
-│   └── 20261204000002_section_room_assignment.sql
-├── institutional-data/                # Official baseline CSV datasets (Leadership, Subjects, Inventory, Holidays)
-├── public/                            # Static HTML shell, refined CSS (`style.css`), icons & compiled bundle (`js/bundle.js`)
-├── frontend/
-│   ├── build.cjs                      # ESBuild production bundler
-│   ├── entry.tsx                      # React root entry & error boundary
-│   └── src/
-│       ├── app/(frontend)/
-│       │   ├── app/operations-app.tsx # Clean main Workspace Shell & Navigation
-│       │   └── login/login-screen.tsx # Unified Sign-In, Self-Service Registration & Recovery
-│       ├── components/
-│       │   ├── shared/app-primitives.tsx   # Institutional Context, Nav Catalog, Form Helpers, Primitives & Bulk Bar
-│       │   ├── timetable/timetable-views.tsx # Weekly Matrix Grid, Day List & Inline Slot Editors
-│       │   └── cards/domain-cards.tsx      # Card Components & Schedule Modals
-│       ├── screens/
-│       │   ├── infrastructure-views.tsx       # Facility Availability Hub & Laboratories Register
-│       │   ├── academic-governance-views.tsx  # Faculty Directory, Substitutions, HOD Approvals, Departments & Lab Bookings
-│       │   ├── campus-community-views.tsx     # Academic Calendar, Users Directory, Feedback & Recommendations
-│       │   ├── ingestion-audit-views.tsx      # Upload Staging, Review Editor, Activity Logs & Audit Ledger
-│       │   ├── timetable-studio-views.tsx     # 4-Mode Timetable Editor, Section Room Assignment & Navigator
-│       │   ├── overview-decks.tsx             # Role-Adaptive Dashboards across all 7 Roles
-│       │   └── resource-profile-views.tsx     # Dynamic Resource Router, Continuous Booking Dialog & Profile Settings
-│       └── lib/
-│           ├── academic-contract.ts   # Typed API contracts & bell schedule helpers
-│           ├── backend-client.ts      # Transparent JWT refresh-cookie retry & fetch wrapper
-│           └── use-live-resource.ts   # SWR client cache + in-flight GET request coalescing
+│   └── verify.js                      # Clean syntax, migration & zero-fake-data verifier (`npm run verify`)
+├── supabase/migrations/               # Versioned PostgreSQL migrations (`000000_initial_schema`, `000001_production_scale`, `000002_section_room`)
+├── institutional-data/                # Official baseline CSV datasets (Leadership, Subjects, 139 Rooms/Labs, Calendar, Holidays)
+├── public/                            # Built web bundle (`js/bundle.js`), refined CSS (`style.css`), icons & SPA HTML
+├── frontend/                          # React 19 + TypeScript UI workspace (built into `public/js/bundle.js` via `build.cjs`)
 └── src/
     ├── config/database.js             # Tuned pg Pool / ephemeral PGlite engine & query timing metrics
-    ├── middleware/
-    │   ├── auth.js                    # JWT HS256 verification + Redis/memory distributed token blacklist
-    │   ├── security.js                # Redis-backed rate limiting, 5-attempt lockout & XSS sanitization
-    │   └── telemetry.js               # Buffered batch SQL request logger, `X-Trace-Id` / `X-Response-Time`, Sentry hook
+    ├── middleware/                    # JWT auth + Redis token blacklist, rate limiter, batch API telemetry
     ├── routes/                        # Clean domain Express routers (`auth`, `departments`, `timetables`, `laboratories`, etc.)
     ├── seed/                          # Institutional baseline sync (`seedData.js`, `seedInstitutionalData.js`)
-    └── services/                      # Modular business & infrastructure services
-        ├── aiTimetableExtractor.js    # Gemini PDF Vision / OpenAI structured JSON extractor
-        ├── auditArchivalService.js    # Log archival & token retention cleanup
-        ├── availabilityService.js     # Spatial vacancy queries, facility CRUD & booking collision guards
-        ├── roleDashboardService.js    # Role-specific dashboard aggregation across all 7 roles
-        ├── cacheService.js            # Singleflight L1 LRU + L2 Redis cache with cross-instance invalidation
-        ├── ingestionQueueService.js   # Async background job tracker + SSE progress stream
-        ├── migrationService.js        # Versioned SQL runner with checksum tracking
-        ├── notificationStream.js      # Redis Pub/Sub cross-container SSE broadcaster
-        ├── objectStorageService.js    # Supabase Storage & S3-compatible uploader
-        ├── redisClient.js             # ioredis publisher/subscriber/KV wrapper with automatic in-memory fallback
-        └── timetableIngestionService.js # Merge-aware Excel & column-aware PDF timetable parser
+    └── services/                      # Modular business & infrastructure services (`aiTimetableExtractor`, `availabilityService`, `roleDashboardService`, `cacheService`, `notificationStream`, etc.)
 ```
 
 ---
@@ -150,7 +114,7 @@ npm start
 Copy `.env.example` to `.env` and populate secrets cleanly (never commit `.env`):
 - **Required**: `DATABASE_URL`, `JWT_SECRET` (>= 64 random chars), `INITIAL_ADMIN_PASSWORD`, `INITIAL_FACULTY_PASSWORD`, `INITIAL_STUDENT_PASSWORD`
 - **Scaling & Cache**: `REDIS_URL`, `PG_POOL_MAX=25`, `ENABLE_STATIC_CACHE=true`
-- **AI Timetable Extractor**: `GEMINI_API_KEY` (native PDF Vision + spreadsheet AI) and/or `OPENAI_API_KEY`
+- **AI Timetable Extractor**: `GROQ_API_KEY` (`openai/gpt-oss-120b`), `GEMINI_API_KEY` (native PDF Vision), `GROK_API_KEY` (`xAI`), or `OPENAI_API_KEY`
 - **Optional Storage & Alerts**: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `S3_*`, `SENTRY_DSN`
 
 ### Docker Compose (Production Stack)

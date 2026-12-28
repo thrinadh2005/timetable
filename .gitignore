@@ -21,6 +21,9 @@ tmp/
 temp/
 scratch/
 
+# Archives & large binary bundles
+*.zip
+
 # Editor / OS artifacts
 .vscode/
 .idea/

@@ -1,7 +1,5 @@
 const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
 const { db } = require('../config/database');
-const { JWT_SECRET } = require('../middleware/auth');
 
 const VALIDATOR_NODE = 'GMRITDU-POA-NODE-01 (Autonomous Core)';
 
@@ -260,156 +258,6 @@ async function validateChainIntegrity() {
   };
 }
 
-const DEMO_ACCOUNTS = {
-  SUPER_ADMIN: {
-    key: 'SUPER_ADMIN',
-    pnr: 'ADMIN001',
-    email: 'admin@gmrit.edu.in',
-    name: 'Dr. Academic Registrar',
-    role: 'SUPER_ADMIN',
-    roleLabel: 'Dean & Academic Registrar (Super Admin)',
-    dept: 'CSE',
-    description: 'Autonomous master administration, PDF/Excel ingestion, audit governance'
-  },
-  DEPT_ADMIN: {
-    key: 'DEPT_ADMIN',
-    pnr: 'HOD-CSE',
-    email: 'hod_cse@gmritdu.edu.in',
-    name: 'Dr. K. Lakshmana Rao (HOD CSE)',
-    role: 'DEPT_ADMIN',
-    roleLabel: 'HOD & Departmental Administrator',
-    dept: 'CSE',
-    description: 'CSE departmental timetables, faculty load distribution & approvals'
-  },
-  DEAN: {
-    key: 'DEAN',
-    pnr: 'DEAN001',
-    email: 'dean_soac@gmritdu.edu.in',
-    name: 'Dr. A. V. Ramana',
-    role: 'DEAN',
-    roleLabel: 'Executive Dean — School of Advanced Computing (SOAC)',
-    dept: 'CSE',
-    school: 'SOAC',
-    description: 'School-wide governance across CSE, AIML, AIDS, IT & CYBER: approvals, feedback & logs'
-  },
-  DEAN_SOAE: {
-    key: 'DEAN_SOAE',
-    pnr: 'DEAN002',
-    email: 'dean.soae@gmritdu.edu.in',
-    name: 'Dr. P. Ramana',
-    role: 'DEAN',
-    roleLabel: 'Executive Dean — School of Advanced Engineering (SOAE)',
-    dept: 'ECE',
-    school: 'SOAE',
-    description: 'School-wide governance across ECE, EEE, MECH & CIVIL: approvals, feedback & logs'
-  },
-  COORDINATOR: {
-    key: 'COORDINATOR',
-    pnr: 'COORD-CSE',
-    email: 'coord.cse@gmrit.edu.in',
-    name: 'Timetable Coordinator (CSE)',
-    role: 'COORDINATOR',
-    roleLabel: 'Department Timetable Coordinator',
-    dept: 'CSE',
-    description: 'Drafting & updating departmental class timetables and slot arrangements'
-  },
-  STUDENT: {
-    key: 'STUDENT',
-    pnr: 'STUDENT-CSE',
-    email: 'student.cse@gmrit.edu.in',
-    name: 'CSE Student Portal',
-    role: 'STUDENT',
-    roleLabel: 'Common Department Student Portal (CSE)',
-    dept: 'CSE',
-    cohort: 'CSE-SEM_3-A',
-    description: 'Common CSE department student login with per-session Year & Section selection'
-  }
-};
-
-async function authenticateDemoAccount(roleKey, ipAddress = '127.0.0.1') {
-  const accountMeta = DEMO_ACCOUNTS[roleKey.toUpperCase()];
-  if (!accountMeta) {
-    throw new Error(`Unrecognized demo account key: '${roleKey}'. Available: ${Object.keys(DEMO_ACCOUNTS).join(', ')}.`);
-  }
-
-  let user = await db.get(
-    'SELECT * FROM users WHERE LOWER(email) = LOWER($1) OR UPPER(pnrno) = UPPER($2)',
-    [accountMeta.email, accountMeta.pnr]
-  );
-
-  if (!user) {
-    const userId = `USR-${accountMeta.pnr}`;
-    const dummyHash = sha256(`DEMO_SECRET_${accountMeta.pnr}`);
-    await db.run(
-      `
-        INSERT INTO users (user_id, pnrno, email, password_hash, full_name, mobile_number, role, department_id, status)
-        VALUES ($1, $2, $3, $4, $5, '+91-8941-251590', $6, $7, 'ACTIVE')
-        ON CONFLICT (pnrno) DO UPDATE SET
-          email = EXCLUDED.email,
-          full_name = EXCLUDED.full_name,
-          role = EXCLUDED.role,
-          department_id = EXCLUDED.department_id,
-          status = 'ACTIVE'
-      `,
-      [userId, accountMeta.pnr, accountMeta.email.toLowerCase(), dummyHash, accountMeta.name, accountMeta.role, accountMeta.dept]
-    );
-
-    user = await db.get('SELECT * FROM users WHERE user_id = $1', [userId]);
-  }
-
-  const scopeClaims = {};
-  if (accountMeta.role === 'DEAN' && accountMeta.school) {
-    await db.run(
-      `
-        INSERT INTO dean_school_assignments (user_id, school_id)
-        VALUES ($1, $2)
-        ON CONFLICT (user_id) DO UPDATE SET school_id = EXCLUDED.school_id
-      `,
-      [user.user_id, accountMeta.school]
-    );
-    scopeClaims.schoolId = accountMeta.school;
-  } else if (accountMeta.role === 'STUDENT' && accountMeta.cohort) {
-    await db.run(
-      `
-        INSERT INTO user_section_assignments (user_id, section_id)
-        VALUES ($1, $2)
-        ON CONFLICT (user_id) DO UPDATE SET section_id = EXCLUDED.section_id
-      `,
-      [user.user_id, accountMeta.cohort]
-    );
-    scopeClaims.sectionId = accountMeta.cohort;
-  }
-
-  await db.run('UPDATE users SET last_login = NOW() WHERE user_id = $1', [user.user_id]);
-
-  const tokenPayload = {
-    userId: user.user_id,
-    pnr: user.pnrno,
-    pnrno: user.pnrno,
-    email: user.email,
-    fullName: user.full_name,
-    role: user.role,
-    departmentId: user.department_id,
-    authMethod: 'BLOCKCHAIN_VERIFIED_DEMO',
-    ...scopeClaims
-  };
-
-  const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: '12h' });
-
-  const blockchainReceipt = await recordSessionOnChain({
-    user: tokenPayload,
-    token,
-    ip: ipAddress,
-    userAgent: `Demo Fast-Auth (${accountMeta.roleLabel})`
-  });
-
-  return {
-    token,
-    user: tokenPayload,
-    blockchainReceipt
-  };
-}
-
 async function getBlockchainSummary() {
   const [latest, blocksRow, activeRow, restrictedRow, integrity] = await Promise.all([
     getLatestBlock(),
@@ -431,16 +279,7 @@ async function getBlockchainSummary() {
     activeImmutableSessions: activeRow.cnt,
     restrictedConcurrentAttempts: restrictedRow.cnt,
     integrityStatus: integrity.valid ? 'VALID_SECURE' : 'COMPROMISED',
-    tamperResistance: integrity.tamperResistanceRate,
-    demoAccounts: Object.values(DEMO_ACCOUNTS).map((d) => ({
-      key: d.key,
-      role: d.role,
-      roleLabel: d.roleLabel,
-      name: d.name,
-      email: d.email,
-      pnr: d.pnr,
-      description: d.description
-    }))
+    tamperResistance: integrity.tamperResistanceRate
   };
 }
 
@@ -456,8 +295,6 @@ module.exports = {
   initBlockchainSchema,
   recordSessionOnChain,
   validateChainIntegrity,
-  authenticateDemoAccount,
   getBlockchainSummary,
-  getRecentBlocks,
-  DEMO_ACCOUNTS
+  getRecentBlocks
 };

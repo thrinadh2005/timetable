@@ -4,24 +4,27 @@ npm-debug.log*
 *.log
 .git/
 **/.git/
+.github/
 .env
 .env.*
 !.env.example
 
-# Development and source files
+# Development, deployment tooling & local data files (keep runtime image minimal)
+deploy/
 frontend/
+scripts/
 scratch/
 tests/
 data/
+uploads/
+tmp/
+temp/
 test_screenshots/
 .screenshots/
 *.tsbuildinfo
 *.md
 *.docx
+*.zip
 .htaccess
 .DS_Store
 start.bat
-
-# Generated spreadsheet demos
-3rd Sem TT.xlsx
-5th Sem TT.xlsx

@@ -3,12 +3,10 @@ const router = express.Router();
 const {
   getBlockchainSummary,
   getRecentBlocks,
-  validateChainIntegrity,
-  authenticateDemoAccount
+  validateChainIntegrity
 } = require('../services/blockchainLedgerService');
-const { rateLimiter } = require('../middleware/security');
 
-// Get overall blockchain status & demo account listing
+// Get overall session integrity ledger status
 router.get('/status', async (req, res) => {
   try {
     const summary = await getBlockchainSummary();

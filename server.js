@@ -109,11 +109,6 @@ const staticOptions = {
   }
 };
 app.use(express.static(path.join(__dirname, 'public'), staticOptions));
-app.use('/_expo', express.static(path.join(__dirname, 'mobile', 'dist', '_expo')));
-app.use('/mobile-app', express.static(path.join(__dirname, 'mobile', 'dist')));
-app.get(['/mobile-app', '/mobile-app/'], (req, res) => {
-  res.sendFile(path.join(__dirname, 'mobile', 'dist', 'index.html'));
-});
 
 // Production Health Check & Liveness Probes
 app.get(['/health', '/healthz', '/api/v1/health'], async (req, res) => {
