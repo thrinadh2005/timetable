@@ -12,23 +12,25 @@ function syncPath(path: string, replace = false) {
   }
 }
 
+const ROUTER_SINGLETON = Object.freeze({
+  push: (path: string) => {
+    syncPath(path, false);
+    // In SPA mode, state transitions happen reactively via gmritdu:auth-change or state
+    window.dispatchEvent(new Event('gmritdu:auth-change'));
+  },
+  replace: (path: string) => {
+    syncPath(path, true);
+    window.dispatchEvent(new Event('gmritdu:auth-change'));
+  },
+  refresh: () => {
+    window.dispatchEvent(new Event('gmritdu:data-change'));
+  },
+  back: () => window.history.back(),
+  forward: () => window.history.forward()
+});
+
 export function useRouter() {
-  return {
-    push: (path: string) => {
-      syncPath(path, false);
-      // In SPA mode, state transitions happen reactively via gmritdu:auth-change or state
-      window.dispatchEvent(new Event('gmritdu:auth-change'));
-    },
-    replace: (path: string) => {
-      syncPath(path, true);
-      window.dispatchEvent(new Event('gmritdu:auth-change'));
-    },
-    refresh: () => {
-      window.dispatchEvent(new Event('gmritdu:data-change'));
-    },
-    back: () => window.history.back(),
-    forward: () => window.history.forward()
-  };
+  return ROUTER_SINGLETON;
 }
 
 export function usePathname() {
