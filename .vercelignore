@@ -1,0 +1,13 @@
+android/
+deploy/
+.github/
+Dockerfile
+docker-compose.yml
+render.yaml
+capacitor.config.json
+neon.ts
+.neon
+data/
+*.apk
+*.zip
+README.md

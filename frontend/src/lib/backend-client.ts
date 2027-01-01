@@ -32,7 +32,7 @@ declare const __API_BASE_URL__: string | undefined
 
 const SESSION_KEY = 'gmritdu-auth-session'
 const API_URL_STORAGE_KEY = 'gmritdu-api-base-url'
-const DEFAULT_APK_BACKEND_URL = 'https://gmritdu-timetable.onrender.com'
+const DEFAULT_APK_BACKEND_URL = 'https://gmritdu-timetable.vercel.app'
 export const API_BASE_URL = String(
   (typeof __API_BASE_URL__ !== 'undefined' ? __API_BASE_URL__ : '') || ''
 ).trim().replace(/\/+$/, '')

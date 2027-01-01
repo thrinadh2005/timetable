@@ -1,4 +1,5 @@
-const { db, initializeSchema } = require('../config/database');
+require('dotenv').config();
+const { db, initializeSchema, closePool } = require('../config/database');
 const { seedInstitutionalData } = require('./seedInstitutionalData');
 
 const MASTER_STAFF_ROSTER = [];
@@ -36,11 +37,13 @@ async function seedDatabase(options = {}) {
 
 if (require.main === module) {
   seedDatabase({ force: true })
-    .then(() => {
+    .then(async () => {
+      await closePool();
       process.exitCode = 0;
     })
-    .catch((err) => {
+    .catch(async (err) => {
       console.error('Seed failed:', err);
+      await closePool().catch(() => {});
       process.exitCode = 1;
     });
 }
