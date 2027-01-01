@@ -54,8 +54,13 @@ async function bootstrap() {
     await seedDatabase();
     await seedDefaultAcademicEvents();
     await initRedis().catch(() => false);
-    initRealtimeSync();
-  })();
+    if (process.env.VERCEL !== '1') {
+      initRealtimeSync();
+    }
+  })().catch((err) => {
+    bootstrapPromise = null;
+    throw err;
+  });
   return bootstrapPromise;
 }
 

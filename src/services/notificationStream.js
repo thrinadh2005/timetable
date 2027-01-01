@@ -49,11 +49,24 @@ function initRealtimeSync() {
 }
 
 function subscribe(req, res, userId) {
-  initRealtimeSync();
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
-  res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
+
+  // On serverless platforms (e.g. Vercel), close cleanly after sending a gentle retry interval
+  // so EventSource stays healthy without holding an open Lambda socket or consuming Active CPU.
+  if (process.env.VERCEL === '1') {
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+    try {
+      res.write(`retry: 45000\nevent: connected\ndata: ${JSON.stringify({ userId, mode: 'serverless', connectedAt: new Date().toISOString() })}\n\n`);
+    } catch {
+      // ignore
+    }
+    return res.end();
+  }
+
+  initRealtimeSync();
+  res.setHeader('Connection', 'keep-alive');
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
   if (!clients.has(userId)) {

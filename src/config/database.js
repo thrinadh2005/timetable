@@ -138,14 +138,15 @@ async function getPgClientOrPglite() {
     const isLocal = /(localhost|127\.0\.0\.1)/i.test(connectionString);
     const useSsl = process.env.DATABASE_SSL === 'false' ? false : (!isLocal || /sslmode=require/i.test(connectionString));
 
+    const isServerless = process.env.VERCEL === '1';
     pool = new Pool({
       connectionString,
       ssl: useSsl ? { rejectUnauthorized: false } : false,
-      max: Number(process.env.PG_POOL_MAX || 25),
-      min: Number(process.env.PG_POOL_MIN || 2),
-      idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 30000),
+      max: Number(process.env.PG_POOL_MAX || (isServerless ? 5 : 25)),
+      min: Number(process.env.PG_POOL_MIN || (isServerless ? 0 : 2)),
+      idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || (isServerless ? 10000 : 30000)),
       connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS || 10000),
-      keepAlive: true,
+      keepAlive: !isServerless,
       statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 15000)
     });
 
@@ -223,6 +224,10 @@ const db = {
 async function initializeSchema() {
   if (initialized) return lastMigrationResult;
   lastMigrationResult = await runMigrations(db);
+  if (process.env.VERCEL === '1' && lastMigrationResult && lastMigrationResult.appliedNow.length === 0) {
+    initialized = true;
+    return lastMigrationResult;
+  }
   try {
     await db.run('ALTER TABLE public.facility_bookings DROP CONSTRAINT IF EXISTS facility_bookings_facility_type_check');
     await db.run(`

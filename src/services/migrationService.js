@@ -2,7 +2,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const MIGRATIONS_DIR = path.resolve(__dirname, '../../supabase/migrations');
+const MIGRATIONS_DIR = fs.existsSync(path.resolve(__dirname, '../../supabase/migrations'))
+  ? path.resolve(__dirname, '../../supabase/migrations')
+  : path.join(process.cwd(), 'supabase', 'migrations');
 
 function sha256(content) {
   return crypto.createHash('sha256').update(content, 'utf8').digest('hex');

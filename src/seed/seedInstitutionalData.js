@@ -125,7 +125,8 @@ async function multiRowUpsert(dbRunner, tableName, columns, conflictTarget, upda
 }
 
 async function seedInstitutionalData(tx) {
-  const dataDir = path.resolve(__dirname, '../../institutional-data');
+  const relDir = path.resolve(__dirname, '../../institutional-data');
+  const dataDir = fs.existsSync(relDir) ? relDir : path.join(process.cwd(), 'institutional-data');
   if (!fs.existsSync(dataDir)) {
     console.warn('[Institutional Seed] institutional-data directory not found, skipping comprehensive import.');
     return;

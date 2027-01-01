@@ -4,6 +4,12 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build:frontend",
   "outputDirectory": "public",
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 60,
+      "includeFiles": "{supabase,institutional-data}/**/*"
+    }
+  },
   "headers": [
     {
       "source": "/js/(.*)",
@@ -25,9 +31,9 @@
     }
   ],
   "rewrites": [
-    {
-      "source": "/((?!.*\\.).*)",
-      "destination": "/index.html"
-    }
+    { "source": "/api/(.*)", "destination": "/api/index.js" },
+    { "source": "/health", "destination": "/api/index.js" },
+    { "source": "/healthz", "destination": "/api/index.js" },
+    { "source": "/((?!api/|.*\\.).*)", "destination": "/index.html" }
   ]
 }
